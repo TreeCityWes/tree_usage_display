@@ -48,6 +48,7 @@ next-env.d.ts
 firmware/include/secrets.h
 firmware/.pio
 firmware/.vscode
+firmware/flash.log
 
 # agent scratch
 /agent-tools/

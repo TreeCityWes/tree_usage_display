@@ -37,6 +37,9 @@ int8_t lastBoot = HIGH;
 uint32_t bootDownMs = 0;
 bool bootFired = false;
 
+String lastFrameSig;
+char lastClock[12] = "";
+
 uint16_t levelColor(const char *lv) {
   if (lv && strcmp(lv, "crit") == 0) return COL_CRIT;
   if (lv && strcmp(lv, "warn") == 0) return COL_WARN;
@@ -103,6 +106,8 @@ void drawLinkDown(D &dev, const char *msg) {
 
 // Whole-frame presenters: sprite blit when available, direct draws if alloc failed
 void showLinkDown(const char *msg) {
+  lastFrameSig = "";
+  lastClock[0] = 0;
   if (sprOk) {
     drawLinkDown(spr, msg);
     spr.pushSprite(0, 0);
@@ -202,6 +207,16 @@ void showPayload(JsonDocument &doc) {
   }
 }
 
+void paintClock(const char *clock) {
+  if (!clock || !strcmp(clock, lastClock)) return;
+  strncpy(lastClock, clock, sizeof(lastClock) - 1);
+  lastClock[sizeof(lastClock) - 1] = 0;
+  tft.fillRect(110, 0, 100, 22, COL_BG);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(COL_TEXT, COL_BG);
+  tft.drawString(clock, 160, 6, 2);
+}
+
 bool fetchDevice() {
   String url = String("http://") + QUOTA_HOST + ":" + QUOTA_PORT + QUOTA_PATH;
   HTTPClient http;
@@ -220,6 +235,20 @@ bool fetchDevice() {
 
   pollMs = doc["i"] | 8000;
   pollMs = constrain((int)pollMs, 5000, 10000);
+
+  const char *clock = doc["t"] | "--:--:--";
+  doc["t"] = "";
+  String sig;
+  serializeJson(doc, sig);
+  doc["t"] = clock;
+
+  if (sig == lastFrameSig) {
+    paintClock(clock);
+    return true;
+  }
+  lastFrameSig = sig;
+  strncpy(lastClock, clock, sizeof(lastClock) - 1);
+  lastClock[sizeof(lastClock) - 1] = 0;
   showPayload(doc);
   return true;
 }
@@ -241,22 +270,46 @@ void setup() {
   pinMode(0, INPUT_PULLUP);
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
+  // RGB LED is active-low on this family; hold it off so it doesn't strobe the 3V3 rail.
+  pinMode(4, OUTPUT);
+  pinMode(16, OUTPUT);
+  pinMode(17, OUTPUT);
+  digitalWrite(4, HIGH);
+  digitalWrite(16, HIGH);
+  digitalWrite(17, HIGH);
 
+  delay(100);
   tft.init();
   tft.setRotation(1);
-  tft.fillScreen(COL_BG);
+  // USB-C / 2-USB CYD panels are inverted and washed-out without this gamma kick.
+  tft.writecommand(0x26);
+  tft.writedata(2);
+  delay(120);
+  tft.writecommand(0x26);
+  tft.writedata(1);
 
   // Full-frame 16bpp sprite = 153600B; falls back to direct tft draws if alloc fails
   spr.setColorDepth(16);
   spr.createSprite(320, 240);
   sprOk = spr.getPointer() != nullptr;
 
-  drawHeader(tft, "--:--:--", "SYNC");
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(COL_DIM, COL_BG);
-  tft.drawString("joining wifi", 160, 120, 2);
+  if (sprOk) {
+    spr.fillScreen(COL_BG);
+    drawHeader(spr, "--:--:--", "SYNC");
+    spr.setTextDatum(MC_DATUM);
+    spr.setTextColor(COL_DIM, COL_BG);
+    spr.drawString("joining wifi", 160, 120, 2);
+    spr.pushSprite(0, 0);
+  } else {
+    tft.fillScreen(COL_BG);
+    drawHeader(tft, "--:--:--", "SYNC");
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(COL_DIM, COL_BG);
+    tft.drawString("joining wifi", 160, 120, 2);
+  }
 
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(WIFI_PS_NONE);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
