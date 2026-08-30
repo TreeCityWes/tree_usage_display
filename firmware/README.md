@@ -1,51 +1,62 @@
 # Firmware
 
-PlatformIO project for the **Sunton ESP32-2432S028** ("Cheap Yellow Display", CYD): ESP32 + ILI9341 320×240 panel. Powered and flashed over the same USB-C cable.
+PlatformIO project for the **Sunton ESP32-2432S029** USB-C Cheap Yellow Display: ESP32 + inverted ILI9341 320×240. Powered and flashed over the same USB-C cable (CH340).
+
+Classic micro-USB ESP32-2432S028 boards often do **not** need `TFT_INVERSION_ON`. This USB-C panel does.
 
 ## Prerequisites
 
-- [VS Code](https://code.visualstudio.com/) + the [PlatformIO IDE extension](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide), **or** the `pio` CLI (`pip install platformio`).
-- Sunton ESP32-2432S028 with resistive touch. First boot takes a few seconds while PlatformIO downloads the toolchain and libs (`TFT_eSPI`, `ArduinoJson`).
+- [PlatformIO](https://platformio.org/) CLI (`pip install platformio`) or the VS Code extension
+- 2.4 GHz Wi-Fi (the ESP32 has no 5 GHz radio)
+
+On Windows, set UTF-8 before upload so esptool progress bars do not crash PlatformIO:
+
+```powershell
+chcp 65001
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUTF8 = "1"
+```
 
 ## Configure
-
-Copy the template, never commit your copy:
 
 ```bash
 cp firmware/include/secrets.h.example firmware/include/secrets.h
 ```
 
-Edit `firmware/include/secrets.h`:
+Never commit `secrets.h`.
 
 | Define | Value |
 | --- | --- |
-| `WIFI_SSID` / `WIFI_PASS` | Your access point credentials. 2.4 GHz only — the ESP32 has no 5 GHz radio. |
-| `QUOTA_HOST` | LAN IP of the machine running `npm run dev` (the dev server binds `0.0.0.0:43127`). Find it with `ipconfig`/`ip addr`. |
-| `QUOTA_PORT` | `43127`, matching the dev server. |
+| `WIFI_SSID` / `WIFI_PASS` | 2.4 GHz access point |
+| `QUOTA_HOST` | LAN IPv4 of the machine running `npm run dev` (`ipconfig` / `ip addr`) |
+| `QUOTA_PORT` | `43127` |
 | `QUOTA_PATH` | `/api/device` |
 
-Optional token auth: start the companion server with `QUOTA_TOKEN=<value>` set, then add to `secrets.h`:
-
-```c
-#define QUOTA_TOKEN "<same value>"
-```
-
-The firmware sends it as `X-Quota-Token` on control requests. Leave it undefined when the server runs without a token.
+Optional: `#define QUOTA_TOKEN "..."` to match the companion `QUOTA_TOKEN` on `PATCH /api/settings`.
 
 ## Build and flash
+
+This CH340 does not auto-enter download mode. **Hold BOOT, tap RST, keep holding BOOT** until esptool prints `Connected`, then release.
 
 From this directory:
 
 ```bash
-pio run -t upload   # builds and flashes over USB-C
-pio device monitor  # serial log, 115200 baud
+python -m platformio run
+# then, with BOOT held:
+python -m platformio run -t upload --upload-port COMx
 ```
 
-In VS Code these are the PlatformIO toolbar buttons (Upload / Serial Monitor). Exit the monitor with `Ctrl+]`.
+If PlatformIO’s stdout thread dies on Unicode progress bars, flash the merged image directly:
 
-## Pin map
+```bash
+esptool --chip esp32 --port COMx --baud 115200 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-freq 40m --flash-size 4MB 0x0 .pio/build/cyd/firmware.factory.bin
+```
 
-As configured via `build_flags` in `platformio.ini` — matches stock CYD wiring, no changes needed:
+Serial: `python -m platformio device monitor --port COMx --baud 115200`.
+
+## Pin map / panel
+
+Matches stock CYD HSPI wiring. `platformio.ini` sets inversion, 27 MHz SPI, and 115200 upload.
 
 | Signal | GPIO |
 | --- | --- |
@@ -54,21 +65,22 @@ As configured via `build_flags` in `platformio.ini` — matches stock CYD wiring
 | `TFT_SCLK` | 14 |
 | `TFT_CS` | 15 |
 | `TFT_DC` | 2 |
-| `TFT_RST` | -1 (no reset wire) |
-| `TFT_BL` | 21 (backlight, driven HIGH) |
+| `TFT_RST` | -1 |
+| `TFT_BL` | 21 (HIGH) |
 
-SPI runs at 40 MHz. The BOOT button is GPIO 0 (used below).
+ASCII-only labels on the panel. Built-in fonts cannot draw UTF-8 (`·`, etc.).
 
 ## Controls
 
-- **BOOT button (GPIO 0)**: cycles which feed the hero gauges show. Sends `PATCH /api/settings` with `{"cycle":true}` to the server so the web preview stays in lockstep, then redraws immediately.
-- To leave manual cycling, re-enable auto-focus on the Bench page (bezel) — the display shows `AUTO WORST` instead of `LOCKED`.
+- **BOOT (GPIO 0)** after boot: cycles the hero feed (`PATCH /api/settings` `{"cycle":true}`), then redraws.
+- Re-enable auto-focus on the Bench to leave `LOCKED` and return to `AUTO WORST`.
 
-Poll interval is server-driven: the firmware reads `i` from `/api/device` each cycle (clamped to 5–10 s).
+Poll interval comes from `/api/device` `i` (clamped 5–10 s). The full-frame sprite is freed around each HTTP GET so TCP has heap.
 
 ## Troubleshooting
 
-- **`wifi failed`** on screen: wrong SSID/pass, or the AP is 5 GHz-only. Check the monitor output; the board retries every poll cycle, no reflashing needed.
-- **`http failed`**: wrong `QUOTA_HOST` or a firewall blocking port 43127. Verify from another machine: `curl http://<QUOTA_HOST>:43127/api/device`.
-- **Upload won't connect** (`Failed to connect to ESP32`): hold BOOT during the connect phase, then release. Try lowering `upload_speed`.
-- **Flicker**: eliminated by rendering into an off-screen TFT_eSPI sprite and blitting once per frame. On low heap the sprite allocation can fail — the code falls back to direct draws, which work but may tear slightly. Close other Wi-Fi clients or shorten the payload if you see it.
+- **`wifi failed`**: wrong SSID/pass, or 5 GHz-only AP.
+- **`http N`**: Wi-Fi is up; the GET failed. `-1` is connection refused (companion down, stale `QUOTA_HOST`, firewall, or VPN). `-99` is JSON parse. `403`/`401` is token auth. Allow inbound TCP **43127**; Windows “Public” Ethernet and Twingate commonly block LAN clients.
+- **Wrong boot mode `0x13`**: not holding BOOT during connect.
+- **White / inverted colors**: this firmware already sends `TFT_INVERSION_ON`. Dual-USB ST7789 boards need a different driver.
+- **Garbage in the header clock**: fixed by copying `t` out of ArduinoJson before mutating the document. Reflash if you are on an older build.

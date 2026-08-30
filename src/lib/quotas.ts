@@ -246,7 +246,10 @@ export function applyCollectorWindows(
   let wrote = false;
   for (const key of WINDOW_KEYS) {
     const patch = windows[key];
-    if (!patch) continue;
+    if (!patch) {
+      nextWindows[key] = { used: 0, startedAt: now };
+      continue;
+    }
     wrote = true;
     nextWindows[key] = {
       used: Math.max(0, patch.used),

@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <math.h>
 #include <WiFi.h>
+#include <NetworkClient.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <TFT_eSPI.h>
@@ -39,6 +40,20 @@ bool bootFired = false;
 
 String lastFrameSig;
 char lastClock[12] = "";
+int lastHttp = 0;
+
+void dropSprite() {
+  if (!sprOk) return;
+  spr.deleteSprite();
+  sprOk = false;
+}
+
+void makeSprite() {
+  if (sprOk) return;
+  spr.setColorDepth(16);
+  spr.createSprite(320, 240);
+  sprOk = spr.getPointer() != nullptr;
+}
 
 uint16_t levelColor(const char *lv) {
   if (lv && strcmp(lv, "crit") == 0) return COL_CRIT;
@@ -116,6 +131,12 @@ void showLinkDown(const char *msg) {
   }
 }
 
+void showHttpDown() {
+  char msg[16];
+  snprintf(msg, sizeof(msg), "http %d", lastHttp);
+  showLinkDown(msg);
+}
+
 template <typename D>
 void renderPayload(D &dev, JsonDocument &doc) {
   dev.fillScreen(COL_BG);
@@ -136,7 +157,7 @@ void renderPayload(D &dev, JsonDocument &doc) {
   dev.setTextColor(COL_PHOS, COL_BG);
   dev.drawString(hero["n"] | "FEED", 8, 28, 2);
   dev.setTextColor(COL_DIM, COL_BG);
-  String sub = String(hero["u"] | "units") + " · H/D/W CAP";
+  String sub = String(hero["u"] | "units") + " H/D/W CAP";
   sub.toUpperCase();
   dev.drawString(sub, 8, 46, 1);
 
@@ -218,12 +239,20 @@ void paintClock(const char *clock) {
 }
 
 bool fetchDevice() {
+  dropSprite();
   String url = String("http://") + QUOTA_HOST + ":" + QUOTA_PORT + QUOTA_PATH;
+  NetworkClient client;
   HTTPClient http;
-  http.setTimeout(4000);
-  if (!http.begin(url)) return false;
-  int code = http.GET();
-  if (code != 200) {
+  http.setConnectTimeout(5000);
+  http.setTimeout(8000);
+  if (!http.begin(client, QUOTA_HOST, (uint16_t)QUOTA_PORT, QUOTA_PATH, false)) {
+    lastHttp = 0;
+    Serial.printf("http begin failed %s\n", url.c_str());
+    return false;
+  }
+  lastHttp = http.GET();
+  Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
+  if (lastHttp != 200) {
     http.end();
     return false;
   }
@@ -231,32 +260,40 @@ bool fetchDevice() {
   http.end();
 
   JsonDocument doc;
-  if (deserializeJson(doc, payload)) return false;
+  if (deserializeJson(doc, payload)) {
+    lastHttp = -99;
+    return false;
+  }
 
   pollMs = doc["i"] | 8000;
   pollMs = constrain((int)pollMs, 5000, 10000);
 
-  const char *clock = doc["t"] | "--:--:--";
-  doc["t"] = "";
+  char clock[12];
+  strncpy(clock, doc["t"] | "--:--:--", sizeof(clock) - 1);
+  clock[sizeof(clock) - 1] = 0;
+  doc.remove("t");
   String sig;
   serializeJson(doc, sig);
   doc["t"] = clock;
 
   if (sig == lastFrameSig) {
+    makeSprite();
     paintClock(clock);
     return true;
   }
   lastFrameSig = sig;
   strncpy(lastClock, clock, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
+  makeSprite();
   showPayload(doc);
   return true;
 }
 
 void cycleHero() {
+  dropSprite();
+  NetworkClient client;
   HTTPClient http;
-  String url = String("http://") + QUOTA_HOST + ":" + QUOTA_PORT + "/api/settings";
-  if (!http.begin(url)) return;
+  if (!http.begin(client, QUOTA_HOST, (uint16_t)QUOTA_PORT, "/api/settings", false)) return;
   http.addHeader("Content-Type", "application/json");
 #ifdef QUOTA_TOKEN
   http.addHeader("X-Quota-Token", QUOTA_TOKEN);
@@ -288,25 +325,11 @@ void setup() {
   tft.writecommand(0x26);
   tft.writedata(1);
 
-  // Full-frame 16bpp sprite = 153600B; falls back to direct tft draws if alloc fails
-  spr.setColorDepth(16);
-  spr.createSprite(320, 240);
-  sprOk = spr.getPointer() != nullptr;
-
-  if (sprOk) {
-    spr.fillScreen(COL_BG);
-    drawHeader(spr, "--:--:--", "SYNC");
-    spr.setTextDatum(MC_DATUM);
-    spr.setTextColor(COL_DIM, COL_BG);
-    spr.drawString("joining wifi", 160, 120, 2);
-    spr.pushSprite(0, 0);
-  } else {
-    tft.fillScreen(COL_BG);
-    drawHeader(tft, "--:--:--", "SYNC");
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(COL_DIM, COL_BG);
-    tft.drawString("joining wifi", 160, 120, 2);
-  }
+  tft.fillScreen(COL_BG);
+  drawHeader(tft, "--:--:--", "SYNC");
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_DIM, COL_BG);
+  tft.drawString("joining wifi", 160, 120, 2);
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(WIFI_PS_NONE);
@@ -318,8 +341,10 @@ void setup() {
 
   if (WiFi.status() != WL_CONNECTED) {
     showLinkDown("wifi failed");
-  } else if (!fetchDevice()) {
-    showLinkDown("http failed");
+  } else {
+    Serial.printf("wifi %s -> %s:%u\n", WiFi.localIP().toString().c_str(), QUOTA_HOST, (unsigned)QUOTA_PORT);
+    delay(400);
+    if (!fetchDevice()) showHttpDown();
   }
   lastPoll = millis();
 }
@@ -331,7 +356,7 @@ void loop() {
       bootDownMs = millis();  // falling edge: restart settle window, swallows bounce
     } else if (!bootFired && millis() - bootDownMs >= 80) {
       cycleHero();  // held LOW a full 80ms: real press
-      fetchDevice();
+      if (!fetchDevice()) showHttpDown();
       lastPoll = millis();
       bootFired = true;
     }
@@ -346,7 +371,7 @@ void loop() {
       WiFi.reconnect();
       showLinkDown("wifi dropped");
     } else if (!fetchDevice()) {
-      showLinkDown("http failed");
+      showHttpDown();
     }
   }
 }

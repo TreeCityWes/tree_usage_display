@@ -47,6 +47,9 @@ export async function collectOpenAI(): Promise<AdapterResult> {
       day: { used: day, resetAt: nextDay * 1000 },
       week: { used: week, resetAt: nextWeek * 1000 },
     },
-    status: { state: "ok", detail: `$${day.toFixed(2)} today / $${week.toFixed(2)} this week` },
+    status: {
+      state: "ok",
+      detail: `API org $${day.toFixed(2)} today / $${week.toFixed(2)} week — not ChatGPT Plus/Codex`,
+    },
   };
 }

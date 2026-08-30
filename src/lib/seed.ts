@@ -25,11 +25,11 @@ export const DEFAULT_FEEDS: FeedConfig[] = [
   },
   {
     id: "kimi",
-    label: "Kimi",
+    label: "Kimi Code",
     short: "KIMI",
-    unit: "usd",
+    unit: "%",
     color: FEED_COLORS.kimi,
-    limits: { hour: 10, day: 25, week: 50 },
+    limits: { hour: 100, day: 100, week: 100 },
     burnPerMinute: 0,
     source: "kimi",
   },
@@ -81,14 +81,19 @@ export function migrateStore(store: Store, now = Date.now()): Store {
     };
   }
 
-  const known = new Set(store.feeds.map((feed) => feed.id));
+  const feeds = store.feeds.map((feed) => {
+    if (feed.id !== "kimi" || feed.source !== "kimi" || feed.unit === "%") return feed;
+    return { ...feed, label: "Kimi Code", unit: "%", limits: { hour: 100, day: 100, week: 100 } };
+  });
+  const known = new Set(feeds.map((feed) => feed.id));
   const missing = DEFAULT_FEEDS.filter((feed) => !known.has(feed.id));
-  if (missing.length === 0) return store;
+  const kimiMigrated = feeds.some((feed, i) => feed !== store.feeds[i]);
+  if (missing.length === 0 && !kimiMigrated) return store;
+  const nextFeeds = missing.length ? [...feeds, ...missing] : feeds;
 
-  const feeds = [...store.feeds, ...missing];
   const state = { ...store.state };
   for (const feed of missing) {
     state[feed.id] ??= { windows: emptyWindows(now) };
   }
-  return { ...store, feeds, state };
+  return { ...store, feeds: nextFeeds, state };
 }

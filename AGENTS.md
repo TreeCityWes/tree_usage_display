@@ -14,3 +14,5 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Checks: `npm run lint`, `npm run typecheck`, `npm test` (vitest).
 - The 320×240 LCD layout is locked in lockstep between `src/lib/theme.ts` + `src/components/lcd-screen.tsx` and the `COL_*` macros in `firmware/src/main.cpp` — don't drift them.
 - Mutating API routes honor an optional `QUOTA_TOKEN`, sent as the `X-Quota-Token` header.
+- Hardware is the USB-C **ESP32-2432S029** (inverted ILI9341). Flash needs BOOT held; never commit `firmware/include/secrets.h` or `.env`.
+- Collectors are server-only. OpenAI admin = API org $, Claude is opt-in local OAuth, Kimi `sk-kimi-` is Code plan %, Z.ai is coding-plan %, Grok needs `xai-token-` management key + team id. Do not scrape ChatGPT or Gemini Workspace.

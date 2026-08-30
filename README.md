@@ -1,47 +1,57 @@
 # LimitRig
 
-A desk-mount quota monitor for an **ESP32 Cheap Yellow Display** (ESP32-2432S028, 320×240 ILI9341). It tracks hourly, daily, and weekly subscription caps and redraws every 5–10 seconds.
+Desk-mount quota monitor for a **Sunton ESP32-2432S029** Cheap Yellow Display (USB-C, 320×240 inverted ILI9341). It shows hourly, daily, and weekly caps and redraws every 5–10 seconds.
 
-The current skin is **P3 amber CRT**. Palette lives in `src/lib/theme.ts`; firmware colors in `firmware/src/main.cpp` must stay in lockstep.
+Skin is **P3 amber CRT**. Palette lives in `src/lib/theme.ts`; firmware `COL_*` macros in `firmware/src/main.cpp` must stay in lockstep.
 
 This repo is the companion server, a 1:1 LCD preview, and the firmware the board flashes.
 
 ## What you get
 
-- Live 320×240 phosphor-style panel (hero feed + H/D/W gauges)
+- Live 320×240 phosphor panel (hero feed + H/D/W gauges)
 - Auto-focus on the worst window (70% warn, 90% critical)
-- Seeded feeds: OpenAI, X API, GitHub Actions, Vercel
-- `POST /api/ingest` so scripts, webhooks, or cron can count real usage
+- Server-side collectors for OpenAI API spend, Claude Code, Kimi Code, Z.ai GLM Coding Plan, and xAI prepaid
+- `POST /api/ingest` if you want to count usage yourself
 - PlatformIO firmware that paints the same layout over Wi-Fi
 
-No cloud account is required. Simulation is on by default so the bezel moves immediately.
+The ESP32 never sees provider keys. It only `GET`s `/api/device` on your LAN.
 
 ## Run locally
 
 ```bash
 npm install
-npm run dev
+cp .env.example .env   # fill only the keys you have
+npm run dev            # binds 0.0.0.0:43127
 ```
 
-Open [http://127.0.0.1:43127](http://127.0.0.1:43127). The preview polls `/api/device` on the same interval the ESP32 uses.
-
-Checks:
+Open [http://127.0.0.1:43127](http://127.0.0.1:43127). The preview polls `/api/device` on the same interval the ESP32 uses. Keep this process running whenever the desk display should be live.
 
 ```bash
-npm test           # vitest unit tests in tests/*.test.ts
+npm test
 npm run typecheck
 npm run lint
 ```
 
-## Talk to the board
+## Live collectors
 
-The firmware only needs one JSON GET:
+Copy `.env.example` → `.env` (or `.env.local`). Restart `npm run dev`, then **Collectors → Refresh now**. Missing keys are skipped, not fatal. Do not prefix any of these with `NEXT_PUBLIC_`.
+
+| Feed | Env | What it actually measures |
+| --- | --- | --- |
+| OpenAI | `OPENAI_ADMIN_KEY` | API **org spend** (admin key, not `sk-`). Not ChatGPT Plus/Codex remaining %. |
+| Claude | `CLAUDE_USAGE=1` | 5h / 7d % from the local Claude Code login (`~/.claude/.credentials.json`). Undocumented; opt-in. |
+| Kimi | `MOONSHOT_API_KEY` | `sk-kimi-` Code membership → 5h / week %. Open Platform keys → remaining USD. |
+| Z.ai | `ZAI_API_KEY` | GLM **coding plan** 5h / week %. Not pay-as-you-go API credits. |
+| Grok | `XAI_MANAGEMENT_KEY` + `XAI_TEAM_ID` | Management key (`xai-token-…`), not an `xai-` inference key. Prepaid USD. |
+| Gemini | — | Workspace Gemini has no remaining-% API. Skipped. |
+
+Collectors run at most every 3 minutes. USD feeds (OpenAI, Grok, Open Platform Kimi) use the hour/day/week **dollar caps** you set on the Bench.
+
+## Talk to the board
 
 ```
 GET /api/device
 ```
-
-Compact payload (under 1 KB):
 
 ```json
 {
@@ -49,64 +59,33 @@ Compact payload (under 1 KB):
   "t": "18:52:08",
   "a": 1,
   "auto": true,
-  "focus": "github",
+  "focus": "zai",
   "h": {
-    "id": "github",
-    "n": "GH ACT",
-    "u": "min",
-    "c": "#ffb347",
+    "id": "zai",
+    "n": "Z.AI",
+    "u": "%",
+    "c": "#e8c9a0",
     "w": [
-      { "k": "H", "u": 4, "l": 40, "p": 11, "lv": "ok" },
-      { "k": "D", "u": 273, "l": 300, "p": 91, "lv": "crit" },
-      { "k": "W", "u": 1100, "l": 2000, "p": 55, "lv": "ok" }
+      { "k": "H", "u": 1, "l": 100, "p": 1, "lv": "ok" },
+      { "k": "D", "u": 0, "l": 100, "p": 0, "lv": "ok" },
+      { "k": "W", "u": 5, "l": 100, "p": 5, "lv": "ok" }
     ]
   },
-  "s": [
-    { "id": "openai", "n": "OPENAI", "p": 78, "lv": "warn" }
-  ]
+  "s": [{ "id": "kimi", "n": "KIMI", "p": 23, "lv": "ok" }]
 }
 ```
 
-### Log real usage
-
-One ingest counts against hour, day, and week:
-
-```bash
-curl -s -X POST http://127.0.0.1:43127/api/ingest \
-  -H 'content-type: application/json' \
-  -d '{"feedId":"openai","amount":12}'
-```
-
-Add or reset feeds from the Bench panel, or:
-
-```bash
-curl -s -X POST http://127.0.0.1:43127/api/feeds \
-  -H 'content-type: application/json' \
-  -d '{"label":"Anthropic","short":"CLAUDE","unit":"tok","limits":{"hour":400,"day":8000,"week":40000}}'
-```
-
-### Auth (optional)
-
-The server supports opt-in token auth for mutating endpoints (`/api/ingest`, `/api/feeds`, `/api/settings`). Set `QUOTA_TOKEN` when running the server; clients must then send `X-Quota-Token: <token>` (or `?token=`). `GET /api/device` and `GET /api/snapshot` stay open by design.
-
-```bash
-curl -s -X POST http://127.0.0.1:43127/api/ingest \
-  -H 'content-type: application/json' \
-  -H 'X-Quota-Token: mytoken' \
-  -d '{"feedId":"openai","amount":12}'
-```
-
-With `QUOTA_TOKEN` unset, everything is open, as before.
+Mutating routes (`/api/ingest`, `/api/feeds`, `/api/settings`, `/api/collect`) honor optional `QUOTA_TOKEN` as `X-Quota-Token`. Device and snapshot GETs stay open.
 
 ## Flash the ESP32
 
-Hardware: **Sunton ESP32-2432S028** (Cheap Yellow Display), ~$12–20. You need [PlatformIO](https://platformio.org/) to build and flash; copy `firmware/include/secrets.h.example` to `secrets.h` and fill in your Wi-Fi credentials (and optionally `QUOTA_TOKEN`).
+See [firmware/README.md](firmware/README.md). Copy `firmware/include/secrets.h.example` → `secrets.h` (gitignored): 2.4 GHz Wi-Fi plus this PC’s LAN IP as `QUOTA_HOST`.
 
-See firmware/README.md for the full flashing guide.
+This CH340 board needs **BOOT held** to enter download mode. Windows often needs `PYTHONUTF8=1` so PlatformIO does not crash mid-flash.
+
+If the LCD says `http -1` / `http failed`: the companion is down, `QUOTA_HOST` is stale, or Windows Firewall / a VPN (Twingate) is blocking inbound TCP **43127** (Ethernet set to Public is a common cause).
 
 ## Restyle
-
-All phosphor colors live in one place:
 
 ```
 src/lib/theme.ts           web LCD + bezel + bench accents
@@ -115,34 +94,16 @@ src/app/globals.css        .dark tokens for the Bench cards
 src/app/layout.tsx         Oxanium + Share Tech Mono
 ```
 
-Do not change the 320×240 layout unless you also redraw `firmware/src/main.cpp`. Hex in `theme.ts` and the `C565(...)` macros should describe the same RGB.
+Do not change the 320×240 layout unless you also redraw `firmware/src/main.cpp`.
 
 ## Layout
 
 ```
-src/app/api/device     ESP32 JSON
-src/app/api/snapshot   full bench payload
-src/app/api/ingest     usage counter
-src/app/api/feeds      add / reset / remove
-src/lib/quotas.ts      window math
-firmware/src/main.cpp  TFT_eSPI twin
-data/store.json        local state (gitignored)
+src/app/api/device       ESP32 JSON
+src/app/api/snapshot     full bench payload
+src/app/api/collect      force collector refresh
+src/app/api/ingest       usage counter
+src/lib/collectors/      server-only provider adapters
+firmware/src/main.cpp    TFT_eSPI twin
+data/store.json          local state (gitignored)
 ```
-
-Windows don't reset on wall-clock boundaries: each one rolls on its own offset, measured from when it started ticking (`startedAt + span`).
-
-## Live usage
-
-The LCD does not call OpenAI/Claude/etc. A collector on this machine does, then writes numbers into the local store.
-
-1. Copy `.env.example` to `.env.local`.
-2. Fill only the keys you have. Missing keys are skipped, not fatal.
-3. Restart `npm run dev`.
-4. Use **Collectors → Refresh now** on the Bench.
-
-Safety notes:
-
-- Keys are server-only. Do not prefix them with `NEXT_PUBLIC_`.
-- The ESP32 still only GETs `/api/device` over HTTP on your LAN.
-- Claude is opt-in (`CLAUDE_USAGE=1`) because it reads the local Claude Code login and hits an undocumented usage route.
-- Collectors run at most every 3 minutes. Google Workspace Gemini is not collected.

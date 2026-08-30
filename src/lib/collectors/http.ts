@@ -1,4 +1,4 @@
-const SECRET_RE = /(Bearer\s+)\S+|(sk-[a-zA-Z0-9_-]+)|(sk-ant[a-zA-Z0-9_-]*)/gi;
+const SECRET_RE = /(Bearer\s+)\S+|(sk-kimi-[A-Za-z0-9_-]+)|(sk-ant[A-Za-z0-9_-]*)|(sk-[A-Za-z0-9_-]+)/gi;
 
 export function sanitizeError(message: string) {
   return message.replace(SECRET_RE, "[redacted]").replace(/[A-Za-z]:\\Users\\[^\\]+/g, "~");
