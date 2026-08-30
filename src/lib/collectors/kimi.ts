@@ -1,10 +1,7 @@
-import { env, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
+import { isKimiCodeKey, kimiCodeCandidate, kimiPlatformKey } from "@/lib/collectors/configured";
+import { fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
 import { readStore } from "@/lib/store";
-
-function isKimiCodeKey(key: string) {
-  return key.startsWith("sk-kimi-");
-}
 
 function quotaPct(block: Record<string, unknown> | null) {
   if (!block) return null;
@@ -38,12 +35,25 @@ export function parseKimiCodeUsages(json: unknown): CollectorWindows {
     const unit = String(window?.timeUnit ?? "");
     const patch = quotaPct(detail);
     if (!patch) continue;
-    if (duration === 300 && unit.includes("MINUTE")) windows.hour = patch;
+    if (duration === 300 && unit.includes("MINUTE")) windows.hour = { ...patch, code: "5H" };
   }
   return windows;
 }
 
-async function collectKimiCode(key: string): Promise<AdapterResult> {
+/** Kimi Code plan meters (sk-kimi- membership key) — the SUBSCRIPTION-page feed. */
+export async function collectKimi(): Promise<AdapterResult> {
+  const key = await kimiCodeCandidate();
+  if (!key) {
+    return { status: { state: "skipped", detail: "Set a Kimi Code sk-kimi- key as MOONSHOT_API_KEY." } };
+  }
+  if (!isKimiCodeKey(key)) {
+    return {
+      status: {
+        state: "skipped",
+        detail: "Open Platform key detected — it feeds the Kimi API card; the Code plan needs an sk-kimi- key.",
+      },
+    };
+  }
   const { json } = await fetchJson("https://api.kimi.com/coding/v1/usages", {
     headers: { Authorization: `Bearer ${key}` },
   });
@@ -61,7 +71,17 @@ async function collectKimiCode(key: string): Promise<AdapterResult> {
   };
 }
 
-async function collectKimiBalance(key: string): Promise<AdapterResult> {
+/** Moonshot Open Platform prepaid balance — the API-page Kimi feed. */
+export async function collectKimiApi(): Promise<AdapterResult> {
+  const key = await kimiPlatformKey();
+  if (!key) {
+    return {
+      status: {
+        state: "skipped",
+        detail: "Set MOONSHOT_PLATFORM_KEY (an Open Platform key; a non-code MOONSHOT_API_KEY also works).",
+      },
+    };
+  }
   const { json } = await fetchJson("https://api.moonshot.ai/v1/users/me/balance", {
     headers: { Authorization: `Bearer ${key}` },
   });
@@ -72,24 +92,16 @@ async function collectKimiBalance(key: string): Promise<AdapterResult> {
   }
 
   const store = await readStore();
-  const limits = store.feeds.find((feed) => feed.id === "kimi")?.limits ?? { hour: 10, day: 25, week: 50 };
-  const spent = (cap: number) => Math.max(0, cap - available);
+  // The week "limit" doubles as the balance reference: bar fill = how far below it you've drained.
+  const cap = store.feeds.find((feed) => feed.source === "kimi-api")?.limits.week ?? 50;
 
   return {
-    feedId: "kimi",
+    feedId: "kimi-api",
     windows: {
-      hour: { used: spent(limits.hour) },
-      day: { used: spent(limits.day) },
-      week: { used: spent(limits.week) },
+      // Negative used = balance above the budget line; the true dollars survive
+      // to the display instead of capping at the configured budget.
+      week: { used: cap - available, code: "BAL" },
     },
     status: { state: "ok", detail: `$${available.toFixed(2)} remaining (Open Platform)` },
   };
-}
-
-export async function collectKimi(): Promise<AdapterResult> {
-  const key = env("MOONSHOT_API_KEY") || env("KIMI_API_KEY") || env("KIMI_CODING_API_KEY");
-  if (!key) {
-    return { status: { state: "skipped", detail: "Set a Kimi Code sk-kimi- key as MOONSHOT_API_KEY." } };
-  }
-  return isKimiCodeKey(key) ? collectKimiCode(key) : collectKimiBalance(key);
 }

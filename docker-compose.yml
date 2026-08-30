@@ -1,0 +1,18 @@
+services:
+  usage-monitor:
+    build: .
+    image: treecity-usage-monitor
+    container_name: usage-monitor
+    ports:
+      - "43127:43127"
+    volumes:
+      # store.json + secrets.json + auth.json — backups of this volume contain
+      # your provider credentials.
+      - monitor-data:/data
+    # Everything can be configured from /config in the browser; use an env
+    # file only if you prefer credentials as environment variables:
+    # env_file: .env
+    restart: unless-stopped
+
+volumes:
+  monitor-data:

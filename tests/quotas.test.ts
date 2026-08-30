@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_TITLE } from "@/lib/seed";
 import {
   alertLevel,
   applyBurn,
@@ -9,11 +10,13 @@ import {
   slugify,
   tickStore,
   toDevicePayload,
+  toSnapshot,
   uniqueId,
 } from "@/lib/quotas";
 import {
   WINDOW_KEYS,
   type FeedConfig,
+  type FeedSource,
   type FeedState,
   type Store,
   type WindowKey,
@@ -52,10 +55,9 @@ function makeState(now: number, used = 0): FeedState {
 
 function makeStore(overrides: Partial<Store> = {}): Store {
   return {
+    title: "USAGE MONITOR",
     simulate: true,
     pollIntervalMs: 5_000,
-    autoFocus: true,
-    focusedFeedId: null,
     feeds: [],
     state: {},
     lastTickAt: T0,
@@ -159,6 +161,22 @@ describe("rolloverWindows", () => {
     WINDOW_KEYS.forEach((key) => {
       expect(rolled.windows[key]).toEqual({ used: 0, startedAt: T0 });
     });
+  });
+
+  it("rolls over an explicitly manual feed, disabled or not", () => {
+    const state: FeedState = {
+      windows: {
+        hour: { used: 42, startedAt: T0 - HOUR_MS - 1 },
+        day: { used: 42, startedAt: T0 - 1_000 },
+        week: { used: 42, startedAt: T0 - 1_000 },
+      },
+    };
+    for (const feed of [
+      makeFeed({ source: "manual" }),
+      makeFeed({ source: "manual", enabled: false }),
+    ]) {
+      expect(rolloverWindows(feed, state, T0).windows.hour).toEqual({ used: 0, startedAt: T0 });
+    }
   });
 
   it("never rolls over live feeds, even when expired", () => {
@@ -308,49 +326,21 @@ describe("tickStore", () => {
 });
 
 describe("buildSnapshots", () => {
-  function heroFixture() {
+  it("snapshots every feed in store order with per-feed usage", () => {
     const a = makeFeed({ id: "a", label: "Alpha", short: "AL", unit: "u1", color: "#111111" });
     const b = makeFeed({ id: "b", label: "Beta", short: "BE", unit: "u2", color: "#222222" });
-    return {
-      a,
-      b,
-      store: makeStore({
-        feeds: [a, b],
-        state: {
-          a: makeState(T0, 10),
-          b: makeState(T0, 90),
-        },
-      }),
-    };
-  }
-
-  it("autoFocus=true picks the feed with the highest worstPct", () => {
-    const { store } = heroFixture();
-    const { feeds, hero } = buildSnapshots(store, T0);
+    const store = makeStore({
+      feeds: [a, b],
+      state: { a: makeState(T0, 10), b: makeState(T0, 90) },
+    });
+    const { feeds } = buildSnapshots(store, T0);
     expect(feeds.map((f) => f.id)).toEqual(["a", "b"]);
-    expect(hero).not.toBeNull();
-    expect(hero?.id).toBe("b");
-    expect(hero?.worstPct).toBe(90);
+    expect(feeds[1].worstPct).toBe(90);
   });
 
-  it("autoFocus=false with a valid focusedFeedId picks that feed", () => {
-    const { store } = heroFixture();
-    const focused = makeStore({ ...store, autoFocus: false, focusedFeedId: "a" });
-    const { hero } = buildSnapshots(focused, T0);
-    expect(hero?.id).toBe("a");
-  });
-
-  it("autoFocus=false with an unknown focusedFeedId falls back to the worst feed", () => {
-    const { store } = heroFixture();
-    const focused = makeStore({ ...store, autoFocus: false, focusedFeedId: "does-not-exist" });
-    const { hero } = buildSnapshots(focused, T0);
-    expect(hero?.id).toBe("b");
-  });
-
-  it("returns hero null for a store with no feeds", () => {
-    const { feeds, hero } = buildSnapshots(makeStore({ feeds: [], state: {} }), T0);
+  it("returns an empty list for a store with no feeds", () => {
+    const { feeds } = buildSnapshots(makeStore({ feeds: [], state: {} }), T0);
     expect(feeds).toEqual([]);
-    expect(hero).toBeNull();
   });
 });
 
@@ -420,50 +410,240 @@ describe("toDevicePayload", () => {
         },
       },
     };
-    return { store: makeStore({ simulate: false, autoFocus: true, focusedFeedId: null, feeds, state }) };
+    return { store: makeStore({ simulate: false, feeds, state }) };
   }
 
-  it("emits the full shape with ordered window codes, hero exclusion, and 3-entry cap", () => {
+  it("emits the full shape with ordered window codes and integer percentages", () => {
     const { store } = payloadFixture();
     const payload = toDevicePayload(store, T0);
 
     expect(payload.i).toBe(5_000);
     expect(typeof payload.t).toBe("string");
     expect(payload.t).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-    expect(payload.auto).toBe(true);
-    expect(payload.focus).toBe("f5");
-
     expect(payload.a).toBe(2);
-    expect(payload.h).not.toBeNull();
-    expect(payload.h?.id).toBe("f5");
-    expect(payload.h?.n).toBe("F5");
-    expect(payload.h?.c).toBe("#050505");
-    expect(payload.h?.w.map((w) => w.k)).toEqual(["H", "D", "W"]);
 
-    const byKey = new Map(payload.h!.w.map((w) => [w.k, w]));
+    const f5 = payload.f.find((f) => f.id === "f5");
+    expect(f5).toBeDefined();
+    expect(f5?.n).toBe("F5");
+    expect(f5?.w.map((w) => w.k)).toEqual(["H", "D", "W"]);
+
+    const byKey = new Map(f5!.w.map((w) => [w.k, w]));
     expect(byKey.get("H")).toMatchObject({ u: 123, l: 300, p: 41, lv: "ok" });
     expect(byKey.get("D")).toMatchObject({ u: 1_501, l: 3_000, p: 50, lv: "ok" });
     expect(byKey.get("W")).toMatchObject({ u: 19_950, l: 21_000, p: 95, lv: "crit" });
-    payload.h!.w.forEach((w) => {
-      expect(typeof w.u).toBe("number");
-      expect(typeof w.l).toBe("number");
-      expect(Number.isInteger(w.p)).toBe(true);
+    payload.f.forEach((f) => {
+      expect(Number.isInteger(f.p)).toBe(true);
+      f.w.forEach((w) => {
+        expect(typeof w.u).toBe("number");
+        expect(typeof w.l).toBe("number");
+        expect(Number.isInteger(w.p)).toBe(true);
+      });
     });
+  });
 
-    expect(payload.s.map((entry) => entry.id)).toEqual(["f1", "f2", "f3"]);
-    expect(payload.s).toHaveLength(3);
-    expect(payload.s[2]).toMatchObject({ n: "F3", p: 75, lv: "warn" });
-    expect(payload.s.every((entry) => entry.id !== "f5")).toBe(true);
-    payload.s.forEach((entry) => {
-      expect(Number.isInteger(entry.p)).toBe(true);
-    });
+  it("carries the store title as an upper-cased 14-char header", () => {
+    const { store } = payloadFixture();
+    expect(toDevicePayload(store, T0).hdr).toBe("USAGE MONITOR");
+    expect(toDevicePayload({ ...store, title: "wes rig" }, T0).hdr).toBe("WES RIG");
+    expect(toDevicePayload({ ...store, title: "a very long title indeed" }, T0).hdr).toBe(
+      "A VERY LONG TI",
+    );
+  });
+
+  it("falls back to the default title when the title is empty", () => {
+    const { store } = payloadFixture();
+    expect(toDevicePayload({ ...store, title: "" }, T0).hdr).toBe(DEFAULT_TITLE);
   });
 
   it("degrades gracefully for a store with no feeds", () => {
     const payload = toDevicePayload(makeStore({ feeds: [], state: {}, simulate: false }), T0);
-    expect(payload.focus).toBeNull();
-    expect(payload.h).toBeNull();
-    expect(payload.s).toEqual([]);
+    expect(payload.f).toEqual([]);
     expect(payload.a).toBe(0);
+  });
+
+  it("drops disabled feeds from the roster and alert count", () => {
+    const { store } = payloadFixture();
+    const feeds = store.feeds.map((feed) =>
+      feed.id === "f3" || feed.id === "f5" ? { ...feed, enabled: false } : feed,
+    );
+    const payload = toDevicePayload({ ...store, feeds }, T0);
+
+    // Roster sorts by worst% descending (f4 4% > f2 2% > f1 1%).
+    expect(payload.f.map((f) => f.id)).toEqual(["f4", "f2", "f1"]);
+    // f5 (crit) and f3 (warn) were the only alerts.
+    expect(payload.a).toBe(0);
+  });
+
+  it("orders the roster: plan meters by worst% desc, then usd feeds, ghosts last", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "ghosty", unit: "usd", ghost: true }),
+      makeFeed({ id: "cool", unit: "%" }),
+      makeFeed({ id: "balance", unit: "usd" }),
+      makeFeed({ id: "hot", unit: "%" }),
+    ];
+    const at = (used: number) => ({ used, startedAt: T0 });
+    const state: Record<string, FeedState> = {
+      ghosty: { windows: { hour: at(99), day: at(990), week: at(6_930) } },
+      cool: { windows: { hour: at(5), day: at(50), week: at(350) } },
+      balance: { windows: { hour: at(50), day: at(500), week: at(3_500) } },
+      hot: { windows: { hour: at(80), day: at(800), week: at(5_600) } },
+    };
+    const store: Store = {
+      simulate: false,
+      pollIntervalMs: 8000,
+      title: "USAGE MONITOR",
+      feeds,
+      state,
+      lastTickAt: T0,
+    };
+    const payload = toDevicePayload(store, T0);
+    // hot (80%) > cool (5%), then the usd feed despite its 50% > cool, then the ghost despite 99%.
+    expect(payload.f.map((f) => f.id)).toEqual(["hot", "cool", "balance", "ghosty"]);
+  });
+
+  it("renders a BAL-coded window as dollars even on a percent feed", () => {
+    // Moonshot Open Platform: the kimi feed stays unit "%" (seed migration pins
+    // it there), but the collector marks the balance window code "BAL" — the
+    // device must show remaining dollars, not a fake percent.
+    const feed = makeFeed({ id: "kimi", unit: "%", source: "kimi", limits: { hour: 100, day: 100, week: 100 } });
+    const state: Record<string, FeedState> = {
+      kimi: {
+        windows: {
+          hour: { used: 0, startedAt: T0 },
+          day: { used: 0, startedAt: T0 },
+          week: { used: 38.5, startedAt: T0, code: "BAL" },
+        },
+        metered: ["week"],
+      },
+    };
+    const payload = toDevicePayload(makeStore({ simulate: false, feeds: [feed], state }), T0);
+    const entry = payload.f.find((f) => f.id === "kimi");
+    expect(entry).toBeDefined();
+    expect(entry?.w).toHaveLength(1);
+    expect(entry?.w[0].k).toBe("BAL");
+    // BAL shows remaining: limit 100 - used 38.5.
+    expect(entry?.w[0].d).toBe("$61.50");
+    expect(entry?.pd).toBe("$61.50");
+  });
+
+  it("tags every roster entry with its page and orders SUBSCRIPTION before API", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "spend", unit: "usd", group: "api" }),
+      makeFeed({ id: "plan", unit: "%", group: "sub" }),
+      makeFeed({ id: "untagged" }),
+    ];
+    const state: Record<string, FeedState> = {
+      spend: makeState(T0, 90),
+      plan: makeState(T0, 10),
+      untagged: makeState(T0, 50),
+    };
+    const payload = toDevicePayload(makeStore({ simulate: false, feeds, state }), T0);
+    // Untagged feeds default to the SUBSCRIPTION page; API feeds sort below the
+    // whole sub block even when hotter, so the device pages stay contiguous.
+    expect(payload.f.map((f) => [f.id, f.pg])).toEqual([
+      ["untagged", "S"],
+      ["plan", "S"],
+      ["spend", "A"],
+    ]);
+  });
+
+  it("emits the orientation flag for the firmware", () => {
+    const { store } = payloadFixture();
+    expect(toDevicePayload(store, T0).o).toBe(0);
+    expect(toDevicePayload({ ...store, orientation: "portrait" }, T0).o).toBe(0);
+    expect(toDevicePayload({ ...store, orientation: "landscape" }, T0).o).toBe(1);
+  });
+
+  it("drops collector feeds whose credential is missing, except in demo mode", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "claude", source: "claude", unit: "%" }),
+      makeFeed({ id: "openai", source: "openai", unit: "usd" }),
+      makeFeed({ id: "hand", source: "manual" }),
+    ];
+    const state: Record<string, FeedState> = {
+      claude: makeState(T0, 95),
+      openai: makeState(T0, 95),
+      hand: makeState(T0, 10),
+    };
+    const store = makeStore({ simulate: false, feeds, state });
+    const configured = new Set<FeedSource>(["claude"]);
+
+    const payload = toDevicePayload(store, T0, configured);
+    // Manual feeds never need a credential; keyless openai is left off entirely
+    // — no ghost row — and its crit state stays out of the alert count.
+    expect(payload.f.map((f) => f.id).sort()).toEqual(["claude", "hand"]);
+    expect(payload.a).toBe(1);
+
+    const demo = toDevicePayload({ ...store, demo: true }, T0, configured);
+    expect(demo.f.map((f) => f.id).sort()).toEqual(["claude", "hand", "openai"]);
+  });
+
+  it("shows the true balance above the budget and pins overdraft at $0 left", () => {
+    const feed = makeFeed({ id: "grok", unit: "usd", source: "grok", limits: { hour: 5, day: 20, week: 80 } });
+    const balState = (used: number): FeedState => ({
+      windows: {
+        hour: { used: 0, startedAt: T0 },
+        day: { used: 0, startedAt: T0 },
+        week: { used, startedAt: T0, code: "BAL" },
+      },
+      metered: ["week"],
+    });
+
+    const above = toDevicePayload(
+      makeStore({ simulate: false, feeds: [feed], state: { grok: balState(-20) } }),
+      T0,
+    ).f[0];
+    // $100 in the account against an $80 budget: bar pins at 0%, dollars stay honest.
+    expect(above.w[0]).toMatchObject({ k: "BAL", p: 0, d: "$100" });
+    expect(above.lv).toBe("ok");
+
+    const overdrawn = toDevicePayload(
+      makeStore({ simulate: false, feeds: [feed], state: { grok: balState(92.5) } }),
+      T0,
+    ).f[0];
+    // Overdraft: used runs past the cap (crit) and remaining clamps to $0 — no Math.abs.
+    expect(overdrawn.w[0]).toMatchObject({ k: "BAL", d: "$0.00" });
+    expect(overdrawn.w[0].p).toBeGreaterThan(100);
+    expect(overdrawn.lv).toBe("crit");
+  });
+});
+
+describe("toSnapshot", () => {
+  it("keeps disabled feeds flagged for /config but out of the alert count and device payload", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "on" }),
+      makeFeed({ id: "off", enabled: false }),
+    ];
+    const store = makeStore({
+      simulate: false,
+      feeds,
+      state: { on: makeState(T0, 10), off: makeState(T0, 95) },
+    });
+    const snapshot = toSnapshot(store, T0);
+
+    expect(snapshot.feeds.map((f) => f.id)).toEqual(["on", "off"]);
+    expect(snapshot.feeds.map((f) => f.enabled)).toEqual([true, false]);
+    expect(snapshot.alerts).toBe(0);
+    expect(snapshot.device.f.map((f) => f.id)).toEqual(["on"]);
+  });
+
+  it("mirrors the device alert count even when configured filtering shrinks the roster", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "claude", source: "claude", unit: "%" }),
+      makeFeed({ id: "openai", source: "openai", unit: "usd" }),
+    ];
+    const store = makeStore({
+      simulate: false,
+      feeds,
+      state: { claude: makeState(T0, 95), openai: makeState(T0, 95) },
+    });
+    const snapshot = toSnapshot(store, T0, new Set<FeedSource>(["claude"]));
+    // Both feeds sit at crit, but only the configured one is on the device — the
+    // dashboard badge counts the same roster, so the two can never disagree.
+    expect(snapshot.device.a).toBe(1);
+    expect(snapshot.alerts).toBe(1);
+    // /config still sees everything, flagged rather than filtered.
+    expect(snapshot.feeds).toHaveLength(2);
+    expect(snapshot.feeds.map((f) => f.configured)).toEqual([true, false]);
   });
 });

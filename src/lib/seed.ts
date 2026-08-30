@@ -1,68 +1,107 @@
 import { emptyWindows } from "@/lib/quotas";
-import { FEED_COLORS } from "@/lib/theme";
+import { FEED_COLORS, isValidThemeKey } from "@/lib/theme";
 import type { FeedConfig, Store } from "@/lib/types";
 
 export const DEFAULT_FEEDS: FeedConfig[] = [
   {
-    id: "openai",
-    label: "OpenAI API",
-    short: "OPENAI",
-    unit: "usd",
-    color: FEED_COLORS.openai,
-    limits: { hour: 5, day: 20, week: 80 },
-    burnPerMinute: 0,
-    source: "openai",
-  },
-  {
     id: "claude",
-    label: "Claude Max",
+    label: "Claude",
     short: "CLAUDE",
     unit: "%",
     color: FEED_COLORS.claude,
     limits: { hour: 100, day: 100, week: 100 },
     burnPerMinute: 0,
     source: "claude",
+    group: "sub",
   },
   {
     id: "kimi",
     label: "Kimi Code",
-    short: "KIMI",
+    short: "KIMI CODE",
     unit: "%",
     color: FEED_COLORS.kimi,
     limits: { hour: 100, day: 100, week: 100 },
     burnPerMinute: 0,
     source: "kimi",
+    group: "sub",
   },
   {
     id: "zai",
-    label: "Z.ai GLM",
-    short: "Z.AI",
+    label: "Z.ai Coding",
+    short: "Z.AI CODING",
     unit: "%",
     color: FEED_COLORS.zai,
     limits: { hour: 100, day: 100, week: 100 },
     burnPerMinute: 0,
     source: "zai",
+    group: "sub",
+  },
+  {
+    id: "cursor",
+    label: "Cursor Pro",
+    short: "CURSOR PRO",
+    unit: "%",
+    color: FEED_COLORS.cursor,
+    limits: { hour: 100, day: 100, week: 100 },
+    burnPerMinute: 0,
+    source: "cursor",
+    group: "sub",
+  },
+  {
+    id: "openai",
+    label: "OpenAI API",
+    short: "OPENAI API",
+    unit: "usd",
+    color: FEED_COLORS.openai,
+    limits: { hour: 5, day: 20, week: 80 },
+    burnPerMinute: 0,
+    source: "openai",
+    group: "api",
+  },
+  {
+    id: "anthropic",
+    label: "Claude API",
+    short: "CLAUDE API",
+    unit: "usd",
+    color: FEED_COLORS.anthropic,
+    limits: { hour: 5, day: 20, week: 80 },
+    burnPerMinute: 0,
+    source: "anthropic",
+    group: "api",
+  },
+  {
+    id: "kimi-api",
+    label: "Kimi API",
+    short: "KIMI API",
+    unit: "usd",
+    color: FEED_COLORS.kimiApi,
+    limits: { hour: 10, day: 25, week: 50 },
+    burnPerMinute: 0,
+    source: "kimi-api",
+    group: "api",
   },
   {
     id: "grok",
-    label: "Grok",
-    short: "GROK",
+    label: "Grok API",
+    short: "GROK API",
     unit: "usd",
     color: FEED_COLORS.grok,
     limits: { hour: 5, day: 20, week: 80 },
     burnPerMinute: 0,
     source: "grok",
+    group: "api",
   },
 ];
 
 const LEGACY_DEMO_IDS = new Set(["openai", "x-api", "github", "vercel"]);
 
+export const DEFAULT_TITLE = "TREECITY.DEV";
+
 export function createDefaultStore(now = Date.now()): Store {
   return {
+    title: DEFAULT_TITLE,
     simulate: false,
     pollIntervalMs: 8000,
-    autoFocus: true,
-    focusedFeedId: null,
     feeds: DEFAULT_FEEDS,
     state: Object.fromEntries(DEFAULT_FEEDS.map((feed) => [feed.id, { windows: emptyWindows(now) }])),
     lastTickAt: now,
@@ -76,24 +115,45 @@ export function migrateStore(store: Store, now = Date.now()): Store {
     const next = createDefaultStore(now);
     return {
       ...next,
+      title: store.title || next.title,
       pollIntervalMs: store.pollIntervalMs,
-      autoFocus: store.autoFocus,
     };
   }
 
+  // Labels and shorts are user configuration (edited at /config) — they are
+  // deliberately NOT synced back to DEFAULT_FEEDS, or every read would undo a rename.
   const feeds = store.feeds.map((feed) => {
-    if (feed.id !== "kimi" || feed.source !== "kimi" || feed.unit === "%") return feed;
-    return { ...feed, label: "Kimi Code", unit: "%", limits: { hour: 100, day: 100, week: 100 } };
+    let next = feed;
+    // Backfill only: once `group` exists it is the user's configuration.
+    if (next.group === undefined) {
+      const preset = next.source ? DEFAULT_FEEDS.find((d) => d.source === next.source) : undefined;
+      next = { ...next, group: preset?.group ?? "sub" };
+      // Pre-group stores carried a seeded/backfilled ghost on OpenAI because it was the
+      // odd dollar feed among plan meters. On the API page it is a first-class feed, so
+      // the same one-time migration clears that default; re-ghosting at /config sticks.
+      if (next.source === "openai" && feed.ghost === true) next = { ...next, ghost: false };
+    }
+    if (next.id === "kimi" && next.source === "kimi" && next.unit !== "%") {
+      next = { ...next, unit: "%", limits: { hour: 100, day: 100, week: 100 } };
+    }
+    return next;
   });
   const known = new Set(feeds.map((feed) => feed.id));
   const missing = DEFAULT_FEEDS.filter((feed) => !known.has(feed.id));
-  const kimiMigrated = feeds.some((feed, i) => feed !== store.feeds[i]);
-  if (missing.length === 0 && !kimiMigrated) return store;
+  const feedsMigrated = feeds.some((feed, i) => feed !== store.feeds[i]);
+  const title = typeof store.title === "string" && store.title.trim() ? store.title : DEFAULT_TITLE;
+  const needsTitle = title !== store.title;
+  // Theme backfill: undefined stays undefined in the type (resolveTheme defaults it),
+  // but a stored empty string or bogus key normalizes to the default preset.
+  const theme =
+    typeof store.theme === "string" && isValidThemeKey(store.theme) ? store.theme : undefined;
+  const needsTheme = theme !== store.theme;
+  if (missing.length === 0 && !feedsMigrated && !needsTitle && !needsTheme) return store;
   const nextFeeds = missing.length ? [...feeds, ...missing] : feeds;
 
   const state = { ...store.state };
   for (const feed of missing) {
     state[feed.id] ??= { windows: emptyWindows(now) };
   }
-  return { ...store, feeds: nextFeeds, state };
+  return { ...store, title, feeds: nextFeeds, state, theme };
 }

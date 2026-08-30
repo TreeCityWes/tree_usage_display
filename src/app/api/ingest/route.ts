@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { notifyAlerts } from "@/lib/alerts";
 import { ingestUsage, emptyWindows } from "@/lib/quotas";
 import { writeStore } from "@/lib/store";
-import { mutationGuard } from "@/lib/auth";
+import { adminGuard } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const denied = mutationGuard(request);
+  const denied = await adminGuard(request);
   if (denied) return denied;
 
   const body = (await request.json().catch(() => null)) as {
@@ -38,6 +39,14 @@ export async function POST(request: Request) {
 
   if (!found) {
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
+  }
+
+  // Manual feeds only ever move here, so this is their one chance to alert —
+  // waiting for the next collect cycle could mean never. Best-effort on purpose.
+  try {
+    await notifyAlerts();
+  } catch {
+    // A webhook problem must not fail the ingest.
   }
 
   return NextResponse.json({ ok: true, feedId, amount, lastTickAt: store.lastTickAt });

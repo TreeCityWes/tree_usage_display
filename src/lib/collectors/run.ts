@@ -1,21 +1,27 @@
+import { notifyAlerts } from "@/lib/alerts";
+import { collectAnthropic } from "@/lib/collectors/anthropic";
 import { collectClaude } from "@/lib/collectors/claude";
+import { collectCursor } from "@/lib/collectors/cursor";
 import { collectGrok } from "@/lib/collectors/grok";
 import { CollectorError, sanitizeError } from "@/lib/collectors/http";
-import { collectKimi } from "@/lib/collectors/kimi";
+import { collectKimi, collectKimiApi } from "@/lib/collectors/kimi";
 import { collectOpenAI } from "@/lib/collectors/openai";
 import type { AdapterResult } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
-import { applyCollectorWindows } from "@/lib/quotas";
-import { writeStore } from "@/lib/store";
+import { applyCollectorWindows, isEnabledFeed } from "@/lib/quotas";
+import { readStore, writeStore } from "@/lib/store";
 import type { CollectorProviderStatus, CollectorStatus, FeedSource } from "@/lib/types";
 
 export const COLLECT_STALE_MS = 3 * 60 * 1000;
 
 const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResult> }[] = [
   { id: "openai", label: "OpenAI", run: collectOpenAI },
+  { id: "anthropic", label: "Claude API", run: collectAnthropic },
   { id: "claude", label: "Claude", run: collectClaude },
-  { id: "kimi", label: "Kimi", run: collectKimi },
+  { id: "kimi", label: "Kimi Code", run: collectKimi },
+  { id: "kimi-api", label: "Kimi API", run: collectKimiApi },
   { id: "zai", label: "Z.ai", run: collectZai },
+  { id: "cursor", label: "Cursor", run: collectCursor },
   { id: "grok", label: "Grok", run: collectGrok },
 ];
 
@@ -51,20 +57,60 @@ async function safeRun(entry: (typeof PROVIDERS)[number]): Promise<{
   }
 }
 
+/** A feed switched off at /config must not talk to its vendor at all. */
+async function disabledSources(): Promise<Set<FeedSource>> {
+  const store = await readStore();
+  return new Set(
+    store.feeds.flatMap((feed) =>
+      feed.source && !isEnabledFeed(feed) ? [feed.source] : [],
+    ),
+  );
+}
+
 async function collectAll(): Promise<CollectorStatus> {
-  const settled = await Promise.all(PROVIDERS.map(safeRun));
+  const disabled = await disabledSources();
+  const settled = await Promise.all(
+    PROVIDERS.map((entry) =>
+      disabled.has(entry.id)
+        ? Promise.resolve({
+            status: {
+              id: entry.id,
+              label: entry.label,
+              state: "skipped" as const,
+              detail: "Feed disabled in /config.",
+            },
+            result: null,
+          })
+        : safeRun(entry),
+    ),
+  );
   const patches = settled.flatMap(({ result }) =>
     result?.windows && result.feedId ? [{ feedId: result.feedId, windows: result.windows }] : [],
   );
+  const okNow = settled.flatMap((item) => (item.status.state === "ok" ? [item.status.id] : []));
+  const now = Date.now();
 
-  if (patches.length > 0) {
-    await writeStore((store) => {
-      const now = Date.now();
-      return patches.reduce(
-        (next, patch) => applyCollectorWindows(next, patch.feedId, patch.windows, now),
-        store,
-      );
-    });
+  await writeStore((store) => {
+    const patched = patches.reduce(
+      (next, patch) => applyCollectorWindows(next, patch.feedId, patch.windows, now),
+      store,
+    );
+    const log = patched.collectors;
+    return {
+      ...patched,
+      collectors: {
+        firstRunAt: log?.firstRunAt ?? now,
+        lastRunAt: now,
+        okAt: { ...log?.okAt, ...Object.fromEntries(okNow.map((id) => [id, now])) },
+      },
+    };
+  });
+
+  // Never let a webhook (or a store hiccup) turn a finished collect into a failed request.
+  try {
+    await notifyAlerts(now);
+  } catch {
+    // Intentionally ignored.
   }
 
   lastStatus = {

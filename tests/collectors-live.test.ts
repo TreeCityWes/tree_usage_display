@@ -1,0 +1,168 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Every credential the collectors under test resolve, stubbed empty so a
+// developer's real .env can never leak into an assertion.
+const KEY_ENVS = [
+  "ANTHROPIC_ADMIN_KEY",
+  "MOONSHOT_API_KEY",
+  "KIMI_API_KEY",
+  "KIMI_CODING_API_KEY",
+  "MOONSHOT_PLATFORM_KEY",
+  "XAI_MANAGEMENT_KEY",
+  "XAI_TEAM_ID",
+];
+
+type FetchCall = { url: string; init: RequestInit | undefined };
+
+function stubFetch(payload: unknown): FetchCall[] {
+  const calls: FetchCall[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return { ok: true, status: 200, statusText: "OK", json: async () => payload };
+    }),
+  );
+  return calls;
+}
+
+describe("live collectors", () => {
+  let storeDir: string;
+
+  beforeEach(async () => {
+    storeDir = await mkdtemp(path.join(os.tmpdir(), "collectors-live-"));
+    vi.stubEnv("STORE_DIR", storeDir);
+    for (const name of KEY_ENVS) vi.stubEnv(name, "");
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(storeDir, { recursive: true, force: true });
+  });
+
+  it("configuredSources counts CLAUDE_USAGE only when it is exactly \"1\"", async () => {
+    for (const name of ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE"]) vi.stubEnv(name, "");
+    const { configuredSources } = await import("@/lib/collectors/configured");
+
+    vi.stubEnv("CLAUDE_USAGE", "yes"); // truthy but not the opt-in literal
+    expect((await configuredSources()).has("claude")).toBe(false);
+
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    expect((await configuredSources()).has("claude")).toBe(true);
+  });
+
+  it("parseAnthropicCostBuckets sums cents strings into dollars per bucket", async () => {
+    const { parseAnthropicCostBuckets } = await import("@/lib/collectors/anthropic");
+    const buckets = parseAnthropicCostBuckets({
+      data: [
+        { starting_at: "2026-08-01T00:00:00Z", results: [{ amount: "123.45" }, { amount: "100" }] },
+        { starting_at: "not a date", results: [{ amount: "999" }] },
+        { starting_at: "2026-08-30T00:00:00Z", results: [] },
+      ],
+    });
+    expect(buckets).toHaveLength(2);
+    expect(buckets[0].start).toBe(Date.parse("2026-08-01T00:00:00Z"));
+    // amounts are cents-as-strings: (123.45 + 100) / 100 dollars.
+    expect(buckets[0].dollars).toBeCloseTo(2.2345, 10);
+    expect(buckets[1].dollars).toBe(0);
+  });
+
+  it("collectAnthropic reports today's and the month's org dollars", async () => {
+    vi.stubEnv("ANTHROPIC_ADMIN_KEY", "sk-ant-admin-test");
+    const now = new Date();
+    const monthStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const dayStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const calls = stubFetch({
+      data: [
+        { starting_at: new Date(monthStartMs).toISOString(), results: [{ amount: "250" }] },
+        { starting_at: new Date(dayStartMs).toISOString(), results: [{ amount: "500" }] },
+      ],
+      has_more: false,
+    });
+
+    const { collectAnthropic } = await import("@/lib/collectors/anthropic");
+    const result = await collectAnthropic();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain("https://api.anthropic.com/v1/organizations/cost_report");
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers["x-api-key"]).toBe("sk-ant-admin-test");
+    expect(headers["anthropic-version"]).toBe("2023-06-01");
+
+    expect(result.feedId).toBe("anthropic");
+    expect(result.status.state).toBe("ok");
+    // $2.50 at month start + $5.00 today; the day window only sees today's
+    // bucket, unless the month happened to begin today.
+    expect(result.windows?.week).toMatchObject({ used: 7.5, code: "M" });
+    expect(result.windows?.day).toMatchObject({
+      used: dayStartMs === monthStartMs ? 7.5 : 5,
+      code: "D",
+    });
+  });
+
+  it("collectAnthropic skips without an admin key", async () => {
+    const { collectAnthropic } = await import("@/lib/collectors/anthropic");
+    const result = await collectAnthropic();
+    expect(result.status.state).toBe("skipped");
+    expect(result.feedId).toBeUndefined();
+  });
+
+  it("collectKimi only accepts an sk-kimi- Code key", async () => {
+    const { collectKimi } = await import("@/lib/collectors/kimi");
+    expect((await collectKimi()).status.state).toBe("skipped");
+
+    // An Open Platform key in the Code slot belongs to the Kimi API card.
+    vi.stubEnv("MOONSHOT_API_KEY", "legacy-open-platform-key");
+    const wrongKey = await collectKimi();
+    expect(wrongKey.status.state).toBe("skipped");
+    expect(wrongKey.status.detail).toContain("Kimi API card");
+  });
+
+  it("collectKimiApi reads the Open Platform balance as a signed BAL window", async () => {
+    vi.stubEnv("MOONSHOT_PLATFORM_KEY", "moonshot-platform-key");
+    const calls = stubFetch({ data: { available_balance: 61.5 } });
+
+    const { collectKimiApi } = await import("@/lib/collectors/kimi");
+    const result = await collectKimiApi();
+
+    expect(calls[0].url).toBe("https://api.moonshot.ai/v1/users/me/balance");
+    expect(result.feedId).toBe("kimi-api");
+    // Default kimi-api budget is $50/week; $61.50 in the account goes negative
+    // so the true balance survives to the display instead of pinning at the cap.
+    expect(result.windows?.week).toMatchObject({ used: 50 - 61.5, code: "BAL" });
+    expect(result.status.detail).toContain("$61.50");
+  });
+
+  it("collectKimiApi falls back to a legacy non-code MOONSHOT_API_KEY but never an sk-kimi- one", async () => {
+    vi.stubEnv("MOONSHOT_API_KEY", "sk-kimi-code-key");
+    const { collectKimiApi } = await import("@/lib/collectors/kimi");
+    expect((await collectKimiApi()).status.state).toBe("skipped");
+
+    vi.stubEnv("MOONSHOT_API_KEY", "legacy-open-platform-key");
+    stubFetch({ data: { available_balance: 10 } });
+    const result = await collectKimiApi();
+    expect(result.feedId).toBe("kimi-api");
+    expect(result.windows?.week?.used).toBe(40);
+  });
+
+  it("collectGrok reports an overdrawn prepaid balance past the cap, not folded back", async () => {
+    vi.stubEnv("XAI_MANAGEMENT_KEY", "xai-token-test");
+    vi.stubEnv("XAI_TEAM_ID", "team-1");
+    const calls = stubFetch({ total: { val: -1250 } });
+
+    const { collectGrok } = await import("@/lib/collectors/grok");
+    const result = await collectGrok();
+
+    expect(calls[0].url).toContain("/billing/teams/team-1/prepaid/balance");
+    // -$12.50 against the default $80 budget: used lands past the cap (crit),
+    // never |x| folded back inside it; the snapshot layer clamps remaining at $0.
+    expect(result.windows?.week).toMatchObject({ used: 92.5, code: "BAL" });
+    expect(result.status.state).toBe("ok");
+    expect(result.status.detail).toContain("overdrawn");
+  });
+});

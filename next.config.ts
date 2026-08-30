@@ -1,7 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["127.0.0.1"],
+  // `npm run dev` binds 0.0.0.0, so the dev server is reachable from the LAN —
+  // but Next only trusts dev-asset requests from origins listed here. Browsing
+  // the dev server from another machine? Add your LAN host, e.g.
+  //   ALLOWED_DEV_ORIGINS=192.168.1.90 npm run dev
+  // (Production builds don't use this.)
+  allowedDevOrigins: [
+    "127.0.0.1",
+    ...(process.env.ALLOWED_DEV_ORIGINS?.split(",").map((origin) => origin.trim()) ?? []),
+  ],
+  // The Docker image builds with NEXT_OUTPUT=standalone so `node server.js`
+  // can run without node_modules. Left off otherwise: `npm run start` and the
+  // standalone output tracer disagree about how to serve the app.
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
 };
 
 export default nextConfig;

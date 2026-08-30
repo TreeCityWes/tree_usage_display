@@ -41,8 +41,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local quota store
-/data/store.json
+# local quota store + credentials pasted into /config (STORE_DIR defaults to data/)
+/data/*
+!/data/.gitkeep
+
+# generated firmware artifacts (npm run firmware:bundle / CI)
+/public/firmware/
 
 # ESP32 secrets
 firmware/include/secrets.h

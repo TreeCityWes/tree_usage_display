@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+.github
+data
+coverage
+firmware/.pio
+firmware/.vscode
+firmware/include/secrets.h
+agent-tools
+.env
+.env.*
+!.env.example
+*.log
+Dockerfile
+docker-compose.yml

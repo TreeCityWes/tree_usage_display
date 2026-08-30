@@ -1,0 +1,149 @@
+import { buildSnapshots } from "@/lib/quotas";
+import { credential } from "@/lib/secrets";
+import { readStore, writeStore } from "@/lib/store";
+import { WINDOW_KEYS, type FeedAlertState, type FeedSnapshot, type Store } from "@/lib/types";
+
+/**
+ * Webhook alerts on level transitions. Server-only, and deliberately best-effort:
+ * a dead webhook must never turn a successful collect run into a failed request.
+ */
+
+/** One message per feed per hour, whichever direction it moved. */
+export const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
+const WEBHOOK_TIMEOUT_MS = 4000;
+
+export type WebhookRequest = {
+  body: string;
+  contentType: string;
+};
+
+/** Discord wants `content`, ntfy takes the raw line, and `text` covers Slack and most others. */
+export function webhookRequest(url: string, message: string): WebhookRequest {
+  let host = "";
+  let pathname = "";
+  try {
+    const parsed = new URL(url);
+    host = parsed.hostname.toLowerCase();
+    pathname = parsed.pathname.toLowerCase();
+  } catch {
+    // Unparseable URL: fall through to the generic JSON shape and let fetch reject it.
+  }
+  const discord =
+    (host === "discord.com" || host.endsWith(".discord.com") || host.endsWith("discordapp.com")) &&
+    pathname.startsWith("/api/webhooks");
+  if (discord) return { body: JSON.stringify({ content: message }), contentType: "application/json" };
+  if (host === "ntfy.sh" || host.endsWith(".ntfy.sh")) {
+    return { body: message, contentType: "text/plain" };
+  }
+  return { body: JSON.stringify({ text: message }), contentType: "application/json" };
+}
+
+export async function sendWebhook(url: string, message: string): Promise<boolean> {
+  const { body, contentType } = webhookRequest(url, message);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The window a feed's worst reading came from, for the message body ("5H", "M", "W"…). */
+function worstWindowCode(feed: FeedSnapshot): string {
+  const metered = WINDOW_KEYS.filter((key) => feed.windows[key].metered);
+  const worst = metered.slice().sort((a, b) => feed.windows[b].pct - feed.windows[a].pct)[0];
+  return worst ? feed.windows[worst].code : "";
+}
+
+export function alertMessage(feed: FeedSnapshot, kind: "crit" | "recovered"): string {
+  const pct = Math.round(feed.worstPct);
+  const code = worstWindowCode(feed);
+  const where = code ? ` (${code} window)` : "";
+  return kind === "crit"
+    ? `AI Usage Monitor: ${feed.label} at ${pct}%${where}`
+    : `AI Usage Monitor: ${feed.label} recovered, now ${pct}%${where}`;
+}
+
+export type PendingAlert = { feedId: string; message: string };
+
+/**
+ * Records each feed's level and returns the messages this run should send. The
+ * hourly cooldown throttles repeat crit alerts only — a recovery is the all-clear
+ * and always goes out on the transition. With no webhook configured the levels are
+ * still tracked, but the cooldown is left alone so adding a URL later does not
+ * start out throttled.
+ */
+export function alertTransitions(
+  store: Store,
+  now: number,
+  canSend = true,
+): { alerts: Store["alerts"]; pending: PendingAlert[] } {
+  const { feeds } = buildSnapshots(store, now);
+  const previous = store.alerts ?? {};
+  const alerts: Record<string, FeedAlertState> = {};
+  const pending: PendingAlert[] = [];
+
+  for (const feed of feeds) {
+    // Ghosts are not a quota you can hit, and a disabled feed keeps whatever it had.
+    if (!feed.enabled || feed.ghost) {
+      const kept = previous[feed.id];
+      if (kept) alerts[feed.id] = kept;
+      continue;
+    }
+    const prev = previous[feed.id];
+    const prevLevel = prev?.level ?? "ok";
+    const notifiedAt = prev?.notifiedAt;
+    const cooling = notifiedAt !== undefined && now - notifiedAt < ALERT_COOLDOWN_MS;
+    const entered = feed.level === "crit" && prevLevel !== "crit";
+    const recovered = feed.level === "ok" && prevLevel === "crit";
+
+    if (canSend && (recovered || (entered && !cooling))) {
+      pending.push({ feedId: feed.id, message: alertMessage(feed, entered ? "crit" : "recovered") });
+      alerts[feed.id] = { level: feed.level, notifiedAt: now };
+    } else {
+      alerts[feed.id] = { level: feed.level, ...(notifiedAt !== undefined ? { notifiedAt } : {}) };
+    }
+  }
+
+  return { alerts, pending };
+}
+
+/**
+ * Called after a collect run (and after /api/ingest writes): posts whatever
+ * changed, then persists the new levels. A feed whose send failed keeps its
+ * previous alert state, so the transition is redetected — and retried — on the
+ * next run instead of silently burning the cooldown. Returns the messages it
+ * tried to send, which is what the tests assert on.
+ */
+export async function notifyAlerts(now = Date.now()): Promise<string[]> {
+  const url = await credential("WEBHOOK_URL");
+  const store = await readStore();
+  const { alerts, pending } = alertTransitions(store, now, Boolean(url));
+
+  const failed = new Set<string>();
+  if (url) {
+    await Promise.all(
+      pending.map(async ({ feedId, message }) => {
+        if (!(await sendWebhook(url, message))) failed.add(feedId);
+      }),
+    );
+  }
+
+  await writeStore((current) => {
+    const next: Record<string, FeedAlertState> = { ...alerts };
+    for (const feedId of failed) {
+      const prev = current.alerts?.[feedId];
+      if (prev) next[feedId] = prev;
+      else delete next[feedId];
+    }
+    return { ...current, alerts: next };
+  });
+
+  return pending.map(({ message }) => message);
+}

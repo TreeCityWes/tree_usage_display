@@ -1,11 +1,13 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { CollectorError, env, fetchJson, asRecord, num, sanitizeError } from "@/lib/collectors/http";
+import { CollectorError, cred, env, fetchJson, asRecord, num, sanitizeError } from "@/lib/collectors/http";
 import type { AdapterResult } from "@/lib/collectors/types";
 
 const CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
+/** Same budget the other collectors get from fetchJson. */
+const REFRESH_TIMEOUT_MS = 8000;
 
 type OauthBlock = {
   accessToken?: string;
@@ -40,15 +42,24 @@ async function refreshClaudeOauth(oauth: OauthBlock): Promise<OauthBlock> {
   if (!oauth.refreshToken) {
     throw new CollectorError("Claude Code session expired. Run `claude` once to refresh.");
   }
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      grant_type: "refresh_token",
-      refresh_token: oauth.refreshToken,
-      client_id: CLAUDE_CLIENT_ID,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "refresh_token",
+        refresh_token: oauth.refreshToken,
+        client_id: CLAUDE_CLIENT_ID,
+      }),
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new CollectorError(`Claude token refresh timed out after ${REFRESH_TIMEOUT_MS}ms.`);
+    }
+    throw new CollectorError(err instanceof Error ? err.message : "Claude token refresh failed.");
+  }
   const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok) {
     const detail = json ? JSON.stringify(json).slice(0, 180) : res.statusText;
@@ -59,8 +70,8 @@ async function refreshClaudeOauth(oauth: OauthBlock): Promise<OauthBlock> {
   const next: OauthBlock = {
     ...oauth,
     accessToken: access,
-    refreshToken: typeof json.refresh_token === "string" ? json.refresh_token : oauth.refreshToken,
-    expiresAt: Date.now() + (num(json.expires_in) ?? 3600) * 1000,
+    refreshToken: typeof json?.refresh_token === "string" ? json.refresh_token : oauth.refreshToken,
+    expiresAt: Date.now() + (num(json?.expires_in) ?? 3600) * 1000,
   };
   await writeClaudeOauth(next);
   return next;
@@ -90,7 +101,7 @@ function meter(raw: unknown) {
 }
 
 export async function collectClaude(): Promise<AdapterResult> {
-  if (env("CLAUDE_USAGE") !== "1") {
+  if ((await cred("CLAUDE_USAGE")) !== "1") {
     return {
       status: {
         state: "skipped",
@@ -124,8 +135,8 @@ export async function collectClaude(): Promise<AdapterResult> {
   return {
     feedId: "claude",
     windows: {
-      ...(five ? { hour: five } : {}),
-      ...(day ? { day } : {}),
+      ...(five ? { hour: { ...five, code: "5H" } } : {}),
+      ...(day ? { day: { ...day, code: "OP" } } : {}),
       ...(week ? { week } : {}),
     },
     status: {

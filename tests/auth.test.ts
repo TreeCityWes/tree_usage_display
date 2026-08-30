@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { TOKEN_HEADER, mutationGuard } from "@/lib/auth";
 
-const URL_BASE = "http://localhost/api/settings";
+const URL_BASE = "http://localhost/api/ingest";
 const ENV_KEY = "QUOTA_TOKEN";
 
 describe("mutationGuard", () => {
@@ -44,12 +44,14 @@ describe("mutationGuard", () => {
     });
   });
 
-  it("returns null with correct ?token= query param and no header", () => {
+  it("rejects a ?token= query param — header only, so tokens stay out of logs", async () => {
     process.env[ENV_KEY] = "secret-token";
     const request = new Request(`${URL_BASE}?token=secret-token`, {
       headers: {},
     });
-    expect(mutationGuard(request)).toBeNull();
+    const response = mutationGuard(request);
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(401);
   });
 
   it("returns 401 when no token provided at all", async () => {

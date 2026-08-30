@@ -1,109 +1,50 @@
-import { env, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
+import { cred, fetchJson, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult } from "@/lib/collectors/types";
-
-function pad(n: number) {
-  return String(n).padStart(2, "0");
-}
-
-function stamp(date: Date) {
-  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
-}
-
-function sumSeries(json: unknown) {
-  const series = asArray(asRecord(json)?.timeSeries);
-  let total = 0;
-  for (const row of series) {
-    for (const point of asArray(asRecord(row)?.dataPoints)) {
-      const values = asArray(asRecord(point)?.values);
-      total += num(values[0]) ?? 0;
-    }
-  }
-  return total;
-}
 
 function remainingFromLedger(json: unknown) {
   const total = asRecord(asRecord(json)?.total);
   const cents = num(total?.val);
   if (cents === null) return null;
-  return Math.abs(cents) / 100;
+  // Negative cents is an overdrawn account, not a formatting quirk — keep the sign.
+  return cents / 100;
 }
 
-async function usageSum(teamId: string, key: string, unit: string, start: Date, end: Date) {
-  const { json } = await fetchJson(`https://management-api.x.ai/v1/billing/teams/${teamId}/usage`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      analyticsRequest: {
-        timeRange: {
-          startTime: stamp(start),
-          endTime: stamp(end),
-          timezone: "Etc/GMT",
-        },
-        timeUnit: unit,
-        values: [{ name: "usd", aggregation: "AGGREGATION_SUM" }],
-        groupBy: [],
-        filters: [],
-      },
-    }),
-  });
-  return sumSeries(json);
-}
-
+/**
+ * API billing is prepaid, so the one honest number is the balance itself —
+ * hour/day/week spend windows against arbitrary budgets read as fake percents.
+ */
 export async function collectGrok(): Promise<AdapterResult> {
-  const key = env("XAI_MANAGEMENT_KEY");
-  const teamId = env("XAI_TEAM_ID");
+  const key = await cred("XAI_MANAGEMENT_KEY");
+  const teamId = await cred("XAI_TEAM_ID");
   if (!key || !teamId) {
     return { status: { state: "skipped", detail: "Set XAI_MANAGEMENT_KEY and XAI_TEAM_ID." } };
   }
 
-  const now = new Date();
-  const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const headers = { Authorization: `Bearer ${key}` };
-  const hour = await usageSum(teamId, key, "TIME_UNIT_HOUR", hourAgo, now).catch(() => 0);
-  const day = await usageSum(teamId, key, "TIME_UNIT_DAY", dayStart, now).catch(() => 0);
-  const week = await usageSum(teamId, key, "TIME_UNIT_DAY", weekAgo, now).catch(() => 0);
   const balanceJson = await fetchJson(`https://management-api.x.ai/v1/billing/teams/${teamId}/prepaid/balance`, {
-    headers,
+    headers: { Authorization: `Bearer ${key}` },
   }).catch(() => null);
-
   const remaining = balanceJson ? remainingFromLedger(balanceJson.json) : null;
-  if (!balanceJson && hour === 0 && day === 0 && week === 0) {
-    return { status: { state: "error", detail: "xAI usage and prepaid balance both failed." } };
+  if (remaining === null) {
+    return { status: { state: "error", detail: "xAI prepaid balance unavailable." } };
   }
 
-  if (hour === 0 && day === 0 && week === 0 && remaining !== null) {
-    const { readStore } = await import("@/lib/store");
-    const store = await readStore();
-    const limits = store.feeds.find((feed) => feed.id === "grok")?.limits ?? { hour: 5, day: 20, week: 80 };
-    const spent = (cap: number) => Math.max(0, cap - remaining);
-    return {
-      feedId: "grok",
-      windows: {
-        hour: { used: spent(limits.hour) },
-        day: { used: spent(limits.day) },
-        week: { used: spent(limits.week) },
-      },
-      status: { state: "ok", detail: `$${remaining.toFixed(2)} prepaid left` },
-    };
-  }
-
-  const detail =
-    remaining === null
-      ? `$${day.toFixed(2)} today`
-      : `$${day.toFixed(2)} today · $${remaining.toFixed(2)} prepaid left`;
-
+  const { readStore } = await import("@/lib/store");
+  const store = await readStore();
+  // The week "limit" doubles as the balance reference: bar fill = how far below it you've drained.
+  const cap = store.feeds.find((feed) => feed.id === "grok")?.limits.week ?? 80;
   return {
     feedId: "grok",
     windows: {
-      hour: { used: hour, resetAt: now.getTime() + 60 * 60 * 1000 },
-      day: { used: day, resetAt: dayStart.getTime() + 24 * 60 * 60 * 1000 },
-      week: { used: week, resetAt: now.getTime() + 7 * 24 * 60 * 60 * 1000 },
+      // Overdraft pushes used past the cap (crit); a balance above the cap goes
+      // negative and the snapshot layer shows the true remaining dollars.
+      week: { used: cap - remaining, code: "BAL" },
     },
-    status: { state: "ok", detail },
+    status: {
+      state: "ok",
+      detail:
+        remaining < 0
+          ? `-$${Math.abs(remaining).toFixed(2)} prepaid — overdrawn`
+          : `$${remaining.toFixed(2)} prepaid left`,
+    },
   };
 }

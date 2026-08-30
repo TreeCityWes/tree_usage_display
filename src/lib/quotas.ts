@@ -1,4 +1,6 @@
-import { WINDOW_KEYS, type AlertLevel, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedState, type SnapshotPayload, type Store, type WindowKey, type WindowSnapshot } from "@/lib/types";
+import { DEFAULT_TITLE } from "@/lib/seed";
+import { resolveTheme, themeWireHex } from "@/lib/theme";
+import { WINDOW_KEYS, type AlertLevel, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
 
 export const WINDOW_MS: Record<WindowKey, number> = {
   hour: 60 * 60 * 1000,
@@ -12,14 +14,43 @@ export const WINDOW_CODE: Record<WindowKey, "H" | "D" | "W"> = {
   week: "W",
 };
 
+export const DEFAULT_WARN_AT = 70;
+export const DEFAULT_CRIT_AT = 90;
+
+/** A live feed whose provider has not reported for this long is flagged stale on the device. */
+export const STALE_FEED_MS = 10 * 60 * 1000;
+
+/** Readings kept per feed+window; at a 3-minute collect cadence this is a little over half an hour. */
+export const SAMPLE_LIMIT = 12;
+/** Shorter spans than this are noise, not a trend. */
+export const ETA_MIN_SPAN_MS = 10 * 60 * 1000;
+
 export function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n));
 }
 
-export function alertLevel(pct: number): AlertLevel {
-  if (pct >= 90) return "crit";
-  if (pct >= 70) return "warn";
+export function alertLevel(pct: number, warnAt = DEFAULT_WARN_AT, critAt = DEFAULT_CRIT_AT): AlertLevel {
+  if (pct >= critAt) return "crit";
+  if (pct >= warnAt) return "warn";
   return "ok";
+}
+
+function threshold(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100
+    ? value
+    : fallback;
+}
+
+/**
+ * Per-feed alert thresholds with the 70/90 defaults filled in. A pair that is not
+ * strictly increasing (only reachable by hand-editing store.json) falls back to
+ * the defaults rather than collapsing the warn band.
+ */
+export function feedThresholds(feed: FeedConfig): { warnAt: number; critAt: number } {
+  const warnAt = threshold(feed.warnAt, DEFAULT_WARN_AT);
+  const critAt = threshold(feed.critAt, DEFAULT_CRIT_AT);
+  if (warnAt >= critAt) return { warnAt: DEFAULT_WARN_AT, critAt: DEFAULT_CRIT_AT };
+  return { warnAt, critAt };
 }
 
 export function emptyWindows(now: number): Record<WindowKey, { used: number; startedAt: number }> {
@@ -30,23 +61,19 @@ export function emptyWindows(now: number): Record<WindowKey, { used: number; sta
   };
 }
 
-export function seedFeedState(feed: FeedConfig, now: number, pct: Record<WindowKey, number>): FeedState {
-  return {
-    windows: {
-      hour: { used: feed.limits.hour * (pct.hour / 100), startedAt: now },
-      day: { used: feed.limits.day * (pct.day / 100), startedAt: now },
-      week: { used: feed.limits.week * (pct.week / 100), startedAt: now },
-    },
-  };
-}
-
 export function isLiveFeed(feed: FeedConfig) {
   return Boolean(feed.source && feed.source !== "manual");
 }
 
+/** Stores written before the /config toggle existed have no flag at all, so undefined means on. */
+export function isEnabledFeed(feed: FeedConfig) {
+  return feed.enabled !== false;
+}
+
 export function rolloverWindows(feed: FeedConfig, state: FeedState, now: number): FeedState {
   if (isLiveFeed(feed)) return state;
-  const next = { windows: { ...state.windows } };
+  // Spread the state, not just the windows: `metered` and `samples` must survive a rollover.
+  const next = { ...state, windows: { ...state.windows } };
   for (const key of WINDOW_KEYS) {
     const win = next.windows[key];
     if (now - win.startedAt >= WINDOW_MS[key]) {
@@ -60,6 +87,7 @@ export function applyBurn(feed: FeedConfig, state: FeedState, minutes: number): 
   if (minutes <= 0 || feed.burnPerMinute <= 0) return state;
   const add = feed.burnPerMinute * minutes;
   return {
+    ...state,
     windows: {
       hour: { ...state.windows.hour, used: state.windows.hour.used + add },
       day: { ...state.windows.day, used: state.windows.day.used + add },
@@ -71,6 +99,7 @@ export function applyBurn(feed: FeedConfig, state: FeedState, minutes: number): 
 export function ingestUsage(state: FeedState, amount: number): FeedState {
   const add = Math.max(0, amount);
   return {
+    ...state,
     windows: {
       hour: { ...state.windows.hour, used: state.windows.hour.used + add },
       day: { ...state.windows.day, used: state.windows.day.used + add },
@@ -95,28 +124,140 @@ export function tickStore(store: Store, now: number): Store {
   return { ...store, state, lastTickAt: now };
 }
 
-function windowSnapshot(feed: FeedConfig, key: WindowKey, state: FeedState): WindowSnapshot {
+/**
+ * Fits a straight line through the oldest and newest reading and returns when the
+ * window would hit its limit. Null unless the samples span ETA_MIN_SPAN_MS, usage is
+ * actually rising, and the projection lands before the window resets anyway.
+ */
+export function projectFullAt(
+  samples: UsageSample[] | undefined,
+  limit: number,
+  resetAt: number,
+  now: number,
+): number | null {
+  if (!samples || samples.length < 2) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const span = last.t - first.t;
+  if (span < ETA_MIN_SPAN_MS) return null;
+  const rate = (last.used - first.used) / span;
+  if (rate <= 0) return null;
+  const remaining = limit - last.used;
+  if (remaining <= 0) return null;
+  const fullAt = last.t + remaining / rate;
+  if (fullAt > resetAt || fullAt <= now) return null;
+  return fullAt;
+}
+
+/** "FULL ~3:40PM" — 12-hour local server time, no leading zero, 13 chars at most. */
+export function formatEta(at: number): string {
+  const d = new Date(at);
+  const hours = d.getHours();
+  const h12 = hours % 12 === 0 ? 12 : hours % 12;
+  const minutes = d.getMinutes().toString().padStart(2, "0");
+  return `FULL ~${h12}:${minutes}${hours < 12 ? "AM" : "PM"}`;
+}
+
+/** Soonest window projected to fill, formatted for the device; undefined when nothing is projected. */
+function feedEta(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
+  const projections = WINDOW_KEYS.filter((key) => windows[key].metered)
+    .map((key) => projectFullAt(state.samples?.[key], windows[key].limit, windows[key].resetAt, now))
+    .filter((at): at is number => at !== null);
+  if (projections.length === 0) return undefined;
+  return formatEta(Math.min(...projections));
+}
+
+/** Appends a reading, dropping anything from a previous window and keeping the last SAMPLE_LIMIT. */
+export function appendSample(
+  samples: UsageSample[] | undefined,
+  sample: UsageSample,
+  windowStartedAt: number,
+): UsageSample[] {
+  const kept = (samples ?? []).filter((s) => s.t >= windowStartedAt && s.t < sample.t);
+  return [...kept, sample].slice(-SAMPLE_LIMIT);
+}
+
+function hhmmToMinutes(value: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function isValidHhMm(value: unknown): value is string {
+  return typeof value === "string" && hhmmToMinutes(value) !== null;
+}
+
+/** Quiet hours run on the server's local clock and may wrap past midnight (start > end). */
+export function isQuietHour(quiet: QuietHours | null | undefined, now: number): boolean {
+  if (!quiet) return false;
+  const start = hhmmToMinutes(quiet.start);
+  const end = hhmmToMinutes(quiet.end);
+  // Equal bounds would be a zero-length window, not a 24-hour one.
+  if (start === null || end === null || start === end) return false;
+  const d = new Date(now);
+  const mins = d.getHours() * 60 + d.getMinutes();
+  return start < end ? mins >= start && mins < end : mins >= start || mins < end;
+}
+
+/**
+ * Live feeds go stale when their provider stops reporting while the collect loop is
+ * still running. A provider that has never succeeded is measured from the first run,
+ * so an unconfigured feed also surfaces instead of sitting at a convincing 0%.
+ */
+export function isStaleFeed(store: Store, feed: FeedConfig, now: number): boolean {
+  if (!isLiveFeed(feed) || !feed.source) return false;
+  const log = store.collectors;
+  if (!log?.lastRunAt) return false;
+  const since = log.okAt?.[feed.source] ?? log.firstRunAt;
+  return now - since >= STALE_FEED_MS;
+}
+
+function windowSnapshot(
+  feed: FeedConfig,
+  key: WindowKey,
+  state: FeedState,
+  thresholds: { warnAt: number; critAt: number },
+): WindowSnapshot {
   const limit = Math.max(1, feed.limits[key]);
-  const used = Math.max(0, state.windows[key].used);
+  // Negative raw usage is a BAL window whose balance sits above the configured
+  // budget: the bar reads 0% used, but `remaining` keeps the true balance.
+  const raw = state.windows[key].used;
+  const used = Math.max(0, raw);
   const pct = (used / limit) * 100;
+  // Live feeds that have reported once record which windows the provider
+  // actually meters; the rest would otherwise read as a fake 0%.
+  const metered = !isLiveFeed(feed) || !state.metered || state.metered.includes(key);
   return {
     key,
     used,
     limit,
     pct,
-    remaining: Math.max(0, limit - used),
+    remaining: Math.max(0, limit - raw),
     resetAt: state.windows[key].resetAt ?? state.windows[key].startedAt + WINDOW_MS[key],
-    level: alertLevel(pct),
+    level: alertLevel(pct, thresholds.warnAt, thresholds.critAt),
+    metered,
+    code: state.windows[key].code ?? WINDOW_CODE[key],
   };
 }
 
-export function feedSnapshot(feed: FeedConfig, state: FeedState): FeedSnapshot {
+export function feedSnapshot(
+  feed: FeedConfig,
+  state: FeedState,
+  now = Date.now(),
+  stale = false,
+  configured = true,
+): FeedSnapshot {
+  const thresholds = feedThresholds(feed);
   const windows = {
-    hour: windowSnapshot(feed, "hour", state),
-    day: windowSnapshot(feed, "day", state),
-    week: windowSnapshot(feed, "week", state),
+    hour: windowSnapshot(feed, "hour", state, thresholds),
+    day: windowSnapshot(feed, "day", state, thresholds),
+    week: windowSnapshot(feed, "week", state, thresholds),
   };
-  const worstPct = Math.max(windows.hour.pct, windows.day.pct, windows.week.pct);
+  const worstPct = Math.max(
+    0,
+    ...WINDOW_KEYS.filter((key) => windows[key].metered).map((key) => windows[key].pct),
+  );
+  const eta = feedEta(windows, state, now);
   return {
     id: feed.id,
     label: feed.label,
@@ -125,7 +266,13 @@ export function feedSnapshot(feed: FeedConfig, state: FeedState): FeedSnapshot {
     color: feed.color,
     windows,
     worstPct,
-    level: alertLevel(worstPct),
+    level: alertLevel(worstPct, thresholds.warnAt, thresholds.critAt),
+    ghost: feed.ghost ?? false,
+    group: feed.group ?? "sub",
+    configured,
+    enabled: isEnabledFeed(feed),
+    stale,
+    ...(eta ? { eta } : {}),
   };
 }
 
@@ -138,76 +285,181 @@ export function formatClock(now: number) {
   });
 }
 
-export function buildSnapshots(store: Store, now: number): { feeds: FeedSnapshot[]; hero: FeedSnapshot | null } {
-  const feeds = store.feeds.map((feed) =>
-    feedSnapshot(feed, store.state[feed.id] ?? { windows: emptyWindows(now) }),
-  );
-
-  if (feeds.length === 0) return { feeds, hero: null };
-
-  const focused = store.autoFocus
-    ? null
-    : feeds.find((f) => f.id === store.focusedFeedId) ?? null;
-  const hero =
-    focused ??
-    feeds.slice().sort((a, b) => b.worstPct - a.worstPct)[0] ??
-    feeds[0];
-
-  return { feeds, hero };
+/**
+ * A collector feed counts as configured when its source is in the given set;
+ * with no set (older callers, tests) everything counts as configured. Manual
+ * feeds are always configured — nothing external feeds them.
+ */
+export function isConfiguredFeed(feed: FeedConfig, configured?: Set<FeedSource>): boolean {
+  if (!configured || !isLiveFeed(feed) || !feed.source) return true;
+  return configured.has(feed.source);
 }
 
-export function toDevicePayload(store: Store, now: number): DevicePayload {
-  const { feeds, hero } = buildSnapshots(store, now);
-  const alerts = feeds.filter((f) => f.level !== "ok").length;
+export function buildSnapshots(
+  store: Store,
+  now: number,
+  configured?: Set<FeedSource>,
+): { feeds: FeedSnapshot[] } {
+  const feeds = store.feeds.map((feed) =>
+    feedSnapshot(
+      feed,
+      store.state[feed.id] ?? { windows: emptyWindows(now) },
+      now,
+      isStaleFeed(store, feed, now),
+      isConfiguredFeed(feed, configured),
+    ),
+  );
+
+  return { feeds };
+}
+
+/** Compact dollar text for the LCD: "$9.60" under $100, "$123" above. */
+function fmtUsd(v: number) {
+  const abs = Math.max(0, v);
+  return abs >= 100 ? `$${Math.round(abs)}` : `$${abs.toFixed(2)}`;
+}
+
+/** Percent-of-a-balance is ambiguous, so usd windows carry real dollars: remaining for BAL, spent otherwise. */
+function usdDisplay(w: WindowSnapshot) {
+  return w.code === "BAL" ? fmtUsd(w.remaining) : fmtUsd(w.used);
+}
+
+/** Values step once per bucket, so a poll-to-poll recording visibly moves without jittering. */
+const DEMO_BUCKET_MS = 20_000;
+/** Samples the demo curve back this far so the ETA projection has something real to fit. */
+const DEMO_HISTORY_MS = 12 * 60 * 1000;
+
+function hash32(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Deterministic slow wander in [2,99]: a per-seed sine plus small per-bucket noise. */
+export function demoPercent(seed: string, at: number): number {
+  const bucket = Math.floor(at / DEMO_BUCKET_MS);
+  const phase = ((hash32(seed) % 1000) / 1000) * Math.PI * 2;
+  const base = 52 + 40 * Math.sin(bucket / 34 + phase);
+  const noise = ((hash32(`${seed}:${bucket}`) % 200) / 200 - 0.5) * 3;
+  return clamp(base + noise, 2, 99);
+}
+
+/**
+ * Screen-recording state: the real roster (names, units, order, metered windows, codes)
+ * carrying synthesized numbers. The stored state is never touched — turning demo off
+ * serves the real values again on the very next poll.
+ */
+export function demoStore(store: Store, now: number): Store {
+  const state: Store["state"] = {};
+  for (const feed of store.feeds) {
+    const prev = store.state[feed.id] ?? { windows: emptyWindows(now) };
+    const windows = { ...prev.windows };
+    const samples: NonNullable<FeedState["samples"]> = {};
+    for (const key of WINDOW_KEYS) {
+      const seed = `${feed.id}:${key}`;
+      const limit = Math.max(1, feed.limits[key]);
+      const at = (t: number) => (limit * demoPercent(seed, t)) / 100;
+      const offset = (hash32(`${seed}:reset`) % 1000) / 1000;
+      windows[key] = {
+        ...prev.windows[key],
+        used: at(now),
+        startedAt: now - WINDOW_MS[key] * (0.2 + 0.6 * offset),
+        resetAt: now + WINDOW_MS[key] * (0.2 + 0.6 * offset),
+      };
+      samples[key] = [0.75, 0.5, 0.25, 0].map((f) => {
+        const t = now - DEMO_HISTORY_MS * f;
+        return { t, used: at(t) };
+      });
+    }
+    state[feed.id] = { ...prev, windows, samples };
+  }
+  // Synthetic feeds cannot be stale — dropping the run log keeps the "!" markers off a recording.
+  return { ...store, state, collectors: undefined };
+}
+
+export function toDevicePayload(
+  store: Store,
+  now: number,
+  configured?: Set<FeedSource>,
+): DevicePayload {
+  const source = store.demo ? demoStore(store, now) : store;
+  // Disabled feeds never reach the device: not the roster, not the alert badge.
+  // Collector feeds without a credential are dropped too (no ghost rows for
+  // keyless providers) — except in demo mode, where numbers are synthesized
+  // anyway and an empty screen would defeat the recording.
+  const feeds = buildSnapshots(source, now, configured).feeds.filter(
+    (f) => f.enabled && (store.demo || f.configured),
+  );
+  const alerts = feeds.filter((f) => !f.ghost && f.level !== "ok").length;
+  // Page order: SUBSCRIPTION feeds then API feeds. Within a page: hottest plan
+  // meters first, dollar feeds grouped below, ghosts last.
+  const rosterGroup = (f: FeedSnapshot) =>
+    (f.group === "api" ? 4 : 0) + (f.ghost ? 2 : f.unit === "usd" ? 1 : 0);
+  const roster = feeds
+    .slice()
+    .sort((a, b) => rosterGroup(a) - rosterGroup(b) || b.worstPct - a.worstPct);
 
   return {
     i: store.pollIntervalMs,
     t: formatClock(now),
+    // 14 chars is what fits beside the clock in the firmware's 240px header.
+    hdr: (store.title || DEFAULT_TITLE).slice(0, 14).toUpperCase(),
     a: alerts,
-    auto: store.autoFocus,
-    focus: hero?.id ?? null,
-    h: hero
-      ? {
-          id: hero.id,
-          n: hero.short.slice(0, 10).toUpperCase(),
-          u: hero.unit.slice(0, 8),
-          c: hero.color,
-          w: WINDOW_KEYS.map((key) => {
-            const w = hero.windows[key];
-            return {
-              k: WINDOW_CODE[key],
-              u: Math.round(w.used),
-              l: w.limit,
-              p: Math.round(w.pct),
-              lv: w.level,
-            };
-          }),
-        }
-      : null,
-    s: feeds
-      .filter((f) => f.id !== hero?.id)
-      .slice(0, 3)
-      .map((f) => ({
+    f: roster.slice(0, 8).map((f) => {
+      const usd = f.unit === "usd";
+      // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
+      const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";
+      const metered = WINDOW_KEYS.filter((key) => f.windows[key].metered);
+      const worstKey = metered.slice().sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
+      return {
         id: f.id,
-        n: f.short.slice(0, 8).toUpperCase(),
+        n: f.short.slice(0, 18).toUpperCase(),
+        u: f.unit.slice(0, 8),
         p: Math.round(f.worstPct),
         lv: f.level,
-      })),
+        g: f.ghost ? (1 as const) : (0 as const),
+        pg: f.group === "api" ? ("A" as const) : ("S" as const),
+        ...(worstKey && dollar(f.windows[worstKey]) ? { pd: usdDisplay(f.windows[worstKey]) } : {}),
+        ...(f.stale ? { st: 1 as const } : {}),
+        ...(f.eta ? { eta: f.eta.slice(0, 16) } : {}),
+        w: metered.map((key) => {
+          const w = f.windows[key];
+          return {
+            k: w.code,
+            u: Math.round(w.used),
+            l: w.limit,
+            p: Math.round(w.pct),
+            lv: w.level,
+            r: Math.max(0, Math.round((w.resetAt - now) / 60_000)),
+            ...(dollar(w) ? { d: usdDisplay(w) } : {}),
+          };
+        }),
+      };
+    }),
+    o: store.orientation === "landscape" ? 1 : 0,
+    dim: isQuietHour(store.quiet, now) ? 1 : 0,
+    demo: store.demo ? 1 : 0,
+    th: themeWireHex(resolveTheme(store)),
   };
 }
 
-export function toSnapshot(store: Store, now: number): SnapshotPayload {
-  const { feeds } = buildSnapshots(store, now);
+/** The snapshot's own `feeds` stay real even in demo mode; only the embedded device payload is faked. */
+export function toSnapshot(store: Store, now: number, configured?: Set<FeedSource>): SnapshotPayload {
+  const { feeds } = buildSnapshots(store, now, configured);
+  const device = toDevicePayload(store, now, configured);
   return {
     now,
     clock: formatClock(now),
-    simulate: store.simulate,
     pollIntervalMs: store.pollIntervalMs,
-    autoFocus: store.autoFocus,
-    focusedFeedId: store.focusedFeedId,
-    alerts: feeds.filter((f) => f.level !== "ok").length,
+    // The dashboard badge and the device footer must never disagree, so the
+    // count is taken from the device payload — same roster, same ghost rule.
+    alerts: device.a,
+    demo: Boolean(store.demo),
     feeds,
-    device: toDevicePayload(store, now),
+    device,
   };
 }
 
@@ -231,36 +483,42 @@ export function uniqueId(base: string, existing: string[]) {
 export type CollectorWindowPatch = {
   used: number;
   resetAt?: number;
+  /** Display label for this meter ("5H", "M", "BAL"); defaults to H/D/W. */
+  code?: string;
 };
 
 export function applyCollectorWindows(
   store: Store,
-  feedId: string,
+  source: string,
   windows: Partial<Record<WindowKey, CollectorWindowPatch>>,
   now: number,
 ): Store {
-  const feed = store.feeds.find((item) => item.id === feedId);
+  // Match on `source`, never on id: a restored provider feed may carry a
+  // uniquified id ("openai-2") while a manual feed squats on the plain one,
+  // and collector data must never land on a manual feed.
+  const feed = store.feeds.find((item) => item.source === source);
   if (!feed) return store;
-  const prev = store.state[feedId] ?? { windows: emptyWindows(now) };
+  const prev = store.state[feed.id] ?? { windows: emptyWindows(now) };
   const nextWindows = { ...prev.windows };
-  let wrote = false;
+  const nextSamples: NonNullable<FeedState["samples"]> = {};
+  const metered: WindowKey[] = [];
   for (const key of WINDOW_KEYS) {
     const patch = windows[key];
     if (!patch) {
       nextWindows[key] = { used: 0, startedAt: now };
       continue;
     }
-    wrote = true;
-    nextWindows[key] = {
-      used: Math.max(0, patch.used),
-      startedAt: patch.resetAt ? patch.resetAt - WINDOW_MS[key] : prev.windows[key].startedAt,
-      resetAt: patch.resetAt,
-    };
+    metered.push(key);
+    // BAL windows may report negative "used" — a balance above the budget line.
+    const used = patch.code === "BAL" ? patch.used : Math.max(0, patch.used);
+    const startedAt = patch.resetAt ? patch.resetAt - WINDOW_MS[key] : prev.windows[key].startedAt;
+    nextWindows[key] = { used, startedAt, resetAt: patch.resetAt, code: patch.code };
+    nextSamples[key] = appendSample(prev.samples?.[key], { t: now, used }, startedAt);
   }
-  if (!wrote) return store;
+  if (metered.length === 0) return store;
   return {
     ...store,
     simulate: false,
-    state: { ...store.state, [feedId]: { windows: nextWindows } },
+    state: { ...store.state, [feed.id]: { windows: nextWindows, metered, samples: nextSamples } },
   };
 }

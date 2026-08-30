@@ -1,4 +1,4 @@
-import { fetchJson, env, asArray, asRecord, num } from "@/lib/collectors/http";
+import { fetchJson, cred, asArray, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult } from "@/lib/collectors/types";
 
 function bucketSum(json: unknown, startSec: number) {
@@ -18,38 +18,36 @@ function bucketSum(json: unknown, startSec: number) {
 }
 
 export async function collectOpenAI(): Promise<AdapterResult> {
-  const key = env("OPENAI_ADMIN_KEY");
+  const key = await cred("OPENAI_ADMIN_KEY");
   if (!key) {
     return { status: { state: "skipped", detail: "Set OPENAI_ADMIN_KEY (Admin key, not a sk- inference key)." } };
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const weekAgo = nowSec - 8 * 24 * 60 * 60;
-  const dayStart = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+  // API billing has no public balance endpoint, so the one honest number is
+  // month-to-date org spend (the same period the invoice covers).
+  const now = new Date();
+  const monthStart = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000);
+  const nextMonth = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) / 1000);
   const params = new URLSearchParams({
-    start_time: String(weekAgo),
+    start_time: String(monthStart),
     bucket_width: "1d",
-    limit: "8",
+    limit: "31",
   });
   const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
-  const org = env("OPENAI_ORG_ID");
+  const org = await cred("OPENAI_ORG_ID");
   if (org) headers["OpenAI-Organization"] = org;
 
   const { json } = await fetchJson(`https://api.openai.com/v1/organization/costs?${params}`, { headers });
-  const day = bucketSum(json, dayStart);
-  const week = bucketSum(json, weekAgo);
-  const nextDay = dayStart + 24 * 60 * 60;
-  const nextWeek = weekAgo + 7 * 24 * 60 * 60;
+  const month = bucketSum(json, monthStart);
 
   return {
     feedId: "openai",
     windows: {
-      day: { used: day, resetAt: nextDay * 1000 },
-      week: { used: week, resetAt: nextWeek * 1000 },
+      week: { used: month, resetAt: nextMonth * 1000, code: "M" },
     },
     status: {
       state: "ok",
-      detail: `API org $${day.toFixed(2)} today / $${week.toFixed(2)} week — not ChatGPT Plus/Codex`,
+      detail: `API org $${month.toFixed(2)} this month — not ChatGPT Plus/Codex`,
     },
   };
 }

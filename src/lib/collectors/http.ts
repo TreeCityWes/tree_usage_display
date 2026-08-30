@@ -1,4 +1,7 @@
-const SECRET_RE = /(Bearer\s+)\S+|(sk-kimi-[A-Za-z0-9_-]+)|(sk-ant[A-Za-z0-9_-]*)|(sk-[A-Za-z0-9_-]+)/gi;
+import { credential } from "@/lib/secrets";
+
+const SECRET_RE =
+  /(Bearer\s+)\S+|(sk-kimi-[A-Za-z0-9_-]+)|(sk-ant[A-Za-z0-9_-]*)|(sk-[A-Za-z0-9_-]+)|(xai-token-[A-Za-z0-9_-]+)|(user_[A-Za-z0-9]+(?:%3A%3A|::)\S+)|(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)/gi;
 
 export function sanitizeError(message: string) {
   return message.replace(SECRET_RE, "[redacted]").replace(/[A-Za-z]:\\Users\\[^\\]+/g, "~");
@@ -44,6 +47,14 @@ export async function fetchJson(
 export function env(name: string) {
   const value = process.env[name]?.trim();
   return value ? value : undefined;
+}
+
+/**
+ * Credential lookup for collectors: process.env first, then the file-backed
+ * store written by /config. Async because the store lives on disk.
+ */
+export function cred(name: string): Promise<string | undefined> {
+  return credential(name);
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {

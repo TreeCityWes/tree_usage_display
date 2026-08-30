@@ -2,45 +2,254 @@
 #include <math.h>
 #include <WiFi.h>
 #include <NetworkClient.h>
+#include <NetworkClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+// FS.h must land before TFT_eSPI (which sets FS_NO_GLOBALS) so WebServer.h
+// still sees the global `FS` alias.
+#include <FS.h>
 #include <TFT_eSPI.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <ArduinoOTA.h>
 
 #if __has_include("secrets.h")
 #include "secrets.h"
-#else
-#define WIFI_SSID "your-ssid"
-#define WIFI_PASS "your-password"
-#define QUOTA_HOST "192.168.1.50"
-#define QUOTA_PORT 43127
-#define QUOTA_PATH "/api/device"
 #endif
 
-// Cheap Yellow Display twin of the LimitRig LCD (landscape 320x240).
-// P3 amber — keep these RGB values in lockstep with src/lib/theme.ts.
+// secrets.h is optional now: its values only seed the NVS-backed runtime
+// config as defaults. The captive portal (first boot, failed join, or a 10s
+// BOOT hold) writes NVS, and NVS wins over these on every later boot.
+#ifndef WIFI_SSID
+#define WIFI_SSID ""
+#endif
+#ifndef WIFI_PASS
+#define WIFI_PASS ""
+#endif
+#ifndef QUOTA_HOST
+#define QUOTA_HOST ""
+#endif
+#ifndef QUOTA_PORT
+#define QUOTA_PORT 43127
+#endif
+#ifndef QUOTA_PATH
+#define QUOTA_PATH "/api/device"
+#endif
+#ifndef QUOTA_TOKEN
+#define QUOTA_TOKEN ""
+#endif
+// Seeds the ArduinoOTA password for boards provisioned via secrets.h (no
+// portal visit). Without it — and without QUOTA_TOKEN — OTA stays disabled.
+#ifndef QUOTA_OTA_PASS
+#define QUOTA_OTA_PASS ""
+#endif
+
+// QUOTA_TLS seeds the HTTPS default (the portal checkbox can flip it later).
+// TLS support is always compiled in now that the choice is runtime.
+#if defined(QUOTA_TLS) && (QUOTA_TLS + 0)
+#define TLS_DEFAULT true
+#else
+#define TLS_DEFAULT false
+#endif
+
+// ---- Optional hardware features — override any of these in secrets.h ----
+// Rear RGB status LED (worst feed level: crit=red, warn=amber, ok=off).
+#ifndef STATUS_LED
+#define STATUS_LED 1
+#endif
+// Stock CYD wiring (ESP32-2432S028/S029): common-anode LED, ACTIVE LOW.
+#ifndef LED_R_PIN
+#define LED_R_PIN 4
+#endif
+#ifndef LED_G_PIN
+#define LED_G_PIN 16
+#endif
+#ifndef LED_B_PIN
+#define LED_B_PIN 17
+#endif
+#ifndef LED_ACTIVE_LOW
+#define LED_ACTIVE_LOW 1
+#endif
+
+// Ambient backlight dimming from the onboard light sensor.
+#ifndef AUTO_DIM
+#define AUTO_DIM 1
+#endif
+// Stock CYD light sensor: GPIO34 (input-only ADC). On these boards the
+// reading DROPS as the room gets brighter; set LDR_LOW_IS_BRIGHT 0 if your
+// variant reads the other way (watch the serial log to calibrate).
+#ifndef LDR_PIN
+#define LDR_PIN 34
+#endif
+#ifndef LDR_LOW_IS_BRIGHT
+#define LDR_LOW_IS_BRIGHT 1
+#endif
+// Backlight PWM duty per tier (0-255).
+#ifndef BL_FULL
+#define BL_FULL 255
+#endif
+#ifndef BL_MED
+#define BL_MED 120
+#endif
+#ifndef BL_LOW
+#define BL_LOW 40
+#endif
+
+// Treecity skin for the USB-C ESP32-2432S029 in a vertical stand (portrait 240x320).
+// Cool blues + terminal green — the g_theme defaults below must stay in lockstep
+// with the `phosphor` preset in src/lib/theme.ts.
+
+// Portrait. Use 2 instead of 0 if your case mounts the panel the other way up.
+#ifndef SCREEN_ROT
+#define SCREEN_ROT 0
+#endif
 
 #define C565(r, g, b) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
-#define COL_BG C565(20, 12, 4)
-#define COL_PANEL C565(42, 28, 12)
-#define COL_DIM C565(138, 104, 64)
-#define COL_PHOS C565(255, 200, 87)
-#define COL_TEXT C565(255, 224, 176)
-#define COL_LINE C565(74, 50, 20)
-#define COL_WARN C565(255, 140, 66)
-#define COL_CRIT C565(255, 77, 58)
+
+// Runtime palette, one C565 slot per role. The server can repaint every screen
+// remotely by sending `th` ("RRGGBB RRGGBB ..." in role order) in /api/device —
+// no reflash, and the frame-signature diff triggers the repaint automatically.
+// Defaults are the Treecity phosphor skin; keep them in lockstep with the
+// `phosphor` preset in src/lib/theme.ts.
+// Roles: 0 BG, 1 PANEL, 2 LINE, 3 DIM, 4 TEXT, 5 GLOW, 6 ACCENT, 7 WARN, 8 CRIT.
+uint16_t g_theme[9] = {
+  C565(4, 10, 18),     // BG    #040a12
+  C565(10, 26, 40),    // PANEL #0a1a28
+  C565(18, 52, 76),    // LINE  #12344c
+  C565(74, 118, 146),  // DIM   #4a7692
+  C565(188, 226, 255), // TEXT  #bce2ff
+  C565(54, 255, 154),  // GLOW  #36ff9a
+  C565(64, 180, 255),  // ACCENT#40b4ff
+  C565(255, 179, 71),  // WARN  #ffb347
+  C565(255, 77, 94),   // CRIT  #ff4d5e
+};
+#define COL_BG g_theme[0]
+#define COL_PANEL g_theme[1]
+#define COL_LINE g_theme[2]
+#define COL_DIM g_theme[3]
+#define COL_TEXT g_theme[4]
+#define COL_GREEN g_theme[5]
+#define COL_BLUE g_theme[6]
+#define COL_WARN g_theme[7]
+#define COL_CRIT g_theme[8]
+
+#define SCR_W 240
+#define SCR_H 320
+
+// The server payload's response body must stay far under this — a huge (or
+// malicious) body would need three live copies on ~300KB of heap and reboot-loop
+// the board. Frames larger than this are skipped, not read.
+#define MAX_PAYLOAD_BYTES 16384
+
+#define MAX_FEEDS 8
+#define MAX_ROWS 6      // feed rows that fit on the VIEW ALL screen
+#define CYCLE_MS 7000   // auto-rotate cadence
+#define MANUAL_HOLD_MS 30000
+#define LONG_PRESS_MS 900
+#define RESET_WARN_MS 3000   // BOOT held this long: factory-reset countdown appears
+#define RESET_HOLD_MS 10000  // ...and this long: NVS wiped, reboot into the portal
+
+struct WinData {
+  char k[4];      // "H", "5H", "W", "M", "BAL", ...
+  long used;
+  long limit;
+  int pct;
+  uint8_t lv;     // 0 ok, 1 warn, 2 crit
+  long resetMin;  // minutes until the window resets
+  char disp[8];   // dollar text ("$9.60" left for BAL, "$2.10" spent); empty = draw pct
+};
+
+struct FeedData {
+  char name[20];
+  char unit[10];
+  int worst;
+  uint8_t lv;
+  uint8_t ghost;  // tracked but not comparable; render dim
+  uint8_t stale;  // collector has been failing; numbers are old — render dim + "!"
+  uint8_t nWins;  // 1..3 — only the windows the provider actually meters
+  char group;     // 'S' SUBSCRIPTION page, 'A' API page, 0 = unpaged (old server)
+  char worstDisp[10];  // dollar text for the WORST column; empty = draw worst%
+  char eta[18];   // soonest-full projection ("FULL ~3:40PM"); empty = none
+  WinData w[3];
+};
 
 TFT_eSPI tft;
 TFT_eSprite spr = TFT_eSprite(&tft);
 bool sprOk = false;
+
+// Runtime panel size — the server's `o` flag (0 portrait, 1 landscape) swaps
+// these at the next poll; boot/portal screens run on the portrait defaults.
+int scrW = SCR_W;
+int scrH = SCR_H;
+bool landscape = false;
+
+FeedData feeds[MAX_FEEDS];
+int feedCount = 0;
+int subCount = 0;   // feeds tagged pg:"S"
+int apiCount = 0;   // feeds tagged pg:"A"
+int pageCount = 1;  // 2 when both pages have feeds; 1 collapses to a single roster
+int alerts = 0;
+char clockStr[12] = "--:--:--";
+// Display title, pushed by the server (`hdr` in the device payload) so users
+// can rebrand from the config page without reflashing.
+char hdrTitle[16] = "USAGE MONITOR";
+bool linkUp = false;
+
 uint32_t pollMs = 8000;
 uint32_t lastPoll = 0;
-int8_t lastBoot = HIGH;
-uint32_t bootDownMs = 0;
-bool bootFired = false;
-
+int lastHttp = 0;
 String lastFrameSig;
 char lastClock[12] = "";
-int lastHttp = 0;
+
+int screen = 0;  // 0..pageCount-1 = roster pages, then one detail per feed
+bool autoCycle = false;  // BOOT flips screens; long-press enables auto-rotate
+uint32_t lastCycleMs = 0;
+uint32_t manualHoldUntil = 0;
+
+int8_t lastBoot = HIGH;
+uint32_t bootDownMs = 0;
+bool longFired = false;
+
+// Server-pushed flags (part of the frame signature, so flips force a repaint).
+bool quietHours = false;  // payload dim=1: backlight off, repaints paused
+bool demoMode = false;    // payload demo=1: server is feeding sample data
+uint32_t wakeUntil = 0;   // BOOT during quiet hours lights the panel until here
+
+uint8_t blTier = 2;   // ambient brightness tier: 0 low, 1 med, 2 full
+int ldrAvg = -1;      // running-average light-sensor reading
+uint32_t lastLdrMs = 0;
+bool wasAsleep = false;
+
+// ---- Runtime config (NVS via Preferences; secrets.h only seeds defaults) ---
+Preferences prefs;
+char cfgSsid[33] = "";
+char cfgPass[65] = "";
+char cfgHost[65] = "";
+char cfgPath[65] = "/api/device";
+char cfgToken[65] = "";
+char cfgOtaPass[33] = "";
+uint16_t cfgPort = 43127;
+bool cfgTls = false;
+bool forcePortal = false;  // set by factory reset; cleared by a portal save
+
+char apName[24] = "USAGE-MONITOR";   // SoftAP SSID, MAC-suffixed in setup()
+char otaHost[24] = "usage-monitor";  // ArduinoOTA / mDNS hostname
+
+// ---- Captive portal + OTA state --------------------------------------------
+bool portalMode = false;
+char portalNote[32] = "";  // extra line on the setup screen ("wifi join failed")
+WebServer portalServer(80);
+DNSServer portalDns;
+String scanOptions;        // cached <option> list from the last Wi-Fi scan
+uint32_t lastScanMs = 0;
+bool otaReady = false;
+bool otaActive = false;    // an OTA transfer owns the panel and the loop
+
+// Factory-reset hold tracking (main mode). The portal branch keeps its own.
+bool resetCountdown = false;
+int resetSecsShown = -1;
+bool longWasToggle = false;  // the 900ms action was the auto-rotate toggle
 
 void dropSprite() {
   if (!sprOk) return;
@@ -51,76 +260,529 @@ void dropSprite() {
 void makeSprite() {
   if (sprOk) return;
   spr.setColorDepth(16);
-  spr.createSprite(320, 240);
+  spr.createSprite(scrW, scrH);
   sprOk = spr.getPointer() != nullptr;
 }
 
-uint16_t levelColor(const char *lv) {
-  if (lv && strcmp(lv, "crit") == 0) return COL_CRIT;
-  if (lv && strcmp(lv, "warn") == 0) return COL_WARN;
-  return COL_PHOS;
+// Server-pushed orientation. Landscape rotates 90° clockwise from whichever
+// portrait rotation the case dictates, so upside-down mounts stay upside down.
+void applyOrientation(bool land) {
+  if (land == landscape) return;
+  landscape = land;
+  dropSprite();
+  tft.setRotation(land ? (SCREEN_ROT == 2 ? 3 : 1) : SCREEN_ROT);
+  scrW = land ? SCR_H : SCR_W;
+  scrH = land ? SCR_W : SCR_H;
+  tft.fillScreen(COL_BG);
+  lastClock[0] = 0;
 }
 
-template <typename D>
-void drawHeader(D &dev, const char *clock, const char *link) {
-  dev.fillRect(0, 0, 320, 22, COL_BG);
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_PHOS, COL_BG);
-  dev.drawString("LIMITRIG", 6, 6, 2);
-  dev.setTextDatum(TC_DATUM);
-  dev.setTextColor(COL_TEXT, COL_BG);
-  dev.drawString(clock, 160, 6, 2);
-  dev.setTextDatum(TR_DATUM);
-  uint16_t c = strcmp(link, "LINK") == 0 ? COL_PHOS : COL_CRIT;
-  dev.setTextColor(c, COL_BG);
-  dev.drawString(link, 314, 6, 2);
-  dev.drawFastHLine(0, 22, 320, COL_LINE);
+uint16_t levelColor(uint8_t lv) {
+  if (lv >= 2) return COL_CRIT;
+  if (lv == 1) return COL_WARN;
+  return COL_GREEN;
 }
 
-template <typename D>
-void drawMeter(D &dev, int cx, int cy, int r, int pct, uint16_t col) {
-  dev.drawCircle(cx, cy, r, COL_PANEL);
-  dev.drawCircle(cx, cy, r - 5, COL_PANEL);
-  int steps = constrain(pct, 0, 100) * 36 / 100;
-  for (int i = 0; i < steps; i++) {
-    float a = (i * 10 - 90) * 0.0174533f;
-    int x0 = cx + (int)((r - 1) * cosf(a));
-    int y0 = cy + (int)((r - 1) * sinf(a));
-    int x1 = cx + (int)((r - 5) * cosf(a));
-    int y1 = cy + (int)((r - 5) * sinf(a));
-    dev.drawLine(x0, y0, x1, y1, col);
+uint8_t parseLevel(const char *lv) {
+  if (lv && strcmp(lv, "crit") == 0) return 2;
+  if (lv && strcmp(lv, "warn") == 0) return 1;
+  return 0;
+}
+
+// One hex role ("RRGGBB") → C565. Returns false on any malformed input, so a
+// partial/garbled `th` leaves the previous palette untouched.
+bool parseHexRole(const char *s, uint16_t &out) {
+  if (!s || strlen(s) != 6) return false;
+  long v = 0;
+  for (int i = 0; i < 6; i++) {
+    char c = s[i];
+    int d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+    else return false;
+    v = (v << 4) | d;
+  }
+  out = C565((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+  return true;
+}
+
+// Applies the payload's `th` theme ("RRGGBB RRGGBB ..." in role order). Any
+// missing/malformed role keeps its current value, so a truncated string paints
+// partially rather than corrupting the palette.
+void applyThemeWire(const char *th) {
+  if (!th || !*th) return;
+  char buf[9 * 7];
+  strncpy(buf, th, sizeof(buf) - 1);
+  buf[sizeof(buf) - 1] = 0;
+  int idx = 0;
+  char *save = nullptr;
+  for (char *tok = strtok_r(buf, " ,", &save); tok && idx < 9; tok = strtok_r(nullptr, " ,", &save)) {
+    uint16_t color;
+    if (parseHexRole(tok, color)) g_theme[idx] = color;
+    idx++;
   }
 }
 
+// "1234" under 10k, then "12k" — keeps used/limit strings tight.
+void fmtQty(char *out, size_t n, long v) {
+  if (v < 10000) snprintf(out, n, "%ld", v);
+  else snprintf(out, n, "%ldk", v / 1000);
+}
+
+// Window code → full section name for the detail screen.
+const char *windowName(const char *k) {
+  if (!strcmp(k, "H")) return "HOUR";
+  if (!strcmp(k, "5H")) return "5 HOUR";
+  if (!strcmp(k, "D")) return "DAY";
+  if (!strcmp(k, "W")) return "WEEK";
+  if (!strcmp(k, "M")) return "MONTH";
+  if (!strcmp(k, "BAL")) return "BALANCE";
+  if (!strcmp(k, "OP")) return "OPUS 7D";
+  return k;
+}
+
+// Minutes → "32M" / "6H" / "3D"
+void fmtDur(char *out, size_t n, long min) {
+  if (min < 100) snprintf(out, n, "%ldM", min);
+  else if (min < 6000) snprintf(out, n, "%ldH", min / 60);
+  else snprintf(out, n, "%ldD", min / 1440);
+}
+
+// ---- Status LED + backlight ------------------------------------------------
+
+// Quiet hours (server dim=1) keep the panel dark until a BOOT press buys 30s.
+bool displayAsleep() {
+  return quietHours && (int32_t)(millis() - wakeUntil) >= 0;
+}
+
+#if STATUS_LED
+// The green die on these RGB packages is far brighter than the red one, so an
+// equal red+green "amber" reads as plain green. PWM lets red dominate the mix.
+#ifndef LED_WARN_GREEN_DUTY
+#define LED_WARN_GREEN_DUTY 40
+#endif
+
+void ledDuty(uint8_t pin, uint8_t level) {
+  ledcWrite(pin, LED_ACTIVE_LOW ? (uint32_t)(255 - level) : (uint32_t)level);
+}
+#endif
+
+// Worst non-ghost feed level → rear RGB LED: crit=red, warn=amber,
+// ok=blue (the "connected and nominal" resting state). Dark while the link is
+// down (stale colors would lie) and during quiet hours.
+void applyStatusLed() {
+#if STATUS_LED
+  uint8_t lv = 0;
+  if (linkUp && !quietHours) {
+    for (int i = 0; i < feedCount; i++) {
+      if (!feeds[i].ghost && feeds[i].lv > lv) lv = feeds[i].lv;
+    }
+  }
+  uint8_t r = 0, g = 0, b = 0;
+  if (lv == 2) {
+    r = 255;                                  // crit: red
+  } else if (lv == 1) {
+    r = 255;                                  // warn: red-dominant amber
+    g = LED_WARN_GREEN_DUTY;
+  } else if (linkUp && !quietHours) {
+    b = 255;                                  // nominal + connected: blue
+  }
+  ledDuty(LED_R_PIN, r);
+  ledDuty(LED_G_PIN, g);
+  ledDuty(LED_B_PIN, b);
+#endif
+}
+
+// All channels dark for the duration of a poll; applyStatusLed() (or the
+// link-down path) restores the color afterward, so each fetch reads as a blink.
+void ledPollBlink() {
+#if STATUS_LED
+  ledDuty(LED_R_PIN, 0);
+  ledDuty(LED_G_PIN, 0);
+  ledDuty(LED_B_PIN, 0);
+#endif
+}
+
+void applyBacklight() {
+  uint8_t duty;
+  if (quietHours) {
+    duty = displayAsleep() ? 0 : BL_LOW;  // BOOT wake shows the panel dimly
+  } else {
+#if AUTO_DIM
+    duty = blTier >= 2 ? BL_FULL : (blTier == 1 ? BL_MED : BL_LOW);
+#else
+    duty = BL_FULL;
+#endif
+  }
+#if TFT_BACKLIGHT_ON == LOW
+  duty = 255 - duty;  // boards that sink the backlight invert the duty
+#endif
+  ledcWrite(TFT_BL, duty);
+}
+
+#if AUTO_DIM
+// Three tiers with hysteresis so the panel doesn't flicker at a boundary.
+// `bright` is 0..4095 with higher = brighter room (already polarity-corrected).
+void updateBlTier(int bright) {
+  const int B_MED = 1200, B_FULL = 2600, HYST = 200;
+  switch (blTier) {
+    case 2:
+      if (bright < B_FULL - HYST) blTier = bright < B_MED - HYST ? 0 : 1;
+      break;
+    case 1:
+      if (bright > B_FULL + HYST) blTier = 2;
+      else if (bright < B_MED - HYST) blTier = 0;
+      break;
+    default:
+      if (bright > B_MED + HYST) blTier = bright > B_FULL + HYST ? 2 : 1;
+      break;
+  }
+}
+#endif
+
 template <typename D>
-void drawGauge(D &dev, int cx, int cy, int used, int limit, int pct, const char *key, uint16_t col) {
-  drawMeter(dev, cx, cy, 28, pct, col);
-  dev.setTextDatum(MC_DATUM);
-  dev.setTextColor(col, COL_BG);
-  dev.drawString(key, cx, cy - 8, 1);
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%d", constrain(pct, 0, 999));
-  dev.drawString(buf, cx, cy + 6, 2);
-  dev.setTextDatum(TC_DATUM);
+void drawHeader(D &dev, const char *clock) {
+  dev.fillRect(0, 0, scrW, 22, COL_BG);
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(COL_GREEN, COL_BG);
+  dev.drawString(hdrTitle, 4, 4, 2);
+  dev.setTextDatum(TR_DATUM);
+  dev.setTextColor(COL_TEXT, COL_BG);
+  dev.drawString(clock, scrW - 4, 4, 2);
+  dev.drawFastHLine(0, 22, scrW, COL_LINE);
+}
+
+template <typename D>
+void drawFooter(D &dev) {
+  dev.drawFastHLine(0, scrH - 24, scrW, COL_LINE);
+  dev.setTextDatum(TL_DATUM);
+  if (demoMode) {
+    dev.setTextColor(COL_WARN, COL_BG);
+    dev.drawString("DEMO", 4, scrH - 16, 1);
+  } else if (autoCycle) {
+    dev.setTextColor(COL_GREEN, COL_BG);
+    dev.drawString("AUTO", 4, scrH - 16, 1);
+  } else {
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("MANUAL", 4, scrH - 16, 1);
+  }
+
+  // Screen pips: one per roster page (blue), then one per feed (green).
+  int total = pageCount + feedCount;
+  int w = total * 10 - 4;
+  int x0 = scrW / 2 - w / 2;
+  for (int i = 0; i < total; i++) {
+    int x = x0 + i * 10;
+    if (i == screen) dev.fillRect(x, scrH - 15, 6, 5, i < pageCount ? COL_BLUE : COL_GREEN);
+    else dev.drawRect(x, scrH - 15, 6, 5, COL_LINE);
+  }
+
+  dev.setTextDatum(TR_DATUM);
+  char buf[16];
+  if (alerts > 0) {
+    dev.setTextColor(COL_WARN, COL_BG);
+    snprintf(buf, sizeof(buf), "ALERT %d", alerts);
+  } else {
+    dev.setTextColor(COL_DIM, COL_BG);
+    snprintf(buf, sizeof(buf), "NOMINAL");
+  }
+  dev.drawString(buf, scrW - 4, scrH - 16, 1);
+}
+
+// Roster rows show at most two windows: the shortest and longest the provider
+// meters (payload order is shortest-first), so a 5H/W split reads as burn-rate
+// vs plan budget. A worst middle window (e.g. a crit D) swaps in over the
+// calmer end so an alerting window is never hidden. Keep in lockstep with
+// pickWindows() in src/components/lcd-screen.tsx.
+int pickWindows(const FeedData &f, int idx[2]) {
+  if (f.nWins == 0) return 0;
+  if (f.nWins == 1) {
+    idx[0] = 0;
+    return 1;
+  }
+  int a = 0, b = f.nWins - 1;
+  int wi = 0;
+  for (int j = 1; j < f.nWins; j++) {
+    if (f.w[j].pct > f.w[wi].pct) wi = j;
+  }
+  if (wi != a && wi != b) {
+    if (f.w[a].pct <= f.w[b].pct) a = wi;
+    else b = wi;
+  }
+  idx[0] = a;
+  idx[1] = b;
+  return 2;
+}
+
+// Labeled mini-bars — one per picked window, each filled and colored by its own level.
+template <typename D>
+void drawWindowBars(D &dev, int y, const FeedData &f) {
+  int idx[2];
+  int n = pickWindows(f, idx);
+  if (n == 0) return;
+  const int gap = 8;
+  int colW = (scrW - 8 - gap * (n - 1)) / n;
+  bool dimmed = f.ghost || f.stale;
+  for (int i = 0; i < n; i++) {
+    const WinData &w = f.w[idx[i]];
+    int x = 4 + i * (colW + gap);
+    uint16_t col = dimmed ? COL_DIM : levelColor(w.lv);
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(dimmed ? COL_DIM : COL_BLUE, COL_BG);
+    dev.drawString(w.k, x, y, 1);
+    char pct[8];
+    snprintf(pct, sizeof(pct), "%d", w.pct);
+    dev.setTextColor(col, COL_BG);
+    dev.drawString(w.disp[0] ? w.disp : pct, x + 6 * strlen(w.k) + 4, y, 1);
+    dev.fillRect(x, y + 10, colW, 5, COL_PANEL);
+    int fill = constrain(w.pct, 0, 100) * colW / 100;
+    dev.fillRect(x, y + 10, fill, 5, col);
+  }
+}
+
+// Which roster does a given screen index show? 'S'/'A' with two pages, the
+// only-populated group with one, and 0 (= VIEW ALL) for unpaged old servers.
+char pageGroupFor(int s) {
+  if (pageCount == 2) return s == 0 ? 'S' : 'A';
+  if (subCount > 0 && apiCount == 0) return 'S';
+  if (apiCount > 0 && subCount == 0) return 'A';
+  return 0;
+}
+
+const char *pageTitle(char group) {
+  if (group == 'S') return "SUBSCRIPTION";
+  if (group == 'A') return "API";
+  return "VIEW ALL";
+}
+
+// A feed lands on the SUBSCRIPTION page when untagged — same default as the server.
+bool onPage(const FeedData &f, char group) {
+  if (group == 0) return true;
+  return f.group == group || (group == 'S' && f.group == 0);
+}
+
+template <typename D>
+void drawRosterScreen(D &dev, char group) {
+  dev.fillScreen(COL_BG);
+  drawHeader(dev, clockStr);
+
+  int idxs[MAX_FEEDS];
+  int n = 0;
+  for (int i = 0; i < feedCount; i++) {
+    if (onPage(feeds[i], group)) idxs[n++] = i;
+  }
+
+  if (n == 0) {
+    dev.setTextDatum(MC_DATUM);
+    dev.setTextColor(COL_WARN, COL_BG);
+    dev.drawString("NO FEEDS", scrW / 2, scrH / 2 - 20, 4);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("Add a feed on the bench", scrW / 2, scrH / 2 + 20, 2);
+    drawFooter(dev);
+    return;
+  }
+
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(COL_BLUE, COL_BG);
+  dev.drawString(pageTitle(group), 4, 27, 1);
+  if (!landscape) {
+    // Landscape rows label every window inline, so the column header only
+    // applies to the portrait worst-value column.
+    dev.setTextDatum(TR_DATUM);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("WORST", scrW - 4, 27, 1);
+  }
+
+  int rows = min(n, MAX_ROWS);
+  for (int i = 0; i < rows; i++) {
+    FeedData &f = feeds[idxs[i]];
+    bool dimRow = f.ghost || f.stale;
+    char nm[24];
+    char pct[12];
+    snprintf(pct, sizeof(pct), "%d%%", f.worst);
+    if (!landscape) {
+      // Portrait: 42px rows — name + worst on top, per-window mini-bars below.
+      int y = 40 + i * 42;
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(dimRow ? COL_DIM : COL_TEXT, COL_BG);
+      if (f.stale) snprintf(nm, sizeof(nm), "%s!", f.name);  // collector failing
+      else snprintf(nm, sizeof(nm), "%s", f.name);
+      dev.drawString(nm, 4, y, 2);
+      dev.setTextDatum(TR_DATUM);
+      dev.setTextColor(dimRow ? COL_DIM : levelColor(f.lv), COL_BG);
+      dev.drawString(f.worstDisp[0] ? f.worstDisp : pct, scrW - 4, y, 2);
+      drawWindowBars(dev, y + 18, f);
+    } else {
+      // Landscape: 28px rows — name, then up to two labeled window clusters
+      // (code + value over a bar) so the 5H vs W/M split reads inline.
+      int y = 40 + i * 28;
+      int idx[2];
+      int nw = pickWindows(f, idx);
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(dimRow ? COL_DIM : COL_TEXT, COL_BG);
+      if (f.stale) snprintf(nm, sizeof(nm), "%.14s!", f.name);
+      else snprintf(nm, sizeof(nm), "%.14s", f.name);
+      dev.drawString(nm, 4, y + 3, 2);
+      const int clX = 128, clW = 188, gap = 8;
+      int colW = nw > 0 ? (clW - gap * (nw - 1)) / nw : clW;
+      for (int j = 0; j < nw; j++) {
+        const WinData &w = f.w[idx[j]];
+        int cx = clX + j * (colW + gap);
+        uint16_t col = dimRow ? COL_DIM : levelColor(w.lv);
+        dev.setTextDatum(TL_DATUM);
+        dev.setTextColor(dimRow ? COL_DIM : COL_BLUE, COL_BG);
+        dev.drawString(w.k, cx, y + 7, 1);
+        char wp[8];
+        snprintf(wp, sizeof(wp), "%d%%", w.pct);
+        dev.setTextDatum(TR_DATUM);
+        dev.setTextColor(col, COL_BG);
+        dev.drawString(w.disp[0] ? w.disp : wp, cx + colW, y + 3, 2);
+        dev.fillRect(cx, y + 20, colW, 5, COL_PANEL);
+        int fill = constrain(w.pct, 0, 100) * colW / 100;
+        dev.fillRect(cx, y + 20, fill, 5, col);
+      }
+    }
+  }
+
+  if (n > rows) {
+    dev.setTextDatum(TR_DATUM);
+    dev.setTextColor(COL_DIM, COL_BG);
+    char more[12];
+    snprintf(more, sizeof(more), "+%d MORE", n - rows);
+    dev.drawString(more, scrW - 4, landscape ? 209 : 286, 1);
+  }
+
+  drawFooter(dev);
+}
+
+template <typename D>
+void drawDetailScreen(D &dev, int idx) {
+  dev.fillScreen(COL_BG);
+  drawHeader(dev, clockStr);
+  FeedData &f = feeds[idx];
+
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(f.ghost ? COL_DIM : COL_GREEN, COL_BG);
+  // Long names drop to FONT2 so they clear the FEED i/N block on the right.
+  if (strlen(f.name) <= 10) dev.drawString(f.name, 4, 28, 4);
+  else dev.drawString(f.name, 4, 34, 2);
+  char unit[14];
+  snprintf(unit, sizeof(unit), "%s", f.unit);
+  for (char *p = unit; *p; p++) *p = toupper(*p);
   dev.setTextColor(COL_DIM, COL_BG);
-  char frac[24];
-  snprintf(frac, sizeof(frac), "%d/%d", used, limit);
-  dev.drawString(frac, cx, cy + 34, 1);
+  dev.drawString(unit, 4, 58, 1);
+
+  dev.setTextDatum(TR_DATUM);
+  dev.setTextColor(COL_DIM, COL_BG);
+  char pos[16];
+  snprintf(pos, sizeof(pos), "FEED %d/%d", idx + 1, feedCount);
+  dev.drawString(pos, scrW - 4, 30, 1);
+  dev.setTextColor(f.ghost ? COL_DIM : levelColor(f.lv), COL_BG);
+  char worst[16];
+  if (f.worstDisp[0]) snprintf(worst, sizeof(worst), "%s", f.worstDisp);
+  else snprintf(worst, sizeof(worst), "%d%% MAX", f.worst);
+  dev.drawString(worst, scrW - 4, 44, 1);
+  if (f.eta[0]) {  // soonest-full projection from the server
+    dev.setTextColor(COL_WARN, COL_BG);
+    dev.drawString(f.eta, scrW - 4, 58, 1);
+  }
+
+  bool usd = strcmp(f.unit, "usd") == 0;
+  for (int i = 0; i < f.nWins; i++) {
+    const WinData &w = f.w[i];
+    uint16_t col = f.ghost ? COL_DIM : levelColor(w.lv);
+    char pct[10];
+    snprintf(pct, sizeof(pct), "%d%%", constrain(w.pct, 0, 999));
+    char used[12], limit[12], frac[30];
+    fmtQty(used, sizeof(used), w.used);
+    fmtQty(limit, sizeof(limit), w.limit);
+    snprintf(frac, sizeof(frac), usd ? "$%s/$%s" : "%s/%s", used, limit);
+    char reset[16] = "";
+    if (strcmp(w.k, "BAL") != 0) {  // a balance has no reset
+      char dur[8];
+      fmtDur(dur, sizeof(dur), w.resetMin);
+      snprintf(reset, sizeof(reset), "RESET %s", dur);
+    }
+
+    if (!landscape) {
+      // Portrait: stacked 70px sections with a full-width bar.
+      int sy = 78 + i * 70;
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(f.ghost ? COL_DIM : COL_BLUE, COL_BG);
+      dev.drawString(windowName(w.k), 4, sy, 2);
+      dev.setTextDatum(TR_DATUM);
+      dev.setTextColor(col, COL_BG);
+      dev.drawString(w.disp[0] ? w.disp : pct, scrW - 4, sy, 2);
+
+      dev.fillRect(4, sy + 20, scrW - 8, 8, COL_PANEL);
+      int fill = constrain(w.pct, 0, 100) * (scrW - 8) / 100;
+      dev.fillRect(4, sy + 20, fill, 8, col);
+
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(COL_DIM, COL_BG);
+      dev.drawString(frac, 4, sy + 34, 1);
+      if (reset[0]) {
+        dev.setTextDatum(TR_DATUM);
+        dev.drawString(reset, scrW - 4, sy + 34, 1);
+      }
+    } else {
+      // Landscape: up to three 100px columns side by side.
+      int sx = 4 + i * 106;
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(f.ghost ? COL_DIM : COL_BLUE, COL_BG);
+      dev.drawString(windowName(w.k), sx, 78, 2);
+      dev.setTextColor(col, COL_BG);
+      dev.drawString(w.disp[0] ? w.disp : pct, sx, 96, 4);
+
+      dev.fillRect(sx, 126, 100, 8, COL_PANEL);
+      int fill = constrain(w.pct, 0, 100);
+      dev.fillRect(sx, 126, fill, 8, col);
+
+      dev.setTextColor(COL_DIM, COL_BG);
+      dev.drawString(frac, sx, 140, 1);
+      if (reset[0]) dev.drawString(reset, sx, 152, 1);
+    }
+  }
+
+  drawFooter(dev);
 }
 
 template <typename D>
 void drawLinkDown(D &dev, const char *msg) {
   dev.fillScreen(COL_BG);
-  drawHeader(dev, "--:--:--", "DOWN");
+  drawHeader(dev, "--:--:--");
   dev.setTextDatum(MC_DATUM);
   dev.setTextColor(COL_CRIT, COL_BG);
-  dev.drawString("LINK DOWN", 160, 100, 4);
+  dev.drawString("LINK DOWN", scrW / 2, scrH / 2 - 20, 4);
   dev.setTextColor(COL_DIM, COL_BG);
-  dev.drawString(msg, 160, 140, 2);
+  dev.drawString(msg, scrW / 2, scrH / 2 + 20, 2);
 }
 
-// Whole-frame presenters: sprite blit when available, direct draws if alloc failed
+template <typename D>
+void renderScreen(D &dev) {
+  if (screen < pageCount || screen >= pageCount + feedCount) {
+    drawRosterScreen(dev, pageGroupFor(screen < pageCount ? screen : 0));
+  } else {
+    drawDetailScreen(dev, screen - pageCount);
+  }
+}
+
+void renderCurrent() {
+  lastClock[0] = 0;
+  if (sprOk) {
+    renderScreen(spr);
+    spr.pushSprite(0, 0);
+  } else {
+    renderScreen(tft);
+  }
+  strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
+  lastClock[sizeof(lastClock) - 1] = 0;
+}
+
 void showLinkDown(const char *msg) {
+  linkUp = false;
+  applyStatusLed();
   lastFrameSig = "";
   lastClock[0] = 0;
   if (sprOk) {
@@ -137,122 +799,393 @@ void showHttpDown() {
   showLinkDown(msg);
 }
 
-template <typename D>
-void renderPayload(D &dev, JsonDocument &doc) {
-  dev.fillScreen(COL_BG);
-  const char *clock = doc["t"] | "--:--:--";
-  drawHeader(dev, clock, "LINK");
+void paintClock() {
+  if (!strcmp(clockStr, lastClock)) return;
+  strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
+  lastClock[sizeof(lastClock) - 1] = 0;
+  // Composite the clock strip off-screen so the per-poll repaint doesn't blink.
+  TFT_eSprite cs = TFT_eSprite(&tft);
+  if (cs.createSprite(92, 22)) {
+    cs.fillSprite(COL_BG);
+    cs.setTextDatum(TR_DATUM);
+    cs.setTextColor(COL_TEXT, COL_BG);
+    cs.drawString(clockStr, 88, 4, 2);
+    cs.pushSprite(scrW - 92, 0);
+    cs.deleteSprite();
+  } else {
+    tft.fillRect(scrW - 92, 0, 92, 22, COL_BG);
+    tft.setTextDatum(TR_DATUM);
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.drawString(clockStr, scrW - 4, 4, 2);
+  }
+}
 
-  JsonObjectConst hero = doc["h"].as<JsonObjectConst>();
-  if (hero.isNull()) {
-    dev.setTextDatum(MC_DATUM);
-    dev.setTextColor(COL_WARN, COL_BG);
-    dev.drawString("NO FEEDS", 160, 110, 4);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("Add a feed on the bench", 160, 150, 2);
+// ---- NVS config ------------------------------------------------------------
+
+void loadConfig() {
+  // Missing keys fall back to the secrets.h defines (or the empty defaults),
+  // so an un-provisioned board with a filled-in secrets.h boots straight up
+  // and a portal save always wins afterwards.
+  prefs.begin("quotacfg", false);
+  String s;
+  s = prefs.getString("ssid", WIFI_SSID);
+  strlcpy(cfgSsid, s.c_str(), sizeof(cfgSsid));
+  s = prefs.getString("pass", WIFI_PASS);
+  strlcpy(cfgPass, s.c_str(), sizeof(cfgPass));
+  s = prefs.getString("host", QUOTA_HOST);
+  strlcpy(cfgHost, s.c_str(), sizeof(cfgHost));
+  s = prefs.getString("path", QUOTA_PATH);
+  strlcpy(cfgPath, s.c_str(), sizeof(cfgPath));
+  s = prefs.getString("token", QUOTA_TOKEN);
+  strlcpy(cfgToken, s.c_str(), sizeof(cfgToken));
+  s = prefs.getString("otap", QUOTA_OTA_PASS);
+  strlcpy(cfgOtaPass, s.c_str(), sizeof(cfgOtaPass));
+  cfgPort = (uint16_t)prefs.getUInt("port", QUOTA_PORT);
+  cfgTls = prefs.getBool("tls", TLS_DEFAULT);
+  forcePortal = prefs.getBool("fp", false);
+  prefs.end();
+}
+
+void factoryReset() {
+  // Wipe everything, then flag the portal so a filled-in secrets.h can't
+  // silently re-provision past the reset. A portal save clears the flag.
+  prefs.begin("quotacfg", false);
+  prefs.clear();
+  prefs.putBool("fp", true);
+  prefs.end();
+  Serial.println("factory reset: nvs wiped, rebooting into portal");
+  tft.fillScreen(COL_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_CRIT, COL_BG);
+  tft.drawString("FACTORY RESET", scrW / 2, scrH / 2 - 10, 4);
+  delay(800);
+  ESP.restart();
+}
+
+void drawResetCountdown(int secsLeft) {
+  int bx = scrW / 2 - 100, by = scrH / 2 - 40;
+  tft.fillRect(bx, by, 200, 80, COL_PANEL);
+  tft.drawRect(bx, by, 200, 80, COL_CRIT);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_CRIT, COL_PANEL);
+  char b[24];
+  snprintf(b, sizeof(b), "RESET IN %d", secsLeft);
+  tft.drawString(b, scrW / 2, by + 28, 4);
+  tft.setTextColor(COL_TEXT, COL_PANEL);
+  tft.drawString("RELEASE TO CANCEL", scrW / 2, by + 60, 2);
+}
+
+// ---- Captive portal ---------------------------------------------------------
+
+String htmlEscape(const char *v) {
+  String out;
+  for (const char *p = v; *p; p++) {
+    if (*p == '&') out += "&amp;";
+    else if (*p == '<') out += "&lt;";
+    else if (*p == '>') out += "&gt;";
+    else if (*p == '"') out += "&quot;";
+    else out += *p;
+  }
+  return out;
+}
+
+void refreshScan() {
+  int n = WiFi.scanNetworks();  // blocking, ~2-3s; results cached
+  scanOptions = "";
+  for (int i = 0; i < n && i < 16; i++) {
+    String ssid = WiFi.SSID(i);
+    if (!ssid.length()) continue;
+    String esc = htmlEscape(ssid.c_str());
+    scanOptions += "<option value=\"" + esc + "\"";
+    if (ssid == cfgSsid) scanOptions += " selected";
+    scanOptions += ">" + esc + " (" + String(WiFi.RSSI(i)) + " dBm)</option>";
+  }
+  WiFi.scanDelete();
+  lastScanMs = millis();
+}
+
+void handlePortalRoot() {
+  if (!scanOptions.length() || millis() - lastScanMs > 15000) refreshScan();
+  String page;
+  page.reserve(3500);
+  page += F(
+      "<!doctype html><html><head><meta charset=utf-8>"
+      "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
+      "<title>Usage Monitor Setup</title><style>"
+      "body{font-family:monospace;background:#040a12;color:#bce2ff;margin:0;padding:16px;max-width:420px}"
+      "h1{color:#36ff9a;font-size:18px;letter-spacing:2px;margin:4px 0 16px}"
+      "label{display:block;margin-top:12px;font-size:12px;color:#4a7692}"
+      "input,select{width:100%;box-sizing:border-box;padding:8px;background:#0a1a28;"
+      "border:1px solid #12344c;color:#bce2ff;border-radius:2px;font-family:inherit}"
+      "input[type=checkbox]{width:auto}"
+      "button{margin-top:18px;width:100%;padding:10px;background:#36ff9a;border:0;"
+      "color:#040a12;font-weight:bold;font-family:inherit}"
+      ".row{display:flex;gap:8px}.row>div{flex:1}"
+      "small{color:#4a7692}"
+      "</style></head><body><h1>USAGE MONITOR SETUP</h1>"
+      "<form method=POST action=/save>"
+      "<label>Wi-Fi network (2.4 GHz)</label><select name=ssid>");
+  page += scanOptions;
+  page += F(
+      "<option value=\"\">-- other / hidden --</option></select>"
+      "<label>...or type the network name</label><input name=ssid2 autocapitalize=off>"
+      "<label>Wi-Fi password <small>(blank for open networks)</small></label>"
+      "<input type=password name=pass>"
+      "<label>Server host <small>(companion server IP or domain)</small></label>"
+      "<input name=host autocapitalize=off value=\"");
+  page += htmlEscape(cfgHost);
+  page += F("\"><div class=row><div><label>Port</label><input name=port inputmode=numeric value=\"");
+  page += String(cfgPort);
+  page += F("\"></div><div><label>Path</label><input name=path autocapitalize=off value=\"");
+  page += htmlEscape(cfgPath);
+  page += F(
+      "\"></div></div>"
+      "<label>Device token <small>(optional; sent as X-Quota-Token)</small></label>"
+      "<input type=password name=token value=\"");
+  page += htmlEscape(cfgToken);
+  page += F("\"><label><input type=checkbox name=tls value=1");
+  if (cfgTls) page += F(" checked");
+  page += F(
+      "> Poll over HTTPS (TLS)</label>"
+      "<label>OTA update password <small>(optional; defaults to the device token."
+      " Without either, over-the-air updates stay disabled)</small></label>"
+      "<input type=password name=otap value=\"");
+  page += htmlEscape(cfgOtaPass);
+  page += F(
+      "\"><button>Save &amp; reboot</button></form>"
+      "<p><small>Held BOOT for 10s at any time = factory reset back to this page.</small></p>"
+      "</body></html>");
+  portalServer.send(200, "text/html", page);
+}
+
+void handlePortalSave() {
+  String ssid = portalServer.arg("ssid2");
+  ssid.trim();
+  if (!ssid.length()) ssid = portalServer.arg("ssid");
+  ssid.trim();
+  String pass = portalServer.arg("pass");
+  String host = portalServer.arg("host");
+  host.trim();
+  String path = portalServer.arg("path");
+  path.trim();
+  if (!path.length()) path = "/api/device";
+  if (path[0] != '/') path = "/" + path;
+  long port = portalServer.arg("port").toInt();
+  String token = portalServer.arg("token");
+  token.trim();
+  String otap = portalServer.arg("otap");
+  otap.trim();
+  bool tls = portalServer.hasArg("tls");
+
+  if (!ssid.length() || ssid.length() > 32 || !host.length() || port < 1 || port > 65535) {
+    portalServer.send(400, "text/html",
+                      F("<html><body style=\"font-family:monospace;background:#040a12;color:#ff4d5e\">"
+                        "<p>Need a Wi-Fi network, a server host, and a port between 1 and 65535."
+                        " Go back and try again.</p></body></html>"));
     return;
   }
 
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_PHOS, COL_BG);
-  dev.drawString(hero["n"] | "FEED", 8, 28, 2);
-  dev.setTextColor(COL_DIM, COL_BG);
-  String sub = String(hero["u"] | "units") + " H/D/W CAP";
-  sub.toUpperCase();
-  dev.drawString(sub, 8, 46, 1);
+  prefs.begin("quotacfg", false);
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+  prefs.putString("host", host);
+  prefs.putString("path", path);
+  prefs.putUInt("port", (uint32_t)port);
+  prefs.putString("token", token);
+  prefs.putString("otap", otap);
+  prefs.putBool("tls", tls);
+  prefs.putBool("fp", false);
+  prefs.end();
 
-  dev.setTextDatum(TR_DATUM);
-  bool autoFocus = doc["auto"] | true;
-  dev.drawString(autoFocus ? "AUTO WORST" : "LOCKED", 312, 30, 1);
-
-  JsonArrayConst windows = hero["w"].as<JsonArrayConst>();
-  const int xs[3] = {56, 160, 264};
-  int i = 0;
-  for (JsonObjectConst w : windows) {
-    if (i >= 3) break;
-    drawGauge(dev, xs[i], 108, w["u"] | 0, w["l"] | 1, w["p"] | 0, w["k"] | "?", levelColor(w["lv"] | "ok"));
-    i++;
-  }
-
-  dev.drawFastHLine(0, 166, 320, COL_LINE);
-  JsonArrayConst strip = doc["s"].as<JsonArrayConst>();
-  int col = 0;
-  for (JsonObjectConst s : strip) {
-    if (col >= 3) break;
-    int x = 4 + col * 106;
-    int p = s["p"] | 0;
-    uint16_t c = levelColor(s["lv"] | "ok");
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
-    dev.drawString(s["n"] | "FEED", x, 172, 1);
-    dev.setTextDatum(TR_DATUM);
-    dev.setTextColor(c, COL_BG);
-    char pct[8];
-    snprintf(pct, sizeof(pct), "%d%%", p);
-    dev.drawString(pct, x + 100, 172, 1);
-    dev.fillRect(x, 188, 100, 6, COL_PANEL);
-    int bar = constrain(p, 0, 100);
-    dev.fillRect(x, 188, bar, 6, c);
-    col++;
-  }
-
-  dev.drawFastHLine(0, 218, 320, COL_LINE);
-  int interval = doc["i"] | 8000;
-  int alerts = doc["a"] | 0;
-  int feeds = col + 1;
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_DIM, COL_BG);
-  char footer[48];
-  snprintf(footer, sizeof(footer), "POLL %dS", interval / 1000);
-  dev.drawString(footer, 6, 224, 1);
-  dev.setTextDatum(TC_DATUM);
-  snprintf(footer, sizeof(footer), "%d FEEDS", feeds);
-  dev.drawString(footer, 160, 224, 1);
-  dev.setTextDatum(TR_DATUM);
-  if (alerts > 0) {
-    dev.setTextColor(COL_WARN, COL_BG);
-    snprintf(footer, sizeof(footer), "ALERT %d", alerts);
-  } else {
-    dev.setTextColor(COL_DIM, COL_BG);
-    snprintf(footer, sizeof(footer), "NOMINAL");
-  }
-  dev.drawString(footer, 314, 224, 1);
+  portalServer.send(200, "text/html",
+                    F("<html><body style=\"font-family:monospace;background:#040a12;color:#36ff9a\">"
+                      "<p>Saved. Rebooting to join your network &mdash; reconnect this device"
+                      " to your normal Wi-Fi.</p></body></html>"));
+  Serial.printf("portal save: ssid=%s host=%s:%ld%s tls=%d\n", ssid.c_str(), host.c_str(), port,
+                path.c_str(), (int)tls);
+  tft.fillScreen(COL_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_GREEN, COL_BG);
+  tft.drawString("SAVED", 120, 140, 4);
+  tft.setTextColor(COL_DIM, COL_BG);
+  tft.drawString("rebooting...", 120, 175, 2);
+  delay(1200);
+  ESP.restart();
 }
 
-void showPayload(JsonDocument &doc) {
-  if (sprOk) {
-    renderPayload(spr, doc);
-    spr.pushSprite(0, 0);
-  } else {
-    renderPayload(tft, doc);
-  }
+// Any unknown URL (including every OS captive-portal probe) bounces to the
+// portal page, which is what makes phones auto-open the setup sheet.
+void handlePortalRedirect() {
+  portalServer.sendHeader("Location", "http://192.168.4.1/", true);
+  portalServer.send(302, "text/plain", "");
 }
 
-void paintClock(const char *clock) {
-  if (!clock || !strcmp(clock, lastClock)) return;
-  strncpy(lastClock, clock, sizeof(lastClock) - 1);
-  lastClock[sizeof(lastClock) - 1] = 0;
-  tft.fillRect(110, 0, 100, 22, COL_BG);
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(COL_TEXT, COL_BG);
-  tft.drawString(clock, 160, 6, 2);
-}
-
-bool fetchDevice() {
+void drawPortalScreen() {
   dropSprite();
-  String url = String("http://") + QUOTA_HOST + ":" + QUOTA_PORT + QUOTA_PATH;
-  NetworkClient client;
+  tft.fillScreen(COL_BG);
+  drawHeader(tft, "--:--:--");
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_GREEN, COL_BG);
+  tft.drawString("SETUP MODE", 120, 62, 4);
+  tft.setTextColor(COL_TEXT, COL_BG);
+  tft.drawString("1. Join this Wi-Fi:", 120, 112, 2);
+  tft.setTextColor(COL_BLUE, COL_BG);
+  tft.drawString(apName, 120, 136, 2);
+  tft.setTextColor(COL_TEXT, COL_BG);
+  tft.drawString("2. If no page pops up,", 120, 172, 2);
+  tft.drawString("open http://192.168.4.1", 120, 192, 2);
+  if (portalNote[0]) {
+    tft.setTextColor(COL_WARN, COL_BG);
+    tft.drawString(portalNote, 120, 232, 2);
+  }
+  tft.setTextColor(COL_DIM, COL_BG);
+  tft.drawString("HOLD BOOT 10s = FACTORY RESET", 120, 285, 1);
+}
+
+void startPortal(const char *note) {
+  portalMode = true;
+  strlcpy(portalNote, note ? note : "", sizeof(portalNote));
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_AP_STA);  // STA half lets the portal scan for networks
+  refreshScan();
+  WiFi.softAP(apName);
+  delay(100);
+  portalDns.start(53, "*", WiFi.softAPIP());
+  portalServer.on("/", handlePortalRoot);
+  portalServer.on("/save", HTTP_POST, handlePortalSave);
+  portalServer.onNotFound(handlePortalRedirect);
+  portalServer.begin();
+  drawPortalScreen();
+#if STATUS_LED
+  // Dim blue marks setup mode without claiming "connected + nominal".
+  ledDuty(LED_R_PIN, 0);
+  ledDuty(LED_G_PIN, 0);
+  ledDuty(LED_B_PIN, 60);
+#endif
+  Serial.printf("portal up: ap=%s url=http://%s/\n", apName, WiFi.softAPIP().toString().c_str());
+}
+
+// ---- OTA --------------------------------------------------------------------
+
+void setupOta() {
+  ArduinoOTA.setHostname(otaHost);
+  const char *pw = cfgOtaPass[0] ? cfgOtaPass : cfgToken;
+  if (!pw[0]) {
+    // Never expose an unauthenticated updater. Provision a device token or an
+    // OTA password through the portal to turn this on.
+    Serial.println("ota disabled: no device token or OTA password set");
+    return;
+  }
+  ArduinoOTA.setPassword(pw);
+  ArduinoOTA.onStart([]() {
+    otaActive = true;
+    dropSprite();
+    tft.fillScreen(COL_BG);
+    drawHeader(tft, "--:--:--");
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(COL_GREEN, COL_BG);
+    tft.drawString("OTA UPDATE", scrW / 2, scrH / 2 - 40, 4);
+    tft.drawRect(scrW / 2 - 100, scrH / 2, 200, 14, COL_LINE);
+    Serial.println("ota start");
+  });
+  ArduinoOTA.onProgress([](unsigned int prog, unsigned int total) {
+    int fill = total ? (int)((uint64_t)prog * 196 / total) : 0;
+    tft.fillRect(scrW / 2 - 98, scrH / 2 + 2, fill, 10, COL_GREEN);
+  });
+  ArduinoOTA.onEnd([]() {
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(COL_DIM, COL_BG);
+    tft.drawString("flashed - rebooting", scrW / 2, scrH / 2 + 35, 2);
+    Serial.println("ota done");
+  });
+  ArduinoOTA.onError([](ota_error_t err) {
+    otaActive = false;
+    Serial.printf("ota error %u\n", (unsigned)err);
+    showLinkDown("ota failed");
+  });
+  ArduinoOTA.begin();
+  otaReady = true;
+  Serial.printf("ota ready: hostname=%s (espota, auth required)\n", otaHost);
+}
+
+void parseFeeds(JsonDocument &doc) {
+  feedCount = 0;
+  alerts = doc["a"] | 0;
+  JsonArrayConst arr = doc["f"].as<JsonArrayConst>();
+  for (JsonObjectConst item : arr) {
+    if (feedCount >= MAX_FEEDS) break;
+    FeedData &f = feeds[feedCount];
+    strncpy(f.name, item["n"] | "FEED", sizeof(f.name) - 1);
+    f.name[sizeof(f.name) - 1] = 0;
+    strncpy(f.unit, item["u"] | "units", sizeof(f.unit) - 1);
+    f.unit[sizeof(f.unit) - 1] = 0;
+    f.worst = item["p"] | 0;
+    f.lv = parseLevel(item["lv"] | "ok");
+    f.ghost = (item["g"] | 0) ? 1 : 0;
+    f.stale = (item["st"] | 0) ? 1 : 0;
+    // pg: "S" (subscription) / "A" (api); absent on pre-paging servers.
+    const char *pg = item["pg"] | "";
+    f.group = pg[0];
+    strncpy(f.worstDisp, item["pd"] | "", sizeof(f.worstDisp) - 1);
+    f.worstDisp[sizeof(f.worstDisp) - 1] = 0;
+    strncpy(f.eta, item["eta"] | "", sizeof(f.eta) - 1);
+    f.eta[sizeof(f.eta) - 1] = 0;
+    JsonArrayConst wins = item["w"].as<JsonArrayConst>();
+    int wi = 0;
+    for (int i = 0; i < 3; i++) {
+      f.w[i] = {{'?', 0, 0, 0}, 0, 1, 0, 0, 0, {0}};
+    }
+    for (JsonObjectConst w : wins) {
+      if (wi >= 3) break;
+      strncpy(f.w[wi].k, w["k"] | "?", sizeof(f.w[wi].k) - 1);
+      f.w[wi].k[sizeof(f.w[wi].k) - 1] = 0;
+      f.w[wi].used = w["u"] | 0;
+      f.w[wi].limit = w["l"] | 1;
+      f.w[wi].pct = w["p"] | 0;
+      f.w[wi].lv = parseLevel(w["lv"] | "ok");
+      f.w[wi].resetMin = w["r"] | 0;
+      strncpy(f.w[wi].disp, w["d"] | "", sizeof(f.w[wi].disp) - 1);
+      f.w[wi].disp[sizeof(f.w[wi].disp) - 1] = 0;
+      wi++;
+    }
+    f.nWins = wi > 0 ? wi : 1;
+    feedCount++;
+  }
+  subCount = apiCount = 0;
+  for (int i = 0; i < feedCount; i++) {
+    if (feeds[i].group == 'S') subCount++;
+    else if (feeds[i].group == 'A') apiCount++;
+  }
+  // Two roster pages only when both have members; an empty page is skipped.
+  pageCount = (subCount > 0 && apiCount > 0) ? 2 : 1;
+  if (screen >= pageCount + feedCount) screen = 0;
+}
+
+bool fetchWith(NetworkClient &client, bool tls) {
+  String url = String(tls ? "https://" : "http://") + cfgHost + ":" + cfgPort + cfgPath;
   HTTPClient http;
   http.setConnectTimeout(5000);
   http.setTimeout(8000);
-  if (!http.begin(client, QUOTA_HOST, (uint16_t)QUOTA_PORT, QUOTA_PATH, false)) {
+  if (!http.begin(client, cfgHost, cfgPort, cfgPath, tls)) {
     lastHttp = 0;
     Serial.printf("http begin failed %s\n", url.c_str());
     return false;
   }
+  if (cfgToken[0]) {
+    http.addHeader("X-Quota-Token", cfgToken);  // matches DEVICE_TOKEN (or QUOTA_TOKEN) on the server
+  }
   lastHttp = http.GET();
   Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
   if (lastHttp != 200) {
+    http.end();
+    return false;
+  }
+  // A runaway body would need several live copies on ~300KB of heap — skip the
+  // frame instead of reading it. (-1 = chunked/no Content-Length; those pass.)
+  int bodySize = http.getSize();
+  if (bodySize > MAX_PAYLOAD_BYTES) {
+    Serial.printf("payload too large: %d bytes\n", bodySize);
+    lastHttp = -98;
     http.end();
     return false;
   }
@@ -268,56 +1201,109 @@ bool fetchDevice() {
   pollMs = doc["i"] | 8000;
   pollMs = constrain((int)pollMs, 5000, 10000);
 
-  char clock[12];
-  strncpy(clock, doc["t"] | "--:--:--", sizeof(clock) - 1);
-  clock[sizeof(clock) - 1] = 0;
+  strncpy(clockStr, doc["t"] | "--:--:--", sizeof(clockStr) - 1);
+  clockStr[sizeof(clockStr) - 1] = 0;
+  // hdr stays in the signature so a config-page rebrand triggers a redraw.
+  strncpy(hdrTitle, doc["hdr"] | "USAGE MONITOR", sizeof(hdrTitle) - 1);
+  hdrTitle[sizeof(hdrTitle) - 1] = 0;
+  // dim/demo/o stay in the signature (only `t` is stripped), so a flip repaints.
+  quietHours = (doc["dim"] | 0) != 0;
+  demoMode = (doc["demo"] | 0) != 0;
+  applyOrientation((doc["o"] | 0) != 0);
+  // `th` rides in the signature too: a theme change alters it and forces the
+  // full repaint below, so the new palette lands on the very next poll.
+  applyThemeWire(doc["th"] | "");
+  applyBacklight();
   doc.remove("t");
   String sig;
   serializeJson(doc, sig);
-  doc["t"] = clock;
 
-  if (sig == lastFrameSig) {
+  bool wasDown = !linkUp;
+  linkUp = true;
+
+  if (sig == lastFrameSig && !wasDown) {
     makeSprite();
-    paintClock(clock);
+    if (!displayAsleep()) paintClock();
+    applyStatusLed();
     return true;
   }
   lastFrameSig = sig;
-  strncpy(lastClock, clock, sizeof(lastClock) - 1);
-  lastClock[sizeof(lastClock) - 1] = 0;
+  parseFeeds(doc);
   makeSprite();
-  showPayload(doc);
+  if (!displayAsleep()) renderCurrent();
+  applyStatusLed();
   return true;
 }
 
-void cycleHero() {
+bool fetchDevice() {
+  // The full-frame sprite is freed around the poll on purpose: TLS alone wants
+  // ~45KB of heap, and even plain HTTP needs room for the TCP buffers.
   dropSprite();
-  NetworkClient client;
-  HTTPClient http;
-  if (!http.begin(client, QUOTA_HOST, (uint16_t)QUOTA_PORT, "/api/settings", false)) return;
-  http.addHeader("Content-Type", "application/json");
-#ifdef QUOTA_TOKEN
-  http.addHeader("X-Quota-Token", QUOTA_TOKEN);
+  ledPollBlink();
+  if (cfgTls) {
+    NetworkClientSecure client;
+#ifdef QUOTA_TLS_CA
+    client.setCACert(QUOTA_TLS_CA);  // pin the server's root CA (PEM)
+#else
+    // Encrypts the link but skips server identity checks — fine for hobby use,
+    // but pin QUOTA_TLS_CA if you can. (ESP32 core has no fingerprint pinning.)
+    client.setInsecure();
 #endif
-  http.sendRequest("PATCH", "{\"cycle\":true}");
-  http.end();
+    return fetchWith(client, true);
+  }
+  NetworkClient client;
+  return fetchWith(client, false);
+}
+
+void nextScreen() {
+  screen = (screen + 1) % (pageCount + feedCount);
+  renderCurrent();
 }
 
 void setup() {
   Serial.begin(115200);
   pinMode(0, INPUT_PULLUP);
   pinMode(TFT_BL, OUTPUT);
-  digitalWrite(TFT_BL, HIGH);
+  digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
   // RGB LED is active-low on this family; hold it off so it doesn't strobe the 3V3 rail.
-  pinMode(4, OUTPUT);
-  pinMode(16, OUTPUT);
-  pinMode(17, OUTPUT);
-  digitalWrite(4, HIGH);
-  digitalWrite(16, HIGH);
-  digitalWrite(17, HIGH);
+  pinMode(LED_R_PIN, OUTPUT);
+  pinMode(LED_G_PIN, OUTPUT);
+  pinMode(LED_B_PIN, OUTPUT);
+#if LED_ACTIVE_LOW
+  digitalWrite(LED_R_PIN, HIGH);
+  digitalWrite(LED_G_PIN, HIGH);
+  digitalWrite(LED_B_PIN, HIGH);
+#else
+  digitalWrite(LED_R_PIN, LOW);
+  digitalWrite(LED_G_PIN, LOW);
+  digitalWrite(LED_B_PIN, LOW);
+#endif
+
+#if STATUS_LED
+  // PWM the LED channels so the blend ratios above are possible at all.
+  ledcAttach(LED_R_PIN, 5000, 8);
+  ledcAttach(LED_G_PIN, 5000, 8);
+  ledcAttach(LED_B_PIN, 5000, 8);
+  ledPollBlink();  // all channels dark until the self-test
+
+  // Boot self-test: sweep red, green, blue for ~350ms each. If a channel never
+  // shows (or the order looks wrong), the LED_x_PIN defines don't match this
+  // board — override them in secrets.h.
+  {
+    const uint8_t pins[3] = {LED_R_PIN, LED_G_PIN, LED_B_PIN};
+    const char *names[3] = {"red", "green", "blue"};
+    for (int i = 0; i < 3; i++) {
+      Serial.printf("led test: %s (gpio %u)\n", names[i], pins[i]);
+      ledDuty(pins[i], 255);
+      delay(350);
+      ledDuty(pins[i], 0);
+    }
+  }
+#endif
 
   delay(100);
   tft.init();
-  tft.setRotation(1);
+  tft.setRotation(SCREEN_ROT);
   // USB-C / 2-USB CYD panels are inverted and washed-out without this gamma kick.
   tft.writecommand(0x26);
   tft.writedata(2);
@@ -325,48 +1311,179 @@ void setup() {
   tft.writecommand(0x26);
   tft.writedata(1);
 
-  tft.fillScreen(COL_BG);
-  drawHeader(tft, "--:--:--", "SYNC");
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(COL_DIM, COL_BG);
-  tft.drawString("joining wifi", 160, 120, 2);
+  // tft.init() drives TFT_BL as plain GPIO; retake it for PWM afterwards so
+  // ambient dimming and quiet hours can fade the backlight.
+  ledcAttach(TFT_BL, 5000, 8);
+  applyBacklight();
+
+  // Stable MAC-derived suffix shared by the setup AP and the OTA hostname.
+  uint16_t suffix = (uint16_t)(ESP.getEfuseMac() >> 32);
+  snprintf(apName, sizeof(apName), "USAGE-MONITOR-%04X", suffix);
+  snprintf(otaHost, sizeof(otaHost), "usage-monitor-%04x", suffix);
+
+  loadConfig();
+
+  // "your-ssid" is the secrets.example.h placeholder — treat it as unset.
+  bool unprovisioned = !cfgSsid[0] || !strcmp(cfgSsid, "your-ssid");
+  if (forcePortal || unprovisioned) {
+    startPortal(forcePortal ? "(after factory reset)" : "");
+    return;  // loop() services the portal; a save reboots us into station mode
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(WIFI_PS_NONE);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
-    delay(250);
+  bool joined = false;
+  for (int attempt = 1; attempt <= 3 && !joined; attempt++) {
+    tft.fillScreen(COL_BG);
+    drawHeader(tft, "--:--:--");
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(COL_DIM, COL_BG);
+    char note[48];
+    snprintf(note, sizeof(note), "joining %s (%d/3)", cfgSsid, attempt);
+    tft.drawString(note, 120, 160, 2);
+    WiFi.begin(cfgSsid, cfgPass);
+    uint32_t start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+      delay(250);
+    }
+    joined = WiFi.status() == WL_CONNECTED;
+    if (!joined) WiFi.disconnect(true);
   }
 
-  if (WiFi.status() != WL_CONNECTED) {
-    showLinkDown("wifi failed");
-  } else {
-    Serial.printf("wifi %s -> %s:%u\n", WiFi.localIP().toString().c_str(), QUOTA_HOST, (unsigned)QUOTA_PORT);
-    delay(400);
-    if (!fetchDevice()) showHttpDown();
+  if (!joined) {
+    // Bad password, renamed network, moved house — reopen the portal instead
+    // of sulking on a LINK DOWN screen forever.
+    startPortal("wifi join failed");
+    return;
   }
+
+  Serial.printf("wifi %s -> %s:%u\n", WiFi.localIP().toString().c_str(), cfgHost, (unsigned)cfgPort);
+  setupOta();
+  delay(400);
+  if (!fetchDevice()) showHttpDown();
   lastPoll = millis();
+  lastCycleMs = millis();
 }
 
 void loop() {
+  uint32_t nowMs = millis();
+
+  if (portalMode) {
+    portalDns.processNextRequest();
+    portalServer.handleClient();
+    // Only the factory-reset hold works here (with the same countdown), so a
+    // portal wedged by bad state can always be wiped.
+    int b = digitalRead(0);
+    if (b == LOW) {
+      if (lastBoot == HIGH) {
+        bootDownMs = nowMs;
+        resetSecsShown = -1;
+      } else if (nowMs - bootDownMs >= RESET_WARN_MS) {
+        int secs = (int)(RESET_HOLD_MS - (nowMs - bootDownMs) + 999) / 1000;
+        if (secs != resetSecsShown) {
+          resetSecsShown = secs;
+          drawResetCountdown(secs);
+        }
+        if (nowMs - bootDownMs >= RESET_HOLD_MS) factoryReset();
+      }
+    } else {
+      if (lastBoot == LOW && resetSecsShown >= 0) drawPortalScreen();
+      resetSecsShown = -1;
+    }
+    lastBoot = b;
+    return;
+  }
+
+  if (otaActive) {
+    // An OTA transfer owns the loop: no polling, no repaints, just the stream.
+    ArduinoOTA.handle();
+    return;
+  }
+  if (otaReady) ArduinoOTA.handle();
+
+  // BOOT button: short press = next screen (all local, instant),
+  // long press (>= 900ms) = toggle auto-rotate,
+  // very long hold (10s, countdown from 3s) = factory reset into the portal.
   int boot = digitalRead(0);
   if (boot == LOW) {
     if (lastBoot == HIGH) {
-      bootDownMs = millis();  // falling edge: restart settle window, swallows bounce
-    } else if (!bootFired && millis() - bootDownMs >= 80) {
-      cycleHero();  // held LOW a full 80ms: real press
-      if (!fetchDevice()) showHttpDown();
-      lastPoll = millis();
-      bootFired = true;
+      bootDownMs = nowMs;  // falling edge: restart settle window, swallows bounce
+      longFired = false;
+      longWasToggle = false;
+      if (displayAsleep()) {
+        // Quiet hours: the press only wakes the panel (dim, 30s) — no navigation.
+        wakeUntil = nowMs + 30000;
+        longFired = true;
+        applyBacklight();
+        // With the link down, a repaint would show a stale frame as if it were live.
+        if (linkUp) renderCurrent();
+        else showHttpDown();
+      }
+    } else if (!longFired && nowMs - bootDownMs >= LONG_PRESS_MS) {
+      autoCycle = !autoCycle;
+      longFired = true;
+      longWasToggle = true;
+      lastCycleMs = nowMs;
+      renderCurrent();
+    }
+    if (nowMs - bootDownMs >= RESET_WARN_MS) {
+      if (!resetCountdown) {
+        resetCountdown = true;
+        resetSecsShown = -1;
+        if (longWasToggle) autoCycle = !autoCycle;  // undo the 900ms toggle
+      }
+      int secs = (int)(RESET_HOLD_MS - (nowMs - bootDownMs) + 999) / 1000;
+      if (secs != resetSecsShown) {
+        resetSecsShown = secs;
+        drawResetCountdown(secs);
+      }
+      if (nowMs - bootDownMs >= RESET_HOLD_MS) factoryReset();
     }
   } else {
-    bootFired = false;  // released: re-arm for next press
+    if (lastBoot == LOW) {
+      if (resetCountdown) {
+        resetCountdown = false;  // released mid-countdown: cancel, repaint
+        renderCurrent();
+      } else if (!longFired && nowMs - bootDownMs >= 60) {
+        nextScreen();
+        // A manual flip parks auto-rotate for a while so the screen doesn't jump away.
+        manualHoldUntil = nowMs + MANUAL_HOLD_MS;
+        lastCycleMs = nowMs;
+      }
+    }
   }
   lastBoot = boot;
 
-  if (millis() - lastPoll >= pollMs) {
-    lastPoll = millis();
+  if (autoCycle && linkUp && feedCount > 0 && (int32_t)(nowMs - manualHoldUntil) >= 0 &&
+      nowMs - lastCycleMs >= CYCLE_MS) {
+    lastCycleMs = nowMs;
+    nextScreen();
+  }
+
+  // Quiet-hours wake window expiring puts the backlight back out.
+  bool asleep = displayAsleep();
+  if (asleep != wasAsleep) {
+    wasAsleep = asleep;
+    applyBacklight();
+  }
+
+#if AUTO_DIM
+  if (nowMs - lastLdrMs >= 2000) {
+    lastLdrMs = nowMs;
+    int raw = analogRead(LDR_PIN);
+    ldrAvg = ldrAvg < 0 ? raw : (ldrAvg * 7 + raw) / 8;  // smooth over ~8 samples
+    int bright = LDR_LOW_IS_BRIGHT ? 4095 - ldrAvg : ldrAvg;
+    uint8_t prev = blTier;
+    updateBlTier(bright);
+    if (blTier != prev) {
+      Serial.printf("ldr raw=%d bright=%d tier=%u\n", raw, bright, blTier);
+      applyBacklight();
+    }
+  }
+#endif
+
+  if (nowMs - lastPoll >= pollMs) {
+    lastPoll = nowMs;
     if (WiFi.status() != WL_CONNECTED) {
       WiFi.reconnect();
       showLinkDown("wifi dropped");

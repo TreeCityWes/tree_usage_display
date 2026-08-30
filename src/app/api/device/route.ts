@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { readGuard } from "@/lib/auth";
+import { configuredSources } from "@/lib/collectors/configured";
 import { maybeCollect } from "@/lib/collectors/run";
 import { toDevicePayload } from "@/lib/quotas";
-import { readStore, writeStore } from "@/lib/store";
+import { readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -17,20 +19,9 @@ export async function OPTIONS() {
 }
 
 export async function GET(request: Request) {
+  const unauthorized = readGuard(request);
+  if (unauthorized) return unauthorized;
   void maybeCollect({ wait: false });
-  const url = new URL(request.url);
-  const focus = url.searchParams.get("focus");
-
-  const current = await readStore();
-  const needsWrite =
-    !!focus && (current.autoFocus !== false || current.focusedFeedId !== focus);
-  const store = needsWrite
-    ? await writeStore((prev) => ({
-        ...prev,
-        autoFocus: false,
-        focusedFeedId: focus as string,
-      }))
-    : current;
-
-  return cors(NextResponse.json(toDevicePayload(store, Date.now())));
+  const [store, configured] = await Promise.all([readStore(), configuredSources()]);
+  return cors(NextResponse.json(toDevicePayload(store, Date.now(), configured)));
 }

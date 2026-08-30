@@ -1,0 +1,185 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+/**
+ * File-backed credential store, so a user can paste keys into /config instead of
+ * editing .env. Server-only: never import this from a client component.
+ *
+ * QUOTA_TOKEN is deliberately NOT storable here — it guards the write routes, so
+ * keeping it env-only stops a caller from rewriting the lock through the lock.
+ */
+
+export type SecretMeta = {
+  key: string;
+  /** Provider name for the config UI. */
+  provider: string;
+  /** One sentence: where the user gets this value. */
+  hint: string;
+};
+
+export const SECRET_FIELDS: SecretMeta[] = [
+  {
+    key: "OPENAI_ADMIN_KEY",
+    provider: "OpenAI",
+    hint: "Admin key (not an sk- inference key) from platform.openai.com/settings/organization/admin-keys.",
+  },
+  {
+    key: "ANTHROPIC_ADMIN_KEY",
+    provider: "Claude API",
+    hint: "Admin API key (sk-ant-admin…) from the Claude Console — organization admins only; a regular sk-ant- inference key will not work.",
+  },
+  {
+    key: "MOONSHOT_API_KEY",
+    provider: "Kimi",
+    hint: "Kimi Code membership key (sk-kimi-…) from kimi.com/code/console. A non-code Open Platform key pasted here feeds the Kimi API card instead (legacy behavior).",
+  },
+  {
+    key: "MOONSHOT_PLATFORM_KEY",
+    provider: "Kimi API",
+    hint: "Moonshot Open Platform key from platform.moonshot.ai — reports the prepaid balance in USD.",
+  },
+  {
+    key: "ZAI_API_KEY",
+    provider: "Z.AI",
+    hint: "Coding-plan API key from the Z.ai console.",
+  },
+  {
+    key: "XAI_MANAGEMENT_KEY",
+    provider: "Grok",
+    hint: "Management key (xai-token-…) from console.x.ai — the inference key will not work.",
+  },
+  {
+    key: "XAI_TEAM_ID",
+    provider: "Grok",
+    hint: "Team id from the console.x.ai URL, paired with the management key.",
+  },
+  {
+    key: "CURSOR_COOKIE",
+    provider: "Cursor",
+    hint: "WorkosCursorSessionToken cookie copied from a signed-in cursor.com browser session.",
+  },
+  {
+    key: "CURSOR_USER_ID",
+    provider: "Cursor",
+    hint: "Only needed when the cookie has no user_… prefix to derive the id from.",
+  },
+  {
+    key: "WEBHOOK_URL",
+    provider: "Alerts",
+    hint: "Optional webhook posted when a feed goes critical: a Discord webhook URL, a Slack incoming webhook, or an ntfy.sh topic URL all work.",
+  },
+  {
+    key: "CLAUDE_USAGE",
+    provider: "Claude",
+    hint: "Set to 1 to opt in to reading the Claude Code login already on this machine (no key to paste).",
+  },
+];
+
+export const SECRET_KEYS = SECRET_FIELDS.map((field) => field.key);
+
+export type SecretName = (typeof SECRET_FIELDS)[number]["key"];
+
+export type SecretRecord = Record<string, string>;
+
+export type SecretStatus = {
+  set: boolean;
+  /** Masked tail, e.g. "····a1b2"; empty when unset. */
+  hint: string;
+  /** Where the value came from — env wins, and cannot be edited from the UI. */
+  source: "env" | "file" | "none";
+};
+
+export function isSecretName(name: string): boolean {
+  return SECRET_KEYS.includes(name);
+}
+
+const DEFAULT_DATA_DIR = path.join(process.cwd(), "data");
+
+function dataDir(): string {
+  return process.env.STORE_DIR || DEFAULT_DATA_DIR;
+}
+
+function secretsPath(): string {
+  return path.join(dataDir(), "secrets.json");
+}
+
+/** "····" plus the last four characters; short values are masked whole. */
+export function maskSecret(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 4) return "·".repeat(4);
+  return `····${trimmed.slice(-4)}`;
+}
+
+export async function readSecrets(): Promise<SecretRecord> {
+  try {
+    const raw = await readFile(secretsPath(), "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: SecretRecord = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim() && isSecretName(key)) out[key] = value.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function persist(secrets: SecretRecord) {
+  await mkdir(dataDir(), { recursive: true });
+  const tmpPath = `${secretsPath()}.tmp`;
+  await writeFile(tmpPath, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  await rename(tmpPath, secretsPath());
+}
+
+/**
+ * CLAUDE_USAGE is an opt-in flag, not a key — the collector only honors the
+ * literal "1". Common truthy spellings normalize to it; anything else is off.
+ */
+function normalizeSecretValue(key: string, trimmed: string): string {
+  if (key !== "CLAUDE_USAGE") return trimmed;
+  return ["1", "true", "yes", "on"].includes(trimmed.toLowerCase()) ? "1" : "";
+}
+
+/**
+ * Merges a patch into secrets.json. An empty (or whitespace) value deletes the key.
+ * Unknown names are rejected by the caller; they are ignored here as a second guard.
+ */
+export async function writeSecrets(patch: Record<string, string>): Promise<SecretRecord> {
+  const current = await readSecrets();
+  for (const [key, value] of Object.entries(patch)) {
+    if (!isSecretName(key)) continue;
+    const trimmed = normalizeSecretValue(key, typeof value === "string" ? value.trim() : "");
+    if (trimmed) current[key] = trimmed;
+    else delete current[key];
+  }
+  await persist(current);
+  return current;
+}
+
+/** Resolves a credential: process.env first, then secrets.json. */
+export async function credential(name: string): Promise<string | undefined> {
+  const fromEnv = process.env[name]?.trim();
+  if (fromEnv) return fromEnv;
+  const stored = (await readSecrets())[name]?.trim();
+  return stored ? stored : undefined;
+}
+
+/** Masked status for every allowlisted field — never the values themselves. */
+export async function secretStatuses(): Promise<Record<string, SecretStatus>> {
+  const stored = await readSecrets();
+  const out: Record<string, SecretStatus> = {};
+  for (const key of SECRET_KEYS) {
+    const fromEnv = process.env[key]?.trim();
+    const value = fromEnv || stored[key];
+    // The flag reads "set" only when it would actually turn the collector on.
+    const set = key === "CLAUDE_USAGE" ? value === "1" : Boolean(value);
+    out[key] = {
+      set,
+      hint: value ? maskSecret(value) : "",
+      source: fromEnv ? "env" : stored[key] ? "file" : "none",
+    };
+  }
+  return out;
+}

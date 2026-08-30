@@ -1,0 +1,36 @@
+# Builds the merged ESP32 factory image and attaches it as an artifact
+# (and to the release, when the trigger is a release). Inert until this
+# repo lives on GitHub.
+name: firmware
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Build firmware (cyd)
+        run: pio run -e cyd -d firmware
+      - name: Collect artifact
+        run: |
+          mkdir -p out
+          cp firmware/.pio/build/cyd/firmware.factory.bin out/
+          sha256sum out/firmware.factory.bin > out/firmware.factory.bin.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-factory
+          path: out/
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/firmware.factory.bin out/firmware.factory.bin.sha256

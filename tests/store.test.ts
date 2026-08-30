@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_FEEDS } from "@/lib/seed";
 import type { Store } from "@/lib/types";
 
 describe("store", () => {
@@ -39,10 +40,10 @@ describe("store", () => {
 
   it("persists mutations to the JSON file on disk", async () => {
     const { writeStore } = await importStore();
-    await writeStore((store: Store) => ({ ...store, autoFocus: false }));
+    await writeStore((store: Store) => ({ ...store, title: "PERSISTED" }));
     const raw = await readFile(path.join(storeDir, "store.json"), "utf8");
     const parsed = JSON.parse(raw) as Store;
-    expect(parsed.autoFocus).toBe(false);
+    expect(parsed.title).toBe("PERSISTED");
     expect(parsed.feeds.length).toBeGreaterThan(0);
   });
 
@@ -52,8 +53,48 @@ describe("store", () => {
     const { readStore } = await importStore();
     const store = await readStore();
     expect(Array.isArray(store.feeds)).toBe(true);
-    expect(store.feeds.length).toBe(5);
+    expect(store.feeds.length).toBe(DEFAULT_FEEDS.length);
     expect(store.simulate).toBe(false);
     expect(store.pollIntervalMs).toBe(8000);
+  });
+
+  it("backs up an unparseable store.json before replacing it with defaults", async () => {
+    await mkdir(storeDir, { recursive: true });
+    await writeFile(path.join(storeDir, "store.json"), "{corrupt json", "utf8");
+    const { readStore } = await importStore();
+    await readStore();
+    const { readdir } = await import("node:fs/promises");
+    const backups = (await readdir(storeDir)).filter((name) =>
+      name.startsWith("store.json.corrupt-"),
+    );
+    expect(backups).toHaveLength(1);
+    // The original bytes survive for hand recovery.
+    expect(await readFile(path.join(storeDir, backups[0]), "utf8")).toBe("{corrupt json");
+  });
+
+  it("treats parseable-but-wrong-shape JSON as corrupt: backup plus defaults", async () => {
+    await mkdir(storeDir, { recursive: true });
+    // feeds present but not objects-with-ids — the shape check must catch it.
+    const bogus = JSON.stringify({ feeds: ["not-a-feed", 42] });
+    await writeFile(path.join(storeDir, "store.json"), bogus, "utf8");
+    const { readStore } = await importStore();
+    const store = await readStore();
+    expect(store.feeds.length).toBe(DEFAULT_FEEDS.length);
+    const { readdir } = await import("node:fs/promises");
+    const backups = (await readdir(storeDir)).filter((name) =>
+      name.startsWith("store.json.corrupt-"),
+    );
+    expect(backups).toHaveLength(1);
+    expect(await readFile(path.join(storeDir, backups[0]), "utf8")).toBe(bogus);
+  });
+
+  it("does not write a backup on the normal first boot (no file yet)", async () => {
+    const { readStore } = await importStore();
+    await readStore();
+    const { readdir } = await import("node:fs/promises");
+    const backups = (await readdir(storeDir)).filter((name) =>
+      name.startsWith("store.json.corrupt-"),
+    );
+    expect(backups).toHaveLength(0);
   });
 });

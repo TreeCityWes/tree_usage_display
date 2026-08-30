@@ -1,109 +1,149 @@
-# LimitRig
+# TreeCity.Dev Usage Monitor
 
-Desk-mount quota monitor for a **Sunton ESP32-2432S029** Cheap Yellow Display (USB-C, 320×240 inverted ILI9341). It shows hourly, daily, and weekly caps and redraws every 5–10 seconds.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Skin is **P3 amber CRT**. Palette lives in `src/lib/theme.ts`; firmware `COL_*` macros in `firmware/src/main.cpp` must stay in lockstep.
+An AI usage monitor for your desk: a little display that shows how much of your AI subscriptions you've burned through — OpenAI, Claude, Kimi, Z.AI, Grok, Cursor — at a glance, without opening six dashboards.
 
-This repo is the companion server, a 1:1 LCD preview, and the firmware the board flashes.
+It's a Next.js server that polls your own accounts on a schedule, plus firmware for a ~$10 ESP32 LCD panel that shows the result. There's also a web preview if you don't want to flash any hardware.
 
-## What you get
+![Photo placeholder: the display sitting on a desk](docs/photo-placeholder.png)
+![GIF placeholder: cycling through feeds](docs/demo-placeholder.gif)
 
-- Live 320×240 phosphor panel (hero feed + H/D/W gauges)
-- Auto-focus on the worst window (70% warn, 90% critical)
-- Server-side collectors for OpenAI API spend, Claude Code, Kimi Code, Z.ai GLM Coding Plan, and xAI prepaid
-- `POST /api/ingest` if you want to count usage yourself
-- PlatformIO firmware that paints the same layout over Wi-Fi
+## Hardware (optional)
 
-The ESP32 never sees provider keys. It only `GET`s `/api/device` on your LAN.
+You don't need a physical display — `npm run dev` gives you the same view in a browser. If you want the desk gadget:
 
-## Run locally
+- A **"Cheap Yellow Display" (CYD)** dev board — ESP32 + built-in 2.8" 240×320 ILI9341 LCD, sold under various names on AliExpress/Amazon for around $10. This project targets the **USB-C variant with an inverted panel** (board id `ESP32-2432S029`); see [firmware/README.md](firmware/README.md) if you have a different CYD revision.
+- A USB-C cable (also used to flash it).
+- 2.4 GHz Wi-Fi (the ESP32 has no 5 GHz radio).
+
+A case is optional but nice. Two 3D-printed models we've used and liked (both fit the 2.8" CYD family — they're listed for the micro-USB `2432S028`, and the USB-C `S029` shares the shell, so double-check the USB cutout position against your board):
+
+- [Snap-fit CYD case](https://makerworld.com/en/models/2233508-case-nerdminer-esp32-2432s028-snap-fit-cyd-2-8#profileId-2430391) (MakerWorld)
+- [Parametric screw-less case](https://makerworld.com/en/models/2342039-cyd-e32r28t-case-parametric-screw-less-support-fre#profileId-2560109) (MakerWorld, support-free)
+
+Both portrait and landscape stands work — orientation is a `/config` toggle, not a firmware choice.
+
+## Quick start
+
+**1. Start the server** — with Docker:
+
+```bash
+git clone <this repo>
+cd treecity-usage-monitor
+docker compose up -d       # binds 0.0.0.0:43127; state lives in the monitor-data volume
+```
+
+…or straight from the checkout:
 
 ```bash
 npm install
-cp .env.example .env   # fill only the keys you have
-npm run dev            # binds 0.0.0.0:43127
+npm run dev                # binds 0.0.0.0:43127
 ```
 
-Open [http://127.0.0.1:43127](http://127.0.0.1:43127). The preview polls `/api/device` on the same interval the ESP32 uses. Keep this process running whenever the desk display should be live.
+**2. Claim it.** Open `http://127.0.0.1:43127` — the first visit asks you to create the admin password (see [Security model](#security-model)), then shows the same layout the hardware renders, live in your browser. Visit `/config` to set the display title and paste in provider credentials (stored server-side in `data/secrets.json`, never in git).
+
+**3. Flash the display** (skip if you're staying browser-only). From the checkout, with the board plugged in over USB-C:
 
 ```bash
-npm test
-npm run typecheck
-npm run lint
+pip install esptool        # one-time, if you don't have it
+npm run flash              # finds the image + port, walks you through the BOOT button
 ```
 
-## Live collectors
+`npm run flash` uses a prebuilt image from `public/firmware/` (a release download, or `npm run firmware:bundle` if you have PlatformIO) and tells you exactly when to hold the BOOT button. This first USB flash is also the last one — it installs the OTA partition layout, so future updates arrive over Wi-Fi.
 
-Copy `.env.example` → `.env` (or `.env.local`). Restart `npm run dev`, then **Collectors → Refresh now**. Missing keys are skipped, not fatal. Do not prefix any of these with `NEXT_PUBLIC_`.
+**4. Point it at the server.** The freshly flashed display broadcasts a Wi-Fi network called **`USAGE-MONITOR-XXXX`**. Join it, and the captive portal that pops up asks for your Wi-Fi and the server's address — no code editing, no config files. Details in [firmware/README.md](firmware/README.md), including the developer path (PlatformIO, `secrets.h` pre-seeding, OTA uploads).
 
-| Feed | Env | What it actually measures |
-| --- | --- | --- |
-| OpenAI | `OPENAI_ADMIN_KEY` | API **org spend** (admin key, not `sk-`). Not ChatGPT Plus/Codex remaining %. |
-| Claude | `CLAUDE_USAGE=1` | 5h / 7d % from the local Claude Code login (`~/.claude/.credentials.json`). Undocumented; opt-in. |
-| Kimi | `MOONSHOT_API_KEY` | `sk-kimi-` Code membership → 5h / week %. Open Platform keys → remaining USD. |
-| Z.ai | `ZAI_API_KEY` | GLM **coding plan** 5h / week %. Not pay-as-you-go API credits. |
-| Grok | `XAI_MANAGEMENT_KEY` + `XAI_TEAM_ID` | Management key (`xai-token-…`), not an `xai-` inference key. Prepaid USD. |
-| Gemini | — | Workspace Gemini has no remaining-% API. Skipped. |
+With the server running and a feed configured, `npm run smoke` checks the API surface end to end (`SMOKE_BASE`/`QUOTA_TOKEN` env vars adjust the target).
 
-Collectors run at most every 3 minutes. USD feeds (OpenAI, Grok, Open Platform Kimi) use the hour/day/week **dollar caps** you set on the Bench.
+**Controls on the device:** short-press BOOT to cycle screens — the **SUBSCRIPTION** page (plan meters), the **API** page (pay-per-use spend), then one detail screen per feed; hold BOOT for about a second to toggle auto-rotate. When only one page has feeds the split disappears and you get a single roster.
 
-## Talk to the board
+## The `/config` page
 
-```
-GET /api/device
-```
+Everything that used to require editing `.env` and restarting the server can be done from the browser at `/config`:
 
-```json
-{
-  "i": 8000,
-  "t": "18:52:08",
-  "a": 1,
-  "auto": true,
-  "focus": "zai",
-  "h": {
-    "id": "zai",
-    "n": "Z.AI",
-    "u": "%",
-    "c": "#e8c9a0",
-    "w": [
-      { "k": "H", "u": 1, "l": 100, "p": 1, "lv": "ok" },
-      { "k": "D", "u": 0, "l": 100, "p": 0, "lv": "ok" },
-      { "k": "W", "u": 5, "l": 100, "p": 5, "lv": "ok" }
-    ]
-  },
-  "s": [{ "id": "kimi", "n": "KIMI", "p": 23, "lv": "ok" }]
-}
-```
+- Set the display title shown on the header.
+- Pick the **orientation** — portrait 240×320 (the default) or landscape 320×240. The device rotates on its next poll; no reflash.
+- Rename/relabel individual feeds, and set each one's warn/crit alert percentages (70/90 by default). Feed cards are grouped under the same SUBSCRIPTION/API headings as the device's roster pages; manual feeds can be moved between pages.
+- Flip on **demo mode** for a screen recording: the device and the preview show plausible animated fake usage while your real numbers keep being collected in the background, untouched.
+- Set **quiet hours** — the device dims between two local times (a start after the end wraps past midnight).
+- Paste in provider credentials — stored in a gitignored local file, never committed, never sent anywhere except the provider's own API.
+- Set `WEBHOOK_URL` alongside the credentials to get a message when a feed goes critical and one when it recovers, at most one per feed per hour. A Discord webhook URL, a Slack incoming webhook, or an `ntfy.sh` topic URL all work.
 
-Mutating routes (`/api/ingest`, `/api/feeds`, `/api/settings`, `/api/collect`) honor optional `QUOTA_TOKEN` as `X-Quota-Token`. Device and snapshot GETs stay open.
+The device also shows a burn-rate ETA (`FULL ~3:40PM`) when a meter is rising fast enough to hit its limit before the window resets, and marks a feed with `!` when its collector has gone quiet for ten minutes.
 
-## Flash the ESP32
+Environment variables (`.env.example`) still work and are the better fit if you're running the server unattended (e.g. as a service) — see that file for the full list.
 
-See [firmware/README.md](firmware/README.md). Copy `firmware/include/secrets.h.example` → `secrets.h` (gitignored): 2.4 GHz Wi-Fi plus this PC’s LAN IP as `QUOTA_HOST`.
+## Supported providers
 
-This CH340 board needs **BOOT held** to enter download mode. Windows often needs `PYTHONUTF8=1` so PlatformIO does not crash mid-flash.
+Every feed is opt-in and reads **only your own account's usage** with **your own credentials**. Nothing is scraped from ChatGPT or Gemini Workspace (no usable API exists for either without automating a logged-in browser, which this project avoids).
 
-If the LCD says `http -1` / `http failed`: the companion is down, `QUOTA_HOST` is stale, or Windows Firewall / a VPN (Twingate) is blocking inbound TCP **43127** (Ethernet set to Public is a common cause).
+Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the quota you burn through) and **API** (pay-per-use org spend and prepaid balances). Collector feeds without a credential are simply left off the device and dashboard — no ghost rows — while their cards stay on `/config` ready for a key.
 
-## Restyle
+| Provider | Page | What it shows | Where the credential comes from |
+| --- | --- | --- | --- |
+| Claude | SUB | Pro/Max 5-hour and weekly % used | Your local `claude` CLI login (`~/.claude/.credentials.json`); opt-in via `CLAUDE_USAGE=1` |
+| Kimi Code | SUB | Code plan 5-hour/weekly % | `sk-kimi-` membership key from `kimi.com/code/console` (`MOONSHOT_API_KEY`) |
+| Z.AI | SUB | GLM coding-plan 5-hour/weekly % | API key from your Z.ai coding-plan console |
+| Cursor | SUB | Included-usage % for the current billing month | Your own `WorkosCursorSessionToken` browser cookie, copied while logged into `cursor.com` |
+| OpenAI | API | API org spend (day/month $) | Admin API key — `platform.openai.com/settings/organization/admin-keys` (not a `sk-` inference key) |
+| Claude API | API | Anthropic org cost report (day/month $) | Admin API key (`sk-ant-admin-…`) from the Claude Console — `ANTHROPIC_ADMIN_KEY` |
+| Kimi API | API | Moonshot Open Platform prepaid balance ($ left) | Open Platform key from `platform.moonshot.ai` (`MOONSHOT_PLATFORM_KEY`; a legacy non-code key in `MOONSHOT_API_KEY` also works) |
+| Grok (xAI) | API | Prepaid usage / balance | Management key + team id from `console.x.ai` (`xai-token-...`, not an inference key) |
 
-```
-src/lib/theme.ts           web LCD + bezel + bench accents
-firmware/src/main.cpp      COL_BG / COL_PHOS / COL_WARN / COL_CRIT
-src/app/globals.css        .dark tokens for the Bench cards
-src/app/layout.tsx         Oxanium + Share Tech Mono
-```
+## Unofficial APIs — use at your own risk
 
-Do not change the 320×240 layout unless you also redraw `firmware/src/main.cpp`.
+The Claude, Kimi, Z.AI, and Cursor integrations talk to **undocumented, unofficial endpoints** that aren't part of any published API. They:
 
-## Layout
+- can change or break without notice,
+- only ever read usage data for your own account (nothing is written, nothing is shared),
+- are provided as-is — this is a hobby project, not a supported integration.
 
-```
-src/app/api/device       ESP32 JSON
-src/app/api/snapshot     full bench payload
-src/app/api/collect      force collector refresh
-src/app/api/ingest       usage counter
-src/lib/collectors/      server-only provider adapters
-firmware/src/main.cpp    TFT_eSPI twin
-data/store.json          local state (gitignored)
-```
+If a collector starts failing, check this repo for updates before assuming your account is at risk.
+
+## Security model
+
+The admin surface works like a home router: one admin password, created in the browser on first run, exchanged at login for a session cookie. Machines (the ESP32, your cron scripts) use tokens instead and never see the password.
+
+**First run.** Until a password exists, `/` and `/config` show only a create-password screen (minimum 8 characters) and every mutating API answers `403 setup required` — a half-set-up box is closed, not open. Whoever reaches the server first claims the password (trust-on-first-use, exactly like a fresh router on your LAN — set it before you walk away). The password is stored as a salted scrypt hash in the gitignored `data/auth.json`; to reset it, stop the server and delete that file.
+
+**Sessions.** Logging in sets an `HttpOnly; SameSite=Strict` cookie (256-bit random id, `Secure` when served over HTTPS). Sessions live in server memory with a 7-day sliding expiry, so a server restart logs every browser out — by design. LOG OUT in the nav kills the session server-side.
+
+**What each endpoint requires:**
+
+| Endpoint | Requires |
+| --- | --- |
+| Mutations (`/api/config` + `/secrets`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
+| `GET /api/snapshot`, `GET /api/collect` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
+| `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
+
+- `QUOTA_TOKEN` is **machine-only** now: set it for scripts and cron jobs that POST to the API (sent as the `X-Quota-Token` header). Humans use the password. It is env-only on purpose — it guards the config routes, so it can't be set *from* `/config`.
+- `DEVICE_TOKEN` (also env-only) gates the read-only `GET`s. Give the firmware the same value via `#define QUOTA_TOKEN` in `secrets.h`. Left unset, reads stay open — the right default for a trusted LAN, and what the device expects out of the box.
+- Provider credentials live server-side only (in `.env`/`.env.local`, or in `secrets.json` via `/config`). The ESP32 firmware holds zero API keys — it only ever `GET`s the rendered numbers.
+- Everything the server persists — `store.json`, `secrets.json`, `auth.json` — lives in `data/` (the `/data` volume under Docker). **Backups of that directory contain your provider credentials and password hash**; treat them like the keys themselves.
+
+**Hardening baked in:** every request's `Host` header is checked — IP addresses, `localhost`, and Tailscale `*.ts.net` names pass; any other DNS name is refused with a 403 unless you list it in `ALLOWED_HOSTS` (comma-separated). That blocks DNS-rebinding attacks, where a malicious page tricks your own browser into talking to `http://192.168.x.x` under a hostile hostname. Browser-originated writes must come from the same origin and carry `Content-Type: application/json` (remember that header in your `curl -X POST` scripts), login attempts are rate-limited per IP (5 free tries, then doubling delays up to 15 minutes), password and token comparisons are constant-time, and every response carries a conservative CSP plus `X-Frame-Options: DENY` and `nosniff`.
+
+## Running it beyond your LAN
+
+Plain HTTP is fine between two machines on your own network. Over the internet it is not: anyone on the path can read your usage numbers and capture your session cookie or machine token. Your provider API keys never leave the server in any case. In order of preference:
+
+1. **Tailscale / WireGuard (recommended).** Put the server and your devices on an overlay network and keep using plain HTTP with the server's tailnet IP as `QUOTA_HOST`. No config changes — tailnet IPs and `*.ts.net` names pass the Host check out of the box, encrypted end to end, nothing exposed publicly.
+2. **VPS behind a TLS reverse proxy.** Run the server on the VPS bound to localhost, put [Caddy](https://caddyserver.com/) (or nginx + certbot) in front for HTTPS, add your domain to `ALLOWED_HOSTS` (the Host check refuses unknown DNS names), set `TRUST_PROXY=1` so login rate-limiting keys on the real client IP the proxy forwards, and set `DEVICE_TOKEN` so reads are gated. Make sure the proxy forwards `X-Forwarded-Proto: https` (Caddy does by default) so session cookies are marked `Secure`. In the firmware's `secrets.h`: point `QUOTA_HOST`/`QUOTA_PORT` at the proxy (usually `443`), set `#define QUOTA_TLS 1`, `#define QUOTA_TOKEN` to the device token, and ideally pin the proxy's root CA with `#define QUOTA_TLS_CA` (without a pin the link is encrypted but the server's identity is unverified).
+3. **Never raw port-forward the plain-HTTP port.** A password or token without TLS only stops drive-by scanners — it does not survive an eavesdropper.
+
+With `DEVICE_TOKEN` set, a logged-in browser still sees the dashboard normally (the session passes the read guard); only sessionless clients — the ESP32, `curl` — need the token, sent strictly as a header (`curl -H "X-Quota-Token: …" https://…/api/snapshot` to verify; there is deliberately no `?token=` query form — URLs land in access logs and browser history).
+
+One sharp edge to know: `/config` saves the whole feed roster on each edit, last write wins — two browser tabs editing at once will silently overwrite each other. One tab at a time.
+
+## Troubleshooting
+
+- **`Wrong boot mode detected (0x13)` while flashing:** the board didn't enter download mode. Hold **BOOT**, tap **RESET**, keep holding BOOT until the flasher prints `Connected`, then release.
+- **Flash succeeds but nothing happens / wrong COM port:** check Device Manager (Windows) or `ls /dev/tty.*` (macOS) / `ls /dev/ttyUSB*` (Linux) for the CH340 USB-serial port, and pass it explicitly, e.g. `pio run -e cyd -t upload --upload-port COM4`.
+- **Display shows `LINK DOWN` / `http -1`:** the companion server is unreachable — confirm `npm run dev` is running, `QUOTA_HOST` in `secrets.h` matches this machine's current LAN IP, and that your firewall allows inbound TCP `43127`.
+- **`npm run typecheck` fails on a fresh clone with `Cannot find name 'LayoutProps'`:** Next.js hasn't generated its route types yet — run `npx next typegen` (or `npm run dev`/`npm run build` once) first.
+- **Dev-server warnings about cross-origin requests when browsing from another machine:** the dev server only trusts origins it knows. Start it with yours listed: `ALLOWED_DEV_ORIGINS=192.168.1.90 npm run dev`. (Production builds and the Docker image don't need this.)
+
+## License
+
+[MIT](LICENSE) © 2026 TreeCity ([treecity.dev](https://treecity.dev))

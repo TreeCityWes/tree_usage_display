@@ -3,7 +3,21 @@ export type WindowKey = (typeof WINDOW_KEYS)[number];
 
 export type AlertLevel = "ok" | "warn" | "crit";
 
-export type FeedSource = "manual" | "openai" | "claude" | "kimi" | "zai" | "grok";
+export type FeedSource =
+  | "manual"
+  | "openai"
+  | "anthropic"
+  | "claude"
+  | "kimi"
+  | "kimi-api"
+  | "zai"
+  | "grok"
+  | "cursor";
+
+/** Which device page a feed renders on: metered subscriptions vs pay-per-use API spend. */
+export type FeedGroup = "api" | "sub";
+
+export type Orientation = "portrait" | "landscape";
 
 export type FeedConfig = {
   id: string;
@@ -15,26 +29,85 @@ export type FeedConfig = {
   burnPerMinute: number;
   /** Live adapters skip simulated burn and local hour/day/week rollover. */
   source?: FeedSource;
+  /** Tracked but not meaningfully metered (e.g. org-API billing, not the plan you use); rendered dim and sorted last. */
+  ghost?: boolean;
+  /** Device page: "sub" (SUBSCRIPTION) or "api". Undefined = "sub" (older stores; migrateStore backfills). */
+  group?: FeedGroup;
+  /** Off means the feed never reaches the device, the alert count, or its collector. Undefined = on (older stores). */
+  enabled?: boolean;
+  /** Percent at which this feed turns amber. 1-100, below critAt; undefined = 70. */
+  warnAt?: number;
+  /** Percent at which this feed turns red (and fires a webhook). 1-100, above warnAt; undefined = 90. */
+  critAt?: number;
+};
+
+/** One recorded meter reading, kept per feed+window so a burn rate can be fitted. */
+export type UsageSample = {
+  t: number;
+  used: number;
 };
 
 export type WindowState = {
   used: number;
   startedAt: number;
   resetAt?: number;
+  /** Display label override from the collector ("5H", "M", "BAL"); default is H/D/W. */
+  code?: string;
 };
 
 export type FeedState = {
   windows: Record<WindowKey, WindowState>;
+  /** Windows the live collector actually reports; absent means all (manual feeds, pre-collector states). */
+  metered?: WindowKey[];
+  /** Ring buffer of recent readings per window (oldest first), used for the burn-rate ETA. */
+  samples?: Partial<Record<WindowKey, UsageSample[]>>;
+};
+
+/** Local-clock window during which the device dims itself. Start > end spans midnight. */
+export type QuietHours = {
+  /** "HH:MM", 24-hour. */
+  start: string;
+  /** "HH:MM", 24-hour. */
+  end: string;
+};
+
+/** Last observed level per feed plus the last webhook send, so alerts fire on transitions only. */
+export type FeedAlertState = {
+  level: AlertLevel;
+  notifiedAt?: number;
+};
+
+/** Collector run bookkeeping, persisted so staleness survives a server restart. */
+export type CollectorRunLog = {
+  firstRunAt: number;
+  lastRunAt: number;
+  /** Last time each provider reported `ok`. */
+  okAt: Partial<Record<FeedSource, number>>;
 };
 
 export type Store = {
+  /** Header text the device and the web preview paint; user-editable from /config. */
+  title: string;
   simulate: boolean;
   pollIntervalMs: number;
-  autoFocus: boolean;
-  focusedFeedId: string | null;
   feeds: FeedConfig[];
   state: Record<string, FeedState>;
   lastTickAt: number;
+  /** Screen-recording mode: the device payload is synthesized, real state is untouched. */
+  demo?: boolean;
+  /** Null/undefined = never dim. */
+  quiet?: QuietHours | null;
+  /** Undefined = portrait (older stores, and the shipped default). */
+  orientation?: Orientation;
+  /** Keyed by feed id. */
+  alerts?: Record<string, FeedAlertState>;
+  collectors?: CollectorRunLog;
+  /** Display theme: a preset key from THEME_KEYS, or "custom". Undefined = "phosphor" (older stores). */
+  theme?: string;
+  /** Custom-mode background hex (#rrggbb). Only read when theme === "custom". */
+  customBg?: string;
+  /** Custom-mode glow/accent hex (#rrggbb). Only read when theme === "custom". */
+  customGlow?: string;
 };
 
 export type WindowSnapshot = {
@@ -45,6 +118,10 @@ export type WindowSnapshot = {
   remaining: number;
   resetAt: number;
   level: AlertLevel;
+  /** False when the provider has no meter for this window — hidden from the device roster. */
+  metered: boolean;
+  /** Short display label ("H", "5H", "W", "M", "BAL"). */
+  code: string;
 };
 
 export type FeedSnapshot = {
@@ -56,22 +133,75 @@ export type FeedSnapshot = {
   windows: Record<WindowKey, WindowSnapshot>;
   worstPct: number;
   level: AlertLevel;
+  ghost: boolean;
+  /** Which device page this feed renders on. */
+  group: FeedGroup;
+  /** False when this is a collector feed whose credential is not set — hidden from the dashboard and device. */
+  configured: boolean;
+  /** Snapshots keep disabled feeds so /config and the bench can show them; the device payload drops them. */
+  enabled: boolean;
+  /** "FULL ~3:40PM" when a metered window is projected to hit its limit before it resets. */
+  eta?: string;
+  /** True when this feed's live collector has not succeeded for STALE_FEED_MS. */
+  stale: boolean;
+};
+
+export type DeviceWindow = {
+  /** Short window label ("H", "5H", "W", "M", "BAL"). Only metered windows are sent — 1 to 3 per feed. */
+  k: string;
+  u: number;
+  l: number;
+  p: number;
+  lv: AlertLevel;
+  /** Minutes until this window resets. */
+  r: number;
+  /** Display text overriding the bare percent — dollars for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise). */
+  d?: string;
+};
+
+export type DeviceFeed = {
+  id: string;
+  n: string;
+  u: string;
+  p: number;
+  lv: AlertLevel;
+  /** 1 = ghosted (render dim; sorted to the bottom of its page server-side). */
+  g: 0 | 1;
+  /**
+   * Page group: "S" = SUBSCRIPTION page, "A" = API page. (`g` was already taken
+   * by the ghost flag old firmware parses, so the page marker rides on `pg`.)
+   * Omitted by older servers — firmware then renders the single VIEW ALL page.
+   */
+  pg?: "A" | "S";
+  /** Display text for the WORST column — the worst window's dollar text on usd feeds. */
+  pd?: string;
+  /** 1 = the live collector behind this feed has gone quiet; render the values dim. Omitted when fresh. */
+  st?: 0 | 1;
+  /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM"). Omitted when there is nothing to project. */
+  eta?: string;
+  w: DeviceWindow[];
 };
 
 export type DevicePayload = {
   i: number;
   t: string;
+  /** Header title, upper-cased and capped at 14 chars so it fits beside the clock on a 240px header. */
+  hdr: string;
   a: number;
-  auto: boolean;
-  focus: string | null;
-  h: {
-    id: string;
-    n: string;
-    u: string;
-    c: string;
-    w: { k: "H" | "D" | "W"; u: number; l: number; p: number; lv: AlertLevel }[];
-  } | null;
-  s: { id: string; n: string; p: number; lv: AlertLevel }[];
+  /** Full roster: every feed with its metered windows, so the device renders and cycles screens locally. */
+  f: DeviceFeed[];
+  /** 1 = landscape (320x240); 0 or omitted = portrait (240x320), the old firmware behavior. */
+  o?: 0 | 1;
+  /** 1 = inside the configured quiet hours; the device drops its backlight. */
+  dim: 0 | 1;
+  /** 1 = these numbers are synthesized for a screen recording, not real usage. */
+  demo: 0 | 1;
+  /**
+   * Display theme: nine 6-hex roles (bg panel line dim text glow accent warn crit),
+   * space separated, positional per THEME_ROLES. Older firmware ignores it; newer
+   * firmware repaints from it. Omitted = firmware keeps its current palette.
+   */
+  th?: string;
 };
 
 export type CollectorProviderState = "ok" | "skipped" | "error";
@@ -92,11 +222,10 @@ export type CollectorStatus = {
 export type SnapshotPayload = {
   now: number;
   clock: string;
-  simulate: boolean;
   pollIntervalMs: number;
-  autoFocus: boolean;
-  focusedFeedId: string | null;
   alerts: number;
+  /** True when `device` below is synthesized; `feeds` stays real either way. */
+  demo: boolean;
   feeds: FeedSnapshot[];
   device: DevicePayload;
   collectors?: CollectorStatus;

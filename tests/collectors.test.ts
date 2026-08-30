@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { normalizeCursorCookie, parseCursorSummary, parseCursorUsage } from "@/lib/collectors/cursor";
+import { sanitizeError } from "@/lib/collectors/http";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
-import { migrateStore } from "@/lib/seed";
+import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
 import type { Store } from "@/lib/types";
 
 describe("parseKimiCodeUsages", () => {
@@ -30,13 +32,63 @@ describe("parseKimiCodeUsages", () => {
   });
 });
 
+describe("cursor collector", () => {
+  it("derives the user id from either cookie encoding", () => {
+    expect(normalizeCursorCookie("user_ABC%3A%3Ajwt").userId).toBe("user_ABC");
+    expect(normalizeCursorCookie("user_ABC::jwt").userId).toBe("user_ABC");
+    expect(normalizeCursorCookie("justajwt").userId).toBeNull();
+  });
+
+  it("maps monthly fast-request usage into the week slot with the next monthly reset", () => {
+    const windows = parseCursorUsage({
+      "gpt-4": { numRequests: 125, maxRequestUsage: 500 },
+      startOfMonth: "2026-08-15T00:00:00.000Z",
+    });
+    expect(windows?.week?.used).toBe(25);
+    expect(windows?.week?.resetAt).toBe(Date.parse("2026-09-15T00:00:00.000Z"));
+  });
+
+  it("clamps the monthly reset instead of overflowing past short months", () => {
+    // Jan 31 + 1 month must land on the last day of February, not Mar 3.
+    const jan31 = parseCursorUsage({
+      "gpt-4": { numRequests: 1, maxRequestUsage: 500 },
+      startOfMonth: "2026-01-31T12:00:00.000Z",
+    });
+    expect(jan31?.week?.resetAt).toBe(Date.parse("2026-02-28T12:00:00.000Z"));
+
+    // December rolls over into January of the next year.
+    const dec = parseCursorUsage({
+      "gpt-4": { numRequests: 1, maxRequestUsage: 500 },
+      startOfMonth: "2026-12-15T00:00:00.000Z",
+    });
+    expect(dec?.week?.resetAt).toBe(Date.parse("2027-01-15T00:00:00.000Z"));
+  });
+
+  it("returns null when the payload has no request cap", () => {
+    expect(parseCursorUsage({ "gpt-4": { numRequests: 12 } })).toBeNull();
+    expect(parseCursorUsage(null)).toBeNull();
+  });
+
+  it("reads the modern plan meter from usage-summary", () => {
+    const summary = parseCursorSummary({
+      billingCycleEnd: "2026-09-23T06:20:32.000Z",
+      membershipType: "pro_plus",
+      individualUsage: { plan: { enabled: true, totalPercentUsed: 17.78 } },
+    });
+    expect(summary?.pct).toBeCloseTo(17.78);
+    expect(summary?.cycleEnd).toBe(Date.parse("2026-09-23T06:20:32.000Z"));
+    expect(summary?.plan).toBe("pro plus");
+    expect(parseCursorSummary({ individualUsage: { plan: { enabled: false, totalPercentUsed: 5 } } })).toBeNull();
+    expect(parseCursorSummary(null)).toBeNull();
+  });
+});
+
 describe("applyCollectorWindows", () => {
   it("zeros windows the adapter did not send so stale seed data cannot linger", () => {
     const store: Store = {
+      title: "USAGE MONITOR",
       simulate: false,
       pollIntervalMs: 8000,
-      autoFocus: true,
-      focusedFeedId: "openai",
       feeds: [
         {
           id: "openai",
@@ -65,15 +117,146 @@ describe("applyCollectorWindows", () => {
     expect(next.state.openai.windows.day.used).toBe(0.4);
     expect(next.state.openai.windows.week.used).toBe(1.2);
   });
+
+  it("targets the feed by source, so a restored provider feed with a uniquified id still receives data", () => {
+    const manual: Store["feeds"][number] = {
+      id: "openai", // A manual feed squatting on the plain provider id.
+      label: "Manual",
+      short: "MANUAL",
+      unit: "req",
+      color: "#ffffff",
+      limits: { hour: 100, day: 1000, week: 7000 },
+      burnPerMinute: 0,
+      source: "manual",
+    };
+    const provider: Store["feeds"][number] = {
+      id: "openai-2", // Restored provider feed carrying the uniquified id.
+      label: "OpenAI API",
+      short: "OPENAI",
+      unit: "usd",
+      color: "#ffd27a",
+      limits: { hour: 5, day: 20, week: 80 },
+      burnPerMinute: 0,
+      source: "openai",
+    };
+    const windows = {
+      hour: { used: 7, startedAt: 1 },
+      day: { used: 7, startedAt: 1 },
+      week: { used: 7, startedAt: 1 },
+    };
+    const store: Store = {
+      title: "USAGE MONITOR",
+      simulate: false,
+      pollIntervalMs: 8000,
+      feeds: [manual, provider],
+      state: { openai: { windows }, "openai-2": { windows } },
+      lastTickAt: 1,
+    };
+    const next = applyCollectorWindows(store, "openai", { day: { used: 0.4 } }, 2);
+    // The collector patch lands on the provider feed, never the manual one.
+    expect(next.state["openai-2"].windows.day.used).toBe(0.4);
+    expect(next.state.openai.windows.day.used).toBe(7);
+  });
+
+  it("keeps a negative BAL reading (balance above the budget) instead of flooring it", () => {
+    const store: Store = {
+      title: "USAGE MONITOR",
+      simulate: false,
+      pollIntervalMs: 8000,
+      feeds: [
+        {
+          id: "grok",
+          label: "Grok",
+          short: "GROK",
+          unit: "usd",
+          color: "#ff6b8a",
+          limits: { hour: 5, day: 20, week: 80 },
+          burnPerMinute: 0,
+          source: "grok",
+        },
+      ],
+      state: {},
+      lastTickAt: 1,
+    };
+    const next = applyCollectorWindows(
+      store,
+      "grok",
+      { day: { used: -3 }, week: { used: -12.5, code: "BAL" } },
+      2,
+    );
+    // Only BAL windows may go negative; plain windows still floor at zero.
+    expect(next.state.grok.windows.week.used).toBe(-12.5);
+    expect(next.state.grok.windows.week.code).toBe("BAL");
+    expect(next.state.grok.windows.day.used).toBe(0);
+  });
+
+  it("leaves the store unchanged when no feed carries the source", () => {
+    const store: Store = {
+      title: "USAGE MONITOR",
+      simulate: false,
+      pollIntervalMs: 8000,
+      feeds: [],
+      state: {},
+      lastTickAt: 1,
+    };
+    expect(applyCollectorWindows(store, "grok", { day: { used: 1 } }, 2)).toBe(store);
+  });
 });
+
+describe("sanitizeError", () => {
+  it("redacts every provider credential shape", () => {
+    expect(sanitizeError("bad key sk-kimi-abc123 rejected")).toBe("bad key [redacted] rejected");
+    expect(sanitizeError("xai-token-XYZ_9 unauthorized")).toBe("[redacted] unauthorized");
+    expect(sanitizeError("cookie user_ABC%3A%3AeyJtoken.payload was stale")).toBe(
+      "cookie [redacted] was stale",
+    );
+    expect(sanitizeError("cookie user_ABC::sometoken was stale")).toBe("cookie [redacted] was stale");
+    expect(
+      sanitizeError("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln expired"),
+    ).toBe("jwt [redacted] expired");
+    expect(sanitizeError("Bearer sk-proj-abc failed")).toBe("[redacted] failed");
+  });
+});
+
+function renamedStore(): Store {
+  return {
+    title: "USAGE MONITOR",
+    simulate: false,
+    pollIntervalMs: 8000,
+    feeds: [
+      {
+        id: "kimi",
+        label: "Kimi Allegretto",
+        short: "MY KIMI PLAN",
+        unit: "%",
+        color: "#5fe0c8",
+        limits: { hour: 100, day: 100, week: 100 },
+        burnPerMinute: 0,
+        source: "kimi",
+      },
+      {
+        id: "openai",
+        label: "Work Org",
+        short: "WORK ORG",
+        unit: "usd",
+        color: "#7ad0ff",
+        limits: { hour: 5, day: 20, week: 80 },
+        burnPerMinute: 0,
+        source: "openai",
+        ghost: true,
+      },
+    ],
+    state: {},
+    lastTickAt: 1,
+  };
+}
 
 describe("migrateStore", () => {
   it("converts a leftover Kimi USD feed to Code percent meters", () => {
     const store: Store = {
+      title: "USAGE MONITOR",
       simulate: false,
       pollIntervalMs: 8000,
-      autoFocus: true,
-      focusedFeedId: "kimi",
       feeds: [
         {
           id: "kimi",
@@ -100,5 +283,71 @@ describe("migrateStore", () => {
     const next = migrateStore(store, 2);
     expect(next.feeds[0].unit).toBe("%");
     expect(next.feeds[0].limits).toEqual({ hour: 100, day: 100, week: 100 });
+  });
+
+  it("keeps user-renamed feeds instead of syncing them back to the seed defaults", () => {
+    const store = renamedStore();
+    const next = migrateStore(store, 2);
+    const kimi = next.feeds.find((feed) => feed.id === "kimi");
+    expect(kimi?.label).toBe("Kimi Allegretto");
+    expect(kimi?.short).toBe("MY KIMI PLAN");
+  });
+
+  it("backfills a missing title without touching a title the user set", () => {
+    const withoutTitle = { ...renamedStore(), title: "" } as Store;
+    expect(migrateStore(withoutTitle, 2).title).toBe(DEFAULT_TITLE);
+    expect(migrateStore({ ...renamedStore(), title: "WES RIG" }, 2).title).toBe("WES RIG");
+  });
+
+  it("assigns device pages on first sight and retires the OpenAI ghost default", () => {
+    const next = migrateStore(renamedStore(), 2);
+    const openai = next.feeds.find((feed) => feed.id === "openai");
+    const kimi = next.feeds.find((feed) => feed.id === "kimi");
+    // Pre-group stores carried a seeded ghost on OpenAI because it was the odd
+    // dollar feed among plan meters; the same one-time migration that assigns
+    // pages clears it — on the API page it is a first-class feed.
+    expect(openai?.group).toBe("api");
+    expect(openai?.ghost).toBe(false);
+    expect(kimi?.group).toBe("sub");
+  });
+
+  it("keeps a ghost the user set once the page backfill has happened", () => {
+    const base = renamedStore();
+    const store: Store = { ...base, feeds: [{ ...base.feeds[1], group: "api" }] };
+    expect(migrateStore(store, 2).feeds.find((feed) => feed.id === "openai")?.ghost).toBe(true);
+  });
+
+  it("defaults a manual feed to the SUBSCRIPTION page", () => {
+    const base = renamedStore();
+    const manual: Store["feeds"][number] = {
+      id: "custom",
+      label: "Custom",
+      short: "CUSTOM",
+      unit: "req",
+      color: "#ffffff",
+      limits: { hour: 10, day: 100, week: 500 },
+      burnPerMinute: 0,
+      source: "manual",
+    };
+    const next = migrateStore({ ...base, feeds: [...base.feeds, manual] }, 2);
+    expect(next.feeds.find((feed) => feed.id === "custom")?.group).toBe("sub");
+  });
+
+  it("appends newly shipped default feeds with seeded state", () => {
+    const next = migrateStore(renamedStore(), 2);
+    for (const id of ["anthropic", "kimi-api", "claude", "zai", "cursor", "grok"]) {
+      expect(next.feeds.some((feed) => feed.id === id)).toBe(true);
+      expect(next.state[id]?.windows.week).toEqual({ used: 0, startedAt: 2 });
+    }
+    expect(next.feeds.find((feed) => feed.id === "anthropic")).toMatchObject({
+      source: "anthropic",
+      unit: "usd",
+      group: "api",
+    });
+    expect(next.feeds.find((feed) => feed.id === "kimi-api")).toMatchObject({
+      source: "kimi-api",
+      unit: "usd",
+      group: "api",
+    });
   });
 });

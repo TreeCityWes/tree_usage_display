@@ -1,4 +1,4 @@
-import { env, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
+import { cred, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult } from "@/lib/collectors/types";
 import type { CollectorWindows } from "@/lib/collectors/types";
 
@@ -11,7 +11,7 @@ function unwrapLimits(json: unknown) {
 }
 
 export async function collectZai(): Promise<AdapterResult> {
-  const key = env("ZAI_API_KEY") || env("GLM_API_KEY");
+  const key = (await cred("ZAI_API_KEY")) || (await cred("GLM_API_KEY"));
   if (!key) {
     return { status: { state: "skipped", detail: "Set ZAI_API_KEY." } };
   }
@@ -36,7 +36,7 @@ export async function collectZai(): Promise<AdapterResult> {
     const patch = { used, resetAt: resetMs ?? undefined };
     const unit = num(item.unit);
     const number = num(item.number) ?? 1;
-    if (TOKEN_TYPES.has(type) && unit === 3 && number === 5) windows.hour = patch;
+    if (TOKEN_TYPES.has(type) && unit === 3 && number === 5) windows.hour = { ...patch, code: "5H" };
     else if (TOKEN_TYPES.has(type) && unit === 6) windows.week = patch;
     else if (type === "TIME_LIMIT" && unit === 5) windows.day = patch;
   }

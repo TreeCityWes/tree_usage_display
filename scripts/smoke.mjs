@@ -32,8 +32,8 @@ console.log(`smoke: ${BASE}${TOKEN ? " (QUOTA_TOKEN set)" : ""}`);
 
 try {
   if (TOKEN) {
-    const rejected = await json("/api/settings", { method: "PATCH", body: {} });
-    check("mutating /api/settings without token rejected", rejected.status === 401, `got ${rejected.status}`);
+    const rejected = await json("/api/config", { method: "PATCH", body: {} });
+    check("mutating /api/config without token rejected", rejected.status === 401, `got ${rejected.status}`);
   }
 
   const snap = await json("/api/snapshot");
@@ -55,12 +55,12 @@ try {
   check("POST /api/ingest -> 200", ingest.status === 200, `got ${ingest.status}`);
   check("ingest ok:true", ingest.data?.ok === true);
 
-  const settings = await json("/api/settings", {
+  const config = await json("/api/config", {
     method: "PATCH",
-    body: { cycle: true },
+    body: {},
     headers: authHeaders,
   });
-  check("PATCH /api/settings -> 200", settings.status === 200, `got ${settings.status}`);
+  check("PATCH /api/config -> 200", config.status === 200, `got ${config.status}`);
 
   console.log(`smoke: ${passed}/${done} checks passed`);
 } catch (err) {

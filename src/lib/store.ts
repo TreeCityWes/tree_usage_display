@@ -17,13 +17,56 @@ function storePath(): string {
 let memory: Store | null = null;
 let chain = Promise.resolve();
 
-async function loadFromDisk(): Promise<Store | null> {
+/**
+ * Enough shape-checking that a corrupt-but-parseable file cannot throw on
+ * every request until someone hand-repairs it: feeds must be objects with a
+ * string id and numeric limits, state (when present) an object.
+ */
+function validStoreShape(parsed: unknown): parsed is Store {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const store = parsed as Partial<Store>;
+  if (!Array.isArray(store.feeds)) return false;
+  for (const feed of store.feeds) {
+    if (!feed || typeof feed !== "object") return false;
+    if (typeof (feed as { id?: unknown }).id !== "string") return false;
+    const limits = (feed as { limits?: unknown }).limits;
+    if (!limits || typeof limits !== "object") return false;
+  }
+  if (store.state !== undefined && (typeof store.state !== "object" || store.state === null)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * A file that exists but cannot be used is renamed aside before defaults
+ * replace it — custom feeds should survive as a .corrupt file the user can
+ * recover from, never be silently destroyed.
+ */
+async function backupCorrupt(raw: string | null) {
+  if (raw === null) return;
   try {
-    const raw = await readFile(storePath(), "utf8");
-    const parsed = JSON.parse(raw) as Store;
-    if (!parsed || !Array.isArray(parsed.feeds)) return null;
-    return parsed;
+    const backup = `${storePath()}.corrupt-${Date.now()}`;
+    await writeFile(backup, raw);
+    console.error(`store.json was unreadable — saved the old file to ${backup}`);
   } catch {
+    // Backing up is best-effort; the server still has to boot.
+  }
+}
+
+async function loadFromDisk(): Promise<Store | null> {
+  let raw: string | null = null;
+  try {
+    raw = await readFile(storePath(), "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!validStoreShape(parsed)) {
+      await backupCorrupt(raw);
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    // Missing file is the normal first boot; anything else gets preserved.
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") await backupCorrupt(raw);
     return null;
   }
 }

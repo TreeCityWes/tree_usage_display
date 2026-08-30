@@ -1,0 +1,131 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ENV_KEYS = ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE"] as const;
+
+describe("secrets", () => {
+  let storeDir: string;
+  const originalEnv = new Map<string, string | undefined>();
+
+  beforeEach(async () => {
+    storeDir = await mkdtemp(path.join(os.tmpdir(), "secrets-test-"));
+    process.env.STORE_DIR = storeDir;
+    for (const key of ENV_KEYS) {
+      originalEnv.set(key, process.env[key]);
+      delete process.env[key];
+    }
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    delete process.env.STORE_DIR;
+    for (const [key, value] of originalEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    originalEnv.clear();
+    await rm(storeDir, { recursive: true, force: true });
+  });
+
+  function importSecrets() {
+    return import("../src/lib/secrets");
+  }
+
+  it("returns an empty record when secrets.json does not exist", async () => {
+    const { readSecrets } = await importSecrets();
+    await expect(readSecrets()).resolves.toEqual({});
+  });
+
+  it("round-trips a written credential through the file in STORE_DIR", async () => {
+    const { readSecrets, writeSecrets } = await importSecrets();
+    await writeSecrets({ ZAI_API_KEY: "  zai-secret-value  " });
+    const raw = await readFile(path.join(storeDir, "secrets.json"), "utf8");
+    expect(JSON.parse(raw)).toEqual({ ZAI_API_KEY: "zai-secret-value" });
+    await expect(readSecrets()).resolves.toEqual({ ZAI_API_KEY: "zai-secret-value" });
+  });
+
+  it("merges patches and deletes a key when the value is empty", async () => {
+    const { readSecrets, writeSecrets } = await importSecrets();
+    await writeSecrets({ ZAI_API_KEY: "one", CURSOR_COOKIE: "two" });
+    await writeSecrets({ ZAI_API_KEY: "" });
+    await expect(readSecrets()).resolves.toEqual({ CURSOR_COOKIE: "two" });
+  });
+
+  it("ignores names outside the allowlist on write and on read", async () => {
+    const { readSecrets, writeSecrets, isSecretName } = await importSecrets();
+    expect(isSecretName("QUOTA_TOKEN")).toBe(false);
+    expect(isSecretName("ZAI_API_KEY")).toBe(true);
+    await writeSecrets({ QUOTA_TOKEN: "nope", ZAI_API_KEY: "yes" });
+    await expect(readSecrets()).resolves.toEqual({ ZAI_API_KEY: "yes" });
+
+    await writeFile(
+      path.join(storeDir, "secrets.json"),
+      JSON.stringify({ QUOTA_TOKEN: "smuggled", CURSOR_COOKIE: "ok" }),
+      "utf8",
+    );
+    await expect(readSecrets()).resolves.toEqual({ CURSOR_COOKIE: "ok" });
+  });
+
+  it("survives a corrupt secrets.json", async () => {
+    await writeFile(path.join(storeDir, "secrets.json"), "{not json", "utf8");
+    const { readSecrets } = await importSecrets();
+    await expect(readSecrets()).resolves.toEqual({});
+  });
+
+  it("masks values down to a four-character tail", async () => {
+    const { maskSecret } = await importSecrets();
+    expect(maskSecret("sk-kimi-abcd1234")).toBe("····1234");
+    expect(maskSecret("abcd")).toBe("····");
+    expect(maskSecret("")).toBe("");
+    expect(maskSecret("sk-kimi-abcd1234")).not.toContain("kimi");
+  });
+
+  it("resolves credentials from env first, then the file", async () => {
+    const { credential, writeSecrets } = await importSecrets();
+    await writeSecrets({ ZAI_API_KEY: "from-file" });
+    await expect(credential("ZAI_API_KEY")).resolves.toBe("from-file");
+    process.env.ZAI_API_KEY = "from-env";
+    await expect(credential("ZAI_API_KEY")).resolves.toBe("from-env");
+    await expect(credential("OPENAI_ADMIN_KEY")).resolves.toBeUndefined();
+  });
+
+  it("normalizes CLAUDE_USAGE to the literal flag the collector honors", async () => {
+    const { readSecrets, writeSecrets } = await importSecrets();
+    for (const truthy of ["1", "true", "YES", " on "]) {
+      await writeSecrets({ CLAUDE_USAGE: truthy });
+      await expect(readSecrets()).resolves.toEqual({ CLAUDE_USAGE: "1" });
+    }
+    // Anything else turns the flag off rather than storing a dead value.
+    await writeSecrets({ CLAUDE_USAGE: "definitely" });
+    await expect(readSecrets()).resolves.toEqual({});
+  });
+
+  it("only reports CLAUDE_USAGE as set when the resolved value is exactly \"1\"", async () => {
+    const { secretStatuses } = await importSecrets();
+    const originalFlag = process.env.CLAUDE_USAGE;
+    try {
+      process.env.CLAUDE_USAGE = "yes"; // env bypasses write-time normalization
+      expect((await secretStatuses()).CLAUDE_USAGE.set).toBe(false);
+      process.env.CLAUDE_USAGE = "1";
+      expect((await secretStatuses()).CLAUDE_USAGE.set).toBe(true);
+    } finally {
+      if (originalFlag === undefined) delete process.env.CLAUDE_USAGE;
+      else process.env.CLAUDE_USAGE = originalFlag;
+    }
+  });
+
+  it("reports masked status per field and never the raw value", async () => {
+    const { secretStatuses, writeSecrets } = await importSecrets();
+    await writeSecrets({ CURSOR_COOKIE: "user_ABC::jwt-tail" });
+    process.env.OPENAI_ADMIN_KEY = "sk-admin-9999";
+
+    const status = await secretStatuses();
+    expect(status.CURSOR_COOKIE).toEqual({ set: true, hint: "····tail", source: "file" });
+    expect(status.OPENAI_ADMIN_KEY).toEqual({ set: true, hint: "····9999", source: "env" });
+    expect(status.ZAI_API_KEY).toEqual({ set: false, hint: "", source: "none" });
+    expect(JSON.stringify(status)).not.toContain("jwt-tail");
+    expect(JSON.stringify(status)).not.toContain("sk-admin");
+  });
+});
