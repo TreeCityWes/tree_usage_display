@@ -15,6 +15,17 @@ export const DEFAULT_FEEDS: FeedConfig[] = [
     group: "sub",
   },
   {
+    id: "codex",
+    label: "Codex",
+    short: "CODEX",
+    unit: "%",
+    color: FEED_COLORS.codex,
+    limits: { hour: 100, day: 100, week: 100 },
+    burnPerMinute: 0,
+    source: "codex",
+    group: "sub",
+  },
+  {
     id: "kimi",
     label: "Kimi Code",
     short: "KIMI CODE",

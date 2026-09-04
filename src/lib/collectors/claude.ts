@@ -124,10 +124,12 @@ export async function collectClaude(): Promise<AdapterResult> {
     },
   });
 
+  // Only the plan-wide meters. The payload also carries per-model weekly
+  // windows (seven_day_opus / seven_day_sonnet ...) and the extra-usage
+  // overage block; those are deliberately not shown.
   const body = asRecord(json);
   const five = meter(body?.five_hour);
   const week = meter(body?.seven_day);
-  const day = meter(body?.seven_day_opus) ?? meter(asRecord(body?.extra_usage));
   if (!five && !week) {
     return { status: { state: "error", detail: "Usage payload had no 5-hour or weekly meters." } };
   }
@@ -136,7 +138,6 @@ export async function collectClaude(): Promise<AdapterResult> {
     feedId: "claude",
     windows: {
       ...(five ? { hour: { ...five, code: "5H" } } : {}),
-      ...(day ? { day: { ...day, code: "OP" } } : {}),
       ...(week ? { week } : {}),
     },
     status: {

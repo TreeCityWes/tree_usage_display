@@ -221,6 +221,7 @@ export const FEED_COLORS = {
   openai: "#7ad0ff",
   anthropic: "#9ae6c9",
   claude: "#36ff9a",
+  codex: "#a6dcff",
   kimi: "#5fe0c8",
   kimiApi: "#4cc9b0",
   cursor: "#66d9ff",

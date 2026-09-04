@@ -39,6 +39,7 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
   // Opt-in flag, not a key: only the literal "1" counts, matching the
   // collector's own gate in collectors/claude.ts.
   if ((await credential("CLAUDE_USAGE")) === "1") out.add("claude");
+  if ((await credential("CODEX_USAGE")) === "1") out.add("codex");
   const kimiKey = await kimiCodeCandidate();
   if (kimiKey && isKimiCodeKey(kimiKey)) out.add("kimi");
   if (await kimiPlatformKey()) out.add("kimi-api");

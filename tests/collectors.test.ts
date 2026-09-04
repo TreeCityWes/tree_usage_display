@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeCursorCookie, parseCursorSummary, parseCursorUsage } from "@/lib/collectors/cursor";
 import { sanitizeError } from "@/lib/collectors/http";
+import { parseCodexUsage } from "@/lib/collectors/codex";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
 import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
@@ -29,6 +30,55 @@ describe("parseKimiCodeUsages", () => {
       limits: [],
     });
     expect(windows.week?.used).toBe(33);
+  });
+});
+
+describe("parseCodexUsage", () => {
+  const win = (used: number, seconds: number, resetAt: number) => ({
+    used_percent: used,
+    limit_window_seconds: seconds,
+    reset_after_seconds: 1,
+    reset_at: resetAt,
+  });
+
+  it("identifies windows by length, not by primary/secondary position", () => {
+    // A Pro plan reports only a weekly primary window and no secondary one.
+    const pro = parseCodexUsage({
+      plan_type: "pro",
+      rate_limit: { primary_window: win(53, 604800, 1788747937), secondary_window: null },
+      additional_rate_limits: [
+        {
+          limit_name: "Spark",
+          rate_limit: { primary_window: win(90, 18000, 1), secondary_window: win(90, 604800, 1) },
+        },
+      ],
+    });
+    expect(pro.week).toEqual({ used: 53, resetAt: 1788747937000 });
+    expect(pro.hour).toBeUndefined(); // per-model limits are ignored
+    expect(pro.day).toBeUndefined();
+
+    const plus = parseCodexUsage({
+      rate_limit: {
+        primary_window: win(12, 18000, 1788536756),
+        secondary_window: win(40, 604800, 1789123556),
+      },
+    });
+    expect(plus.hour).toEqual({ used: 12, resetAt: 1788536756000, code: "5H" });
+    expect(plus.week).toEqual({ used: 40, resetAt: 1789123556000 });
+  });
+
+  it("falls back to reset_after_seconds and clamps percent", () => {
+    const windows = parseCodexUsage(
+      {
+        rate_limit: {
+          primary_window: { used_percent: 130, limit_window_seconds: 18000, reset_after_seconds: 60 },
+        },
+      },
+      1000,
+    );
+    expect(windows.hour).toEqual({ used: 100, resetAt: 61000, code: "5H" });
+    expect(parseCodexUsage({ rate_limit: {} })).toEqual({});
+    expect(parseCodexUsage(null)).toEqual({});
   });
 });
 
@@ -335,7 +385,7 @@ describe("migrateStore", () => {
 
   it("appends newly shipped default feeds with seeded state", () => {
     const next = migrateStore(renamedStore(), 2);
-    for (const id of ["anthropic", "kimi-api", "claude", "zai", "cursor", "grok"]) {
+    for (const id of ["anthropic", "kimi-api", "claude", "codex", "zai", "cursor", "grok"]) {
       expect(next.feeds.some((feed) => feed.id === id)).toBe(true);
       expect(next.state[id]?.windows.week).toEqual({ used: 0, startedAt: 2 });
     }

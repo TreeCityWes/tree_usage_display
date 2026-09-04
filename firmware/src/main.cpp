@@ -338,7 +338,6 @@ const char *windowName(const char *k) {
   if (!strcmp(k, "W")) return "WEEK";
   if (!strcmp(k, "M")) return "MONTH";
   if (!strcmp(k, "BAL")) return "BALANCE";
-  if (!strcmp(k, "OP")) return "OPUS 7D";
   return k;
 }
 

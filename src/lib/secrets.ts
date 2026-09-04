@@ -73,7 +73,19 @@ export const SECRET_FIELDS: SecretMeta[] = [
     provider: "Claude",
     hint: "Set to 1 to opt in to reading the Claude Code login already on this machine (no key to paste).",
   },
+  {
+    key: "CODEX_USAGE",
+    provider: "Codex",
+    hint: "Set to 1 to opt in to reading the Codex CLI login already on this machine (no key to paste).",
+  },
 ];
+
+/** On/off opt-ins rather than credentials: only the literal "1" turns their collector on. */
+export const FLAG_SECRET_KEYS: readonly string[] = ["CLAUDE_USAGE", "CODEX_USAGE"];
+
+export function isFlagSecret(key: string): boolean {
+  return FLAG_SECRET_KEYS.includes(key);
+}
 
 export const SECRET_KEYS = SECRET_FIELDS.map((field) => field.key);
 
@@ -134,11 +146,11 @@ async function persist(secrets: SecretRecord) {
 }
 
 /**
- * CLAUDE_USAGE is an opt-in flag, not a key — the collector only honors the
+ * Flag keys are opt-ins, not credentials — the collector only honors the
  * literal "1". Common truthy spellings normalize to it; anything else is off.
  */
 function normalizeSecretValue(key: string, trimmed: string): string {
-  if (key !== "CLAUDE_USAGE") return trimmed;
+  if (!isFlagSecret(key)) return trimmed;
   return ["1", "true", "yes", "on"].includes(trimmed.toLowerCase()) ? "1" : "";
 }
 
@@ -174,7 +186,7 @@ export async function secretStatuses(): Promise<Record<string, SecretStatus>> {
     const fromEnv = process.env[key]?.trim();
     const value = fromEnv || stored[key];
     // The flag reads "set" only when it would actually turn the collector on.
-    const set = key === "CLAUDE_USAGE" ? value === "1" : Boolean(value);
+    const set = isFlagSecret(key) ? value === "1" : Boolean(value);
     out[key] = {
       set,
       hint: value ? maskSecret(value) : "",

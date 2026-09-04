@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,18 @@ const KEY_ENVS = [
 ];
 
 type FetchCall = { url: string; init: RequestInit | undefined };
+
+/** An unsigned JWT with the claims the Codex collector reads (exp, account id). */
+function fakeJwt(claims: Record<string, unknown>) {
+  const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  return `${b64({ alg: "none" })}.${b64(claims)}.sig`;
+}
+
+/** Writes a Codex auth.json into a fresh CODEX_HOME and points the collector at it. */
+async function seedCodexHome(dir: string, auth: Record<string, unknown>) {
+  await writeFile(path.join(dir, "auth.json"), JSON.stringify(auth));
+  vi.stubEnv("CODEX_HOME", dir);
+}
 
 function stubFetch(payload: unknown): FetchCall[] {
   const calls: FetchCall[] = [];
@@ -54,6 +66,74 @@ describe("live collectors", () => {
 
     vi.stubEnv("CLAUDE_USAGE", "1");
     expect((await configuredSources()).has("claude")).toBe(true);
+  });
+
+  it("configuredSources counts CODEX_USAGE only when it is exactly \"1\"", async () => {
+    for (const name of ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE", "CLAUDE_USAGE"]) vi.stubEnv(name, "");
+    const { configuredSources } = await import("@/lib/collectors/configured");
+    vi.stubEnv("CODEX_USAGE", "true");
+    expect((await configuredSources()).has("codex")).toBe(false);
+    vi.stubEnv("CODEX_USAGE", "1");
+    expect((await configuredSources()).has("codex")).toBe(true);
+  });
+
+  it("collectCodex reads the local login and maps the plan windows", async () => {
+    vi.stubEnv("CODEX_USAGE", "1");
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    await seedCodexHome(storeDir, {
+      auth_mode: "chatgpt",
+      tokens: { access_token: fakeJwt({ exp }), account_id: "acct-123", refresh_token: "r" },
+    });
+    const calls = stubFetch({
+      plan_type: "pro",
+      rate_limit: {
+        primary_window: { used_percent: 53, limit_window_seconds: 604800, reset_after_seconds: 10, reset_at: 1788747937 },
+        secondary_window: null,
+      },
+    });
+
+    const { collectCodex } = await import("@/lib/collectors/codex");
+    const result = await collectCodex();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://chatgpt.com/backend-api/wham/usage");
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers.Authorization).toMatch(/^Bearer /);
+    expect(headers["ChatGPT-Account-Id"]).toBe("acct-123");
+    expect(result.feedId).toBe("codex");
+    expect(result.status.state).toBe("ok");
+    expect(result.status.detail).toContain("pro");
+    expect(result.windows?.week).toEqual({ used: 53, resetAt: 1788747937000 });
+    expect(result.windows?.hour).toBeUndefined();
+  });
+
+  it("collectCodex never refreshes: an expired token is reported, not renewed", async () => {
+    vi.stubEnv("CODEX_USAGE", "1");
+    await seedCodexHome(storeDir, {
+      auth_mode: "chatgpt",
+      tokens: { access_token: fakeJwt({ exp: 1 }), account_id: "acct-123", refresh_token: "r" },
+    });
+    const calls = stubFetch({});
+    const { collectCodex } = await import("@/lib/collectors/codex");
+    const result = await collectCodex();
+    expect(calls).toHaveLength(0);
+    expect(result.status.state).toBe("error");
+    expect(result.status.detail).toContain("codex");
+  });
+
+  it("collectCodex skips API-key logins and machines with no login", async () => {
+    vi.stubEnv("CODEX_USAGE", "1");
+    vi.stubEnv("CODEX_HOME", path.join(storeDir, "nowhere"));
+    const calls = stubFetch({});
+    const { collectCodex } = await import("@/lib/collectors/codex");
+    expect((await collectCodex()).status.state).toBe("skipped");
+
+    await seedCodexHome(storeDir, {
+      auth_mode: "apikey",
+      tokens: { access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 }) },
+    });
+    expect((await collectCodex()).status).toMatchObject({ state: "skipped" });
+    expect(calls).toHaveLength(0);
   });
 
   it("parseAnthropicCostBuckets sums cents strings into dollars per bucket", async () => {

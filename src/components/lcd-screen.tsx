@@ -73,7 +73,6 @@ function windowName(k: string): string {
     W: "WEEK",
     M: "MONTH",
     BAL: "BALANCE",
-    OP: "OPUS 7D",
   };
   return names[k] ?? k;
 }

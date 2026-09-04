@@ -8,11 +8,15 @@ import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/
 
 const TITLE_MAX = 14;
 
+/** On/off opt-ins rendered as toggles, not password fields; mirrors FLAG_SECRET_KEYS on the server. */
+const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE"];
+
 /** Sources a restore can bring back; mirrors DEFAULT_FEEDS on the server. */
 const RESTORABLE_SOURCES = [
   "openai",
   "anthropic",
   "claude",
+  "codex",
   "kimi",
   "kimi-api",
   "zai",
@@ -25,6 +29,7 @@ const SOURCE_PROVIDER: Record<string, string> = {
   openai: "OpenAI",
   anthropic: "Claude API",
   claude: "Claude",
+  codex: "Codex",
   kimi: "Kimi",
   "kimi-api": "Kimi API",
   zai: "Z.AI",
@@ -40,6 +45,8 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Polls the Anthropic organization cost report (api.anthropic.com/v1/organizations/cost_report) for API spend this month and today. This is API-org dollars — not your Claude subscription plan.",
   claude:
     "Reads the Claude Code OAuth login already on this machine (opt-in via CLAUDE_USAGE=1) and reports the plan's 5-hour and weekly meters.",
+  codex:
+    "Reads the Codex CLI login already on this machine (opt-in via CODEX_USAGE=1) and reports the ChatGPT plan's Codex 5-hour and weekly meters. Never refreshes the token: run codex once if it expires.",
   kimi:
     "Polls the Kimi Code usage API with an sk-kimi- membership key for the plan's 5-hour and weekly percent meters.",
   "kimi-api":
@@ -700,9 +707,11 @@ function ConfigForm() {
     const status = config?.secrets[field.key];
     const fromEnv = status?.source === "env";
     const draft = drafts[field.key] ?? "";
-    // CLAUDE_USAGE is an on/off opt-in, not a credential — a masked password
-    // field asking for a "1" is the wrong control.
-    const isFlag = field.key === "CLAUDE_USAGE";
+    // CLAUDE_USAGE / CODEX_USAGE are on/off opt-ins, not credentials — a masked
+    // password field asking for a "1" is the wrong control.
+    const isFlag = FLAG_SECRET_KEYS.includes(field.key);
+    const flagLabel =
+      field.key === "CODEX_USAGE" ? "READING THE LOCAL CODEX LOGIN" : "READING THE LOCAL CLAUDE CODE LOGIN";
     return (
       <div key={field.key} className="rounded-sm p-2.5" style={wellStyle}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -722,7 +731,7 @@ function ConfigForm() {
             <Toggle
               checked={Boolean(status?.set)}
               disabled={busy || fromEnv}
-              label={status?.set ? "READING THE LOCAL CLAUDE CODE LOGIN" : "OPT IN"}
+              label={status?.set ? flagLabel : "OPT IN"}
               onChange={(value) => void saveSecret(field.key, value ? "1" : "")}
             />
           </div>

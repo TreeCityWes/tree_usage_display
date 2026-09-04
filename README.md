@@ -76,13 +76,14 @@ Environment variables (`.env.example`) still work and are the better fit if you'
 
 ## Supported providers
 
-Every feed is opt-in and reads **only your own account's usage** with **your own credentials**. Nothing is scraped from ChatGPT or Gemini Workspace (no usable API exists for either without automating a logged-in browser, which this project avoids).
+Every feed is opt-in and reads **only your own account's usage** with **your own credentials**. Nothing is scraped from the ChatGPT web app or Gemini Workspace (no usable API exists for either without automating a logged-in browser, which this project avoids). The Codex feed reads the same usage endpoint the `codex` CLI's own `/status` uses, via the login already on your machine.
 
 Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the quota you burn through) and **API** (pay-per-use org spend and prepaid balances). Collector feeds without a credential are simply left off the device and dashboard — no ghost rows — while their cards stay on `/config` ready for a key.
 
 | Provider | Page | What it shows | Where the credential comes from |
 | --- | --- | --- | --- |
 | Claude | SUB | Pro/Max 5-hour and weekly % used | Your local `claude` CLI login (`~/.claude/.credentials.json`); opt-in via `CLAUDE_USAGE=1` |
+| Codex | SUB | ChatGPT plan's Codex 5-hour and weekly % used (Pro reports weekly only) | Your local `codex` CLI login (`~/.codex/auth.json`, signed in with ChatGPT); opt-in via `CODEX_USAGE=1`. Never refreshes the token — run `codex` once if it expires |
 | Kimi Code | SUB | Code plan 5-hour/weekly % | `sk-kimi-` membership key from `kimi.com/code/console` (`MOONSHOT_API_KEY`) |
 | Z.AI | SUB | GLM coding-plan 5-hour/weekly % | API key from your Z.ai coding-plan console |
 | Cursor | SUB | Included-usage % for the current billing month | Your own `WorkosCursorSessionToken` browser cookie, copied while logged into `cursor.com` |
@@ -93,7 +94,7 @@ Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the q
 
 ## Unofficial APIs — use at your own risk
 
-The Claude, Kimi, Z.AI, and Cursor integrations talk to **undocumented, unofficial endpoints** that aren't part of any published API. They:
+The Claude, Codex, Kimi, Z.AI, and Cursor integrations talk to **undocumented, unofficial endpoints** that aren't part of any published API. They:
 
 - can change or break without notice,
 - only ever read usage data for your own account (nothing is written, nothing is shared),
