@@ -501,6 +501,37 @@ describe("toDevicePayload", () => {
     expect(payload.f.map((f) => f.id)).toEqual(["hot", "cool", "balance", "ghosty"]);
   });
 
+  it("places week/month-only plans below subscription feeds with short windows", () => {
+    const feeds: FeedConfig[] = [
+      makeFeed({ id: "codex", unit: "%", source: "codex", group: "sub" }),
+      makeFeed({ id: "claude", unit: "%", source: "claude", group: "sub" }),
+      makeFeed({ id: "cursor", unit: "%", source: "cursor", group: "sub" }),
+      makeFeed({ id: "kimi", unit: "%", source: "kimi", group: "sub" }),
+    ];
+    const at = (used: number, code?: string) => ({ used, startedAt: T0, code });
+    const state: Record<string, FeedState> = {
+      codex: {
+        windows: { hour: at(0), day: at(0), week: at(99) },
+        metered: ["week"],
+      },
+      claude: {
+        windows: { hour: at(10, "5H"), day: at(0), week: at(10) },
+        metered: ["hour", "week"],
+      },
+      cursor: {
+        windows: { hour: at(0), day: at(0), week: at(98, "M") },
+        metered: ["week"],
+      },
+      kimi: {
+        windows: { hour: at(20, "5H"), day: at(0), week: at(20) },
+        metered: ["hour", "week"],
+      },
+    };
+
+    const payload = toDevicePayload(makeStore({ simulate: false, feeds, state }), T0);
+    expect(payload.f.map((f) => f.id)).toEqual(["kimi", "claude", "codex", "cursor"]);
+  });
+
   it("renders a BAL-coded window as dollars even on a percent feed", () => {
     // Moonshot Open Platform: the kimi feed stays unit "%" (seed migration pins
     // it there), but the collector marks the balance window code "BAL" — the

@@ -6,15 +6,16 @@ import { DeviceBezel } from "@/components/device-bezel";
 import { deviceScreenCount } from "@/components/lcd-screen";
 import { SiteNav } from "@/components/site-nav";
 import { clamp } from "@/lib/quotas";
-import { LEVEL_COLOR, phosphor } from "@/lib/theme";
+import { DisplayThemeProvider, displayPalette, useDisplayPalette } from "@/components/display-theme";
+import { checkedLabel } from "@/lib/display";
 import type { CollectorStatus, FeedSnapshot, SnapshotPayload, WindowKey } from "@/lib/types";
 
 const WINDOW_KEYS: WindowKey[] = ["hour", "day", "week"];
 
-const panelStyle = {
+const panelStyle = (phosphor: ReturnType<typeof displayPalette>) => ({
   background: phosphor.panel,
   border: `1px solid ${phosphor.line}`,
-} as const;
+} as const);
 
 /**
  * Mirrors the device's honest-dollar rule: balances show what's left, spend
@@ -29,7 +30,9 @@ function windowText(feed: FeedSnapshot, key: WindowKey): string {
   return w.code === "BAL" ? `${text} left` : `${text} spent`;
 }
 
-function FeedStatusRow({ feed }: { feed: FeedSnapshot }) {
+function FeedStatusRow({ feed, now }: { feed: FeedSnapshot; now: number }) {
+  const phosphor = useDisplayPalette();
+  const LEVEL_COLOR = { ok: phosphor.glow, warn: phosphor.warn, crit: phosphor.crit };
   const muted = feed.ghost || feed.stale;
   const metered = WINDOW_KEYS.filter((key) => feed.windows[key].metered);
   return (
@@ -58,6 +61,7 @@ function FeedStatusRow({ feed }: { feed: FeedSnapshot }) {
           {Math.round(feed.worstPct)}%
         </span>
       </div>
+      <p className="mt-1 text-[10px]" style={{ color: phosphor.dim }}>{checkedLabel(feed.checkedAt === undefined ? undefined : Math.max(0, Math.floor((now - feed.checkedAt) / 60000)))}</p>
       <div className="mt-2 flex gap-2">
         {metered.map((key) => {
           const w = feed.windows[key];
@@ -100,8 +104,9 @@ function CollectorsPanel({
   note: string | null;
   onRefresh: () => void;
 }) {
+  const phosphor = useDisplayPalette();
   return (
-    <section className="rounded-sm p-4" style={panelStyle}>
+    <section className="rounded-sm p-4" style={panelStyle(phosphor)}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
           COLLECTORS
@@ -137,7 +142,7 @@ function CollectorsPanel({
             >
               <span style={{ color: phosphor.text }}>{provider.label}</span>
               <span className="ml-2 tracking-[0.14em]" style={{ color }}>
-                {provider.state === "ok" ? "LIVE" : provider.state.toUpperCase()}
+                {provider.state === "ok" ? "OK" : provider.state.toUpperCase()}
               </span>
               <p className="mt-0.5" style={{ color: phosphor.dim }}>
                 {provider.detail}
@@ -167,14 +172,14 @@ export function Dashboard() {
   const [collectNote, setCollectNote] = useState<string | null>(null);
   const [sweepKey, setSweepKey] = useState(0);
   const [pollPulse, setPollPulse] = useState(false);
-  const [countdown, setCountdown] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
   // Mirrors the device: BOOT cycles screens locally, long-press toggles auto-rotate.
   const [screenIndex, setScreenIndex] = useState(0);
   const [autoCycle, setAutoCycle] = useState(false);
 
   const inFlight = useRef(false);
   const pulseTimer = useRef<number | null>(null);
-  const lastFetchAt = useRef<number>(0);
+  const lastVisual = useRef("");
   const abortRef = useRef<AbortController | null>(null);
   // A manual flip parks auto-rotate for a while, same as the firmware's 30s hold.
   const manualHoldUntil = useRef(0);
@@ -193,8 +198,9 @@ export function Dashboard() {
       setSnapshot(data);
       setStatus("live");
       setError(null);
-      lastFetchAt.current = Date.now();
-      setSweepKey((k) => k + 1);
+      const visual = JSON.stringify(data.device?.f.map((f) => ({ id: f.id, p: f.p, st: f.st, w: f.w.map((w) => [w.k, w.p, w.d]) })));
+      if (visual !== lastVisual.current) setSweepKey((k) => k + 1);
+      lastVisual.current = visual;
       setPollPulse(true);
       if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
       pulseTimer.current = window.setTimeout(() => setPollPulse(false), 700);
@@ -223,12 +229,10 @@ export function Dashboard() {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  // Seconds until the next poll, for the status line.
+  // Age labels advance independently of provider collection and browser polling.
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (!lastFetchAt.current) return;
-      const left = Math.ceil((lastFetchAt.current + interval - Date.now()) / 1000);
-      setCountdown(Math.max(0, left));
+      setNow(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
   }, [interval]);
@@ -253,6 +257,7 @@ export function Dashboard() {
   }, [refresh]);
 
   const device = snapshot?.device ?? null;
+  const phosphor = displayPalette(device?.th);
   const totalScreens = deviceScreenCount(device);
 
   const bootPress = useCallback(() => {
@@ -277,6 +282,7 @@ export function Dashboard() {
   const title = snapshot?.device?.hdr || "USAGE MONITOR";
 
   return (
+    <DisplayThemeProvider wire={device?.th}>
     <div
       className="min-h-screen w-full px-4 py-8"
       style={{ background: phosphor.bg, color: phosphor.text, fontFamily: "var(--font-share)" }}
@@ -288,8 +294,8 @@ export function Dashboard() {
           <span style={{ color: status === "live" ? phosphor.glow : status === "error" ? phosphor.crit : phosphor.warn }}>
             {status === "live" ? "LINK UP" : status === "error" ? "LINK DOWN" : "SYNCING"}
           </span>
-          {status === "live" && countdown !== null && (
-            <span style={{ color: phosphor.dim }}>NEXT POLL {countdown}s</span>
+          {status === "live" && snapshot?.collectors?.lastAt && (
+            <span style={{ color: phosphor.dim }}>PROVIDERS CHECKED {Math.max(0, Math.floor(((now || snapshot.now) - snapshot.collectors.lastAt) / 60000))}m AGO</span>
           )}
           {snapshot && (
             <span style={{ color: snapshot.alerts > 0 ? phosphor.warn : phosphor.dim }}>
@@ -304,13 +310,13 @@ export function Dashboard() {
         {error && (
           <p
             className="rounded-sm px-3 py-2 text-[12px]"
-            style={{ ...panelStyle, color: phosphor.crit, borderColor: `${phosphor.crit}55` }}
+            style={{ ...panelStyle(phosphor), color: phosphor.crit, borderColor: `${phosphor.crit}55` }}
           >
             {error}
           </p>
         )}
 
-        <main className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
+        <main className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
           <DeviceBezel
             payload={device}
             status={status}
@@ -323,13 +329,13 @@ export function Dashboard() {
           />
 
           <div className="flex flex-col gap-4">
-            <section className="rounded-sm p-4" style={panelStyle}>
+            <section className="rounded-sm p-4" style={panelStyle(phosphor)}>
               <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
                 FEEDS
               </h2>
               <div className="mt-2 flex flex-col gap-2">
                 {feeds.map((feed) => (
-                  <FeedStatusRow key={feed.id} feed={feed} />
+                  <FeedStatusRow key={feed.id} feed={feed} now={now || snapshot?.now || 0} />
                 ))}
                 {feeds.length === 0 && (
                   <p className="text-[11px]" style={{ color: phosphor.dim }}>
@@ -353,5 +359,6 @@ export function Dashboard() {
         </main>
       </div>
     </div>
+    </DisplayThemeProvider>
   );
 }

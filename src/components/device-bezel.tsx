@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LcdScreen } from "@/components/lcd-screen";
-import { bezel, phosphor } from "@/lib/theme";
+import { bezel } from "@/lib/theme";
+import { useDisplayPalette } from "@/components/display-theme";
 import type { DevicePayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -30,11 +31,24 @@ export function DeviceBezel({
   /** Long BOOT press (>= 900ms): toggle auto-rotate, mirroring the firmware. */
   onBootLong?: () => void;
 }) {
+  const phosphor = useDisplayPalette();
   const led =
     status === "live" ? phosphor.ok : status === "error" ? phosphor.crit : phosphor.warn;
   const liveGlow = status === "live" ? phosphor.glow : undefined;
   const landscape = payload?.o === 1;
   const pressAt = useRef<number | null>(null);
+  const lcdHost = useRef<HTMLDivElement>(null);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const lcdWidth = landscape ? 320 : 240;
+  const lcdHeight = landscape ? 240 : 320;
+  const scale = availableWidth ? Math.min(1.25, availableWidth / lcdWidth) : 1;
+  useEffect(() => {
+    const host = lcdHost.current;
+    if (!host) return;
+    const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width));
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
 
   const pressStart = () => {
     pressAt.current = Date.now();
@@ -48,7 +62,7 @@ export function DeviceBezel({
   };
 
   return (
-    <div className={cn("mx-auto w-full", landscape ? "max-w-[560px]" : "max-w-[440px]")}>
+    <div className={cn("mx-auto min-w-0 w-full", landscape ? "max-w-[560px]" : "max-w-[440px]")}>
       <div
         className="relative rounded-[28px] p-4 shadow-[0_30px_80px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(160,210,255,0.10)]"
         style={{ border: `1px solid ${bezel.border}`, background: bezel.shell }}
@@ -79,16 +93,12 @@ export function DeviceBezel({
         </div>
 
         <div className="rounded-[10px] p-2 shadow-[inset_0_0_0_1px_#111,inset_0_8px_18px_rgba(0,0,0,0.8)]" style={{ background: phosphor.well }}>
-          <div className="overflow-hidden rounded-[4px]" style={{ border: `1px solid ${phosphor.bg}` }}>
+          <div ref={lcdHost} className="overflow-hidden rounded-[4px]" style={{ border: `1px solid ${phosphor.bg}` }}>
             <div
-              className={cn(
-                "mx-auto origin-top-left max-[360px]:scale-[0.92]",
-                landscape
-                  ? "h-[240px] w-[320px] sm:h-[300px] sm:w-[400px]"
-                  : "h-[320px] w-[240px] sm:h-[400px] sm:w-[300px]",
-              )}
+              className="mx-auto"
+              style={{ width: lcdWidth * scale, height: lcdHeight * scale }}
             >
-              <div className="origin-top-left sm:scale-[1.25]">
+              <div className="origin-top-left" style={{ transform: `scale(${scale})` }}>
                 <LcdScreen
                   payload={payload}
                   status={status}

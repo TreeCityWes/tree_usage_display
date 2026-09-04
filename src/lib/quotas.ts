@@ -300,15 +300,17 @@ export function buildSnapshots(
   now: number,
   configured?: Set<FeedSource>,
 ): { feeds: FeedSnapshot[] } {
-  const feeds = store.feeds.map((feed) =>
-    feedSnapshot(
+  const feeds = store.feeds.map((feed) => ({
+    ...feedSnapshot(
       feed,
       store.state[feed.id] ?? { windows: emptyWindows(now) },
       now,
       isStaleFeed(store, feed, now),
       isConfiguredFeed(feed, configured),
     ),
-  );
+    ...(feed.source && store.collectors?.okAt?.[feed.source] !== undefined
+      ? { checkedAt: store.collectors.okAt[feed.source] } : {}),
+  }));
 
   return { feeds };
 }
@@ -394,10 +396,16 @@ export function toDevicePayload(
     (f) => f.enabled && (store.demo || f.configured),
   );
   const alerts = feeds.filter((f) => !f.ghost && f.level !== "ok").length;
-  // Page order: SUBSCRIPTION feeds then API feeds. Within a page: hottest plan
-  // meters first, dollar feeds grouped below, ghosts last.
+  // Page order: SUBSCRIPTION feeds then API feeds. Within a page: short-window
+  // plan meters first, week/month-only plans below them, then dollar feeds and
+  // finally ghosts. This keeps plans such as Cursor and Codex Pro (which expose
+  // no 5H meter) at the bottom of the subscription roster without pinning the
+  // order to provider names; Codex plans that do expose 5H stay in the top tier.
+  const longWindowOnly = (f: FeedSnapshot) =>
+    !f.windows.hour.metered && !f.windows.day.metered && f.windows.week.metered;
   const rosterGroup = (f: FeedSnapshot) =>
-    (f.group === "api" ? 4 : 0) + (f.ghost ? 2 : f.unit === "usd" ? 1 : 0);
+    (f.group === "api" ? 8 : 0) +
+    (f.ghost ? 6 : f.unit === "usd" ? 4 : longWindowOnly(f) ? 2 : 0);
   const roster = feeds
     .slice()
     .sort((a, b) => rosterGroup(a) - rosterGroup(b) || b.worstPct - a.worstPct);
@@ -416,6 +424,8 @@ export function toDevicePayload(
       const worstKey = metered.slice().sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
       return {
         id: f.id,
+        ...(f.checkedAt !== undefined
+          ? { age: Math.max(0, Math.floor((now - f.checkedAt) / 60_000)) } : {}),
         n: f.short.slice(0, 18).toUpperCase(),
         u: f.unit.slice(0, 8),
         p: Math.round(f.worstPct),

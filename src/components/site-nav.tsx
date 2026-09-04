@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { phosphor } from "@/lib/theme";
+import { useDisplayPalette } from "@/components/display-theme";
 
 /** Shared page header: the configured display title, DASHBOARD / SETTINGS tabs, and log out. */
 export function SiteNav({ title, active }: { title: string; active: "dashboard" | "settings" }) {
+  const phosphor = useDisplayPalette();
   const tab = (href: string, key: "dashboard" | "settings", label: string) => {
     const current = active === key;
     return (

@@ -207,6 +207,17 @@ export function themeWireHex(spec: ThemeSpec): string {
   return THEME_ROLES.map((role) => spec[role].replace(/^#/, "").toUpperCase()).join(" ");
 }
 
+/** Decode the firmware wire palette; tolerate legacy hash-prefixed colors. */
+export function themeFromWire(wire?: string): ThemeSpec {
+  const spec = { ...PRESET_LIST[0] };
+  const parts = wire?.trim().split(/\s+/) ?? [];
+  THEME_ROLES.forEach((role, i) => {
+    const hex = parts[i]?.replace(/^#/, "");
+    if (hex && /^[0-9a-f]{6}$/i.test(hex)) spec[role] = `#${hex.toLowerCase()}`;
+  });
+  return spec;
+}
+
 export function isValidThemeKey(key: string): boolean {
   return key === "custom" || THEME_KEYS.includes(key);
 }

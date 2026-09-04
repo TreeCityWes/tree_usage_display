@@ -1,7 +1,8 @@
 "use client";
 
 import { clamp } from "@/lib/quotas";
-import { phosphor, THEME_ROLES, type ThemeSpec } from "@/lib/theme";
+import { themeFromWire, type ThemeSpec } from "@/lib/theme";
+import { checkedLabel, meterColumn, resetDuration } from "@/lib/display";
 import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
 
 /**
@@ -16,27 +17,7 @@ import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
 
 /** Inverse of themeWireHex(): parse the payload's `th` into a partial ThemeSpec. */
 function themeFromPayload(payload: DevicePayload | null): ThemeSpec {
-  const spec: ThemeSpec = {
-    key: "phosphor",
-    name: "Phosphor",
-    bg: phosphor.bg,
-    panel: phosphor.panel,
-    line: phosphor.line,
-    dim: phosphor.dim,
-    text: phosphor.text,
-    glow: phosphor.glow,
-    accent: phosphor.accent,
-    warn: phosphor.warn,
-    crit: phosphor.crit,
-  };
-  const wire = payload?.th;
-  if (typeof wire !== "string") return spec;
-  const parts = wire.trim().split(/\s+/);
-  THEME_ROLES.forEach((role, i) => {
-    const part = parts[i];
-    if (part && /^#[0-9a-fA-F]{6}$/.test(part)) spec[role] = part.toLowerCase();
-  });
-  return spec;
+  return themeFromWire(payload?.th);
 }
 
 /** Mirrors firmware pageGroupFor()/pageTitle(): which rosters exist for a payload. */
@@ -164,8 +145,6 @@ function WideFeedRow({ feed, spec, y }: { feed: DeviceFeed; spec: ThemeSpec; y: 
   const ghost = feed.g === 1;
   const muted = ghost || feed.st === 1;
   const wins = pickWindows(feed);
-  const gap = 8;
-  const colW = wins.length > 0 ? Math.floor((188 - gap * (wins.length - 1)) / wins.length) : 188;
   return (
     <div className="absolute" style={{ top: y, left: 0, height: 28, width: 320, opacity: ghost ? 0.75 : 1 }}>
       <span
@@ -175,7 +154,7 @@ function WideFeedRow({ feed, spec, y }: { feed: DeviceFeed; spec: ThemeSpec; y: 
         {feedName(feed, 14)}
       </span>
       {wins.map((w, j) => {
-        const cx = 128 + j * (colW + gap);
+        const { left: cx, width: colW } = meterColumn(wins, j);
         const winColor = muted ? spec.dim : levelColor(spec, w.lv);
         return (
           <div key={w.k} className="absolute" style={{ left: cx, top: 0, width: colW, height: 28 }}>
@@ -215,7 +194,7 @@ function DetailScreen({
   total: number;
   landscape: boolean;
 }) {
-  const ghost = feed.g === 1;
+  const ghost = feed.g === 1 || feed.st === 1;
   const w = landscape ? 320 : 240;
   const usd = feed.u === "usd";
   const longName = feed.n.length > 10;
@@ -233,24 +212,39 @@ function DetailScreen({
         {feedName(feed)}
       </span>
       <span className="absolute text-[9px] uppercase leading-none" style={{ left: 4, top: 58, color: spec.dim }}>
-        {feed.u}
+        {checkedLabel(feed.age)}
       </span>
       <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 30, color: spec.dim }}>
         FEED {index + 1}/{total}
       </span>
-      <span
+      {feed.w.length !== 1 && <span
         className="absolute text-[9px] leading-none"
         style={{ right: 4, top: 44, color: ghost ? spec.dim : levelColor(spec, feed.lv) }}
       >
         {feed.pd ?? `${feed.p}% MAX`}
-      </span>
-      {feed.eta && (
+      </span>}
+      {feed.eta && feed.w.length !== 1 && (
         <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.warn }}>
           {feed.eta}
         </span>
       )}
 
-      {feed.w.slice(0, 3).map((win, i) => {
+      {feed.w.length === 1 ? (() => {
+        const win = feed.w[0];
+        const color = ghost ? spec.dim : levelColor(spec, win.lv);
+        const top = landscape ? 82 : 104;
+        return (
+          <div className="absolute" style={{ left: 12, top, width: w - 24 }}>
+            <div className="absolute text-[12px] leading-none" style={{ top: 0, color: ghost ? spec.dim : spec.accent }}>{windowName(win.k)}</div>
+            <div className="absolute text-[26px] leading-none tabular-nums" style={{ top: 24, color }}>{win.d ?? `${win.p}%`}</div>
+            <div className="absolute text-[9px] leading-none" style={{ top: 54, color: spec.dim }}>{win.k === "BAL" ? "PREPAID LEFT" : feed.u === "usd" ? "SPENT" : "USED"}</div>
+            <div className="absolute w-full h-[10px]" style={{ top: 72, background: spec.panel }}>
+              <div className="h-full" style={{ width: `${clamp(win.p, 0, 100)}%`, background: color }} />
+            </div>
+            {win.k !== "BAL" && <div className="absolute text-[12px] leading-none" style={{ top: 96, color: ghost ? spec.dim : spec.text }}>RESET IN {resetDuration(win.r)}</div>}
+          </div>
+        );
+      })() : feed.w.slice(0, 3).map((win, i) => {
         const color = ghost ? spec.dim : levelColor(spec, win.lv);
         const frac = usd ? `$${fmtQty(win.u)}/$${fmtQty(win.l)}` : `${fmtQty(win.u)}/${fmtQty(win.l)}`;
         const reset = win.k === "BAL" ? null : `RESET ${fmtDur(win.r)}`;
@@ -366,7 +360,7 @@ export function LcdScreen({
         height: scrH,
         background: spec.bg,
         color: spec.glow,
-        boxShadow: `inset 0 0 40px ${spec.glow}24`,
+        boxShadow: `inset 0 0 40px ${spec.glow}0c`,
         fontFamily: "var(--font-share)",
       }}
     >
@@ -380,7 +374,7 @@ export function LcdScreen({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-30 opacity-35 mix-blend-overlay"
+        className="pointer-events-none absolute inset-0 z-30 opacity-10 mix-blend-overlay"
         style={{
           backgroundImage:
             "repeating-linear-gradient(to bottom, rgba(0,0,0,0.4) 0px, rgba(0,0,0,0.4) 1px, transparent 1px, transparent 3px)",

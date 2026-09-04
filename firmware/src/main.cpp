@@ -1,8 +1,16 @@
 #include <Arduino.h>
 #include <math.h>
 #include <WiFi.h>
+#include <esp_arduino_version.h>
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
 #include <NetworkClient.h>
 #include <NetworkClientSecure.h>
+#else
+#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
+using NetworkClient = WiFiClient;
+using NetworkClientSecure = WiFiClientSecure;
+#endif
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 // FS.h must land before TFT_eSPI (which sets FS_NO_GLOBALS) so WebServer.h
@@ -142,6 +150,30 @@ uint16_t g_theme[9] = {
 // the board. Frames larger than this are skipped, not read.
 #define MAX_PAYLOAD_BYTES 16384
 
+// PlatformIO's espressif32 package ships Arduino core 2; core 3 uses pin-based
+// PWM instead of explicit channels. Keep backlight/RGB behavior identical.
+uint8_t pwmChannel(uint8_t pin) {
+  return pin == TFT_BL ? 0 : pin == LED_R_PIN ? 1 : pin == LED_G_PIN ? 2 : 3;
+}
+
+void attachPwm(uint8_t pin) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(pin, 5000, 8);
+#else
+  uint8_t channel = pwmChannel(pin);
+  ledcSetup(channel, 5000, 8);
+  ledcAttachPin(pin, channel);
+#endif
+}
+
+void writePwm(uint8_t pin, uint32_t duty) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(pin, duty);
+#else
+  ledcWrite(pwmChannel(pin), duty);
+#endif
+}
+
 #define MAX_FEEDS 8
 #define MAX_ROWS 6      // feed rows that fit on the VIEW ALL screen
 #define CYCLE_MS 7000   // auto-rotate cadence
@@ -161,6 +193,7 @@ struct WinData {
 };
 
 struct FeedData {
+  long checkedAge;  // minutes since successful collection; -1 = unknown
   char name[20];
   char unit[10];
   int worst;
@@ -363,7 +396,7 @@ bool displayAsleep() {
 #endif
 
 void ledDuty(uint8_t pin, uint8_t level) {
-  ledcWrite(pin, LED_ACTIVE_LOW ? (uint32_t)(255 - level) : (uint32_t)level);
+  writePwm(pin, LED_ACTIVE_LOW ? (uint32_t)(255 - level) : (uint32_t)level);
 }
 #endif
 
@@ -417,7 +450,7 @@ void applyBacklight() {
 #if TFT_BACKLIGHT_ON == LOW
   duty = 255 - duty;  // boards that sink the backlight invert the duty
 #endif
-  ledcWrite(TFT_BL, duty);
+  writePwm(TFT_BL, duty);
 }
 
 #if AUTO_DIM
@@ -624,10 +657,11 @@ void drawRosterScreen(D &dev, char group) {
       else snprintf(nm, sizeof(nm), "%.14s", f.name);
       dev.drawString(nm, 4, y + 3, 2);
       const int clX = 128, clW = 188, gap = 8;
-      int colW = nw > 0 ? (clW - gap * (nw - 1)) / nw : clW;
+      bool onlyLong = nw == 1 && (!strcmp(f.w[idx[0]].k, "W") || !strcmp(f.w[idx[0]].k, "M"));
+      int colW = (nw == 2 || onlyLong) ? 90 : clW;
       for (int j = 0; j < nw; j++) {
         const WinData &w = f.w[idx[j]];
-        int cx = clX + j * (colW + gap);
+        int cx = clX + (onlyLong ? 1 : j) * (colW + gap);
         uint16_t col = dimRow ? COL_DIM : levelColor(w.lv);
         dev.setTextDatum(TL_DATUM);
         dev.setTextColor(dimRow ? COL_DIM : COL_BLUE, COL_BG);
@@ -660,15 +694,18 @@ void drawDetailScreen(D &dev, int idx) {
   dev.fillScreen(COL_BG);
   drawHeader(dev, clockStr);
   FeedData &f = feeds[idx];
+  bool muted = f.ghost || f.stale;
 
   dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(f.ghost ? COL_DIM : COL_GREEN, COL_BG);
+  dev.setTextColor(muted ? COL_DIM : COL_GREEN, COL_BG);
   // Long names drop to FONT2 so they clear the FEED i/N block on the right.
   if (strlen(f.name) <= 10) dev.drawString(f.name, 4, 28, 4);
   else dev.drawString(f.name, 4, 34, 2);
-  char unit[14];
-  snprintf(unit, sizeof(unit), "%s", f.unit);
-  for (char *p = unit; *p; p++) *p = toupper(*p);
+  char unit[32];
+  if (f.checkedAge < 0) snprintf(unit, sizeof(unit), "NOT CHECKED");
+  else if (f.checkedAge < 60) snprintf(unit, sizeof(unit), "CHECKED %ldM AGO", f.checkedAge);
+  else if (f.checkedAge < 1440) snprintf(unit, sizeof(unit), "CHECKED %ldH AGO", f.checkedAge / 60);
+  else snprintf(unit, sizeof(unit), "CHECKED %ldD AGO", f.checkedAge / 1440);
   dev.setTextColor(COL_DIM, COL_BG);
   dev.drawString(unit, 4, 58, 1);
 
@@ -677,20 +714,47 @@ void drawDetailScreen(D &dev, int idx) {
   char pos[16];
   snprintf(pos, sizeof(pos), "FEED %d/%d", idx + 1, feedCount);
   dev.drawString(pos, scrW - 4, 30, 1);
-  dev.setTextColor(f.ghost ? COL_DIM : levelColor(f.lv), COL_BG);
+  dev.setTextColor(muted ? COL_DIM : levelColor(f.lv), COL_BG);
   char worst[16];
   if (f.worstDisp[0]) snprintf(worst, sizeof(worst), "%s", f.worstDisp);
   else snprintf(worst, sizeof(worst), "%d%% MAX", f.worst);
-  dev.drawString(worst, scrW - 4, 44, 1);
-  if (f.eta[0]) {  // soonest-full projection from the server
+  if (f.nWins != 1) dev.drawString(worst, scrW - 4, 44, 1);
+  if (f.eta[0] && f.nWins != 1) {  // avoid crowding the freshness label
     dev.setTextColor(COL_WARN, COL_BG);
     dev.drawString(f.eta, scrW - 4, 58, 1);
   }
 
   bool usd = strcmp(f.unit, "usd") == 0;
+  if (f.nWins == 1) {
+    const WinData &w = f.w[0];
+    int top = landscape ? 82 : 104;
+    uint16_t col = muted ? COL_DIM : levelColor(w.lv);
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
+    dev.drawString(windowName(w.k), 12, top, 2);
+    char value[16];
+    snprintf(value, sizeof(value), "%d%%", constrain(w.pct, 0, 999));
+    dev.setTextColor(col, COL_BG);
+    dev.drawString(w.disp[0] ? w.disp : value, 12, top + 24, 4);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString(!strcmp(w.k, "BAL") ? "PREPAID LEFT" : usd ? "SPENT" : "USED", 12, top + 54, 1);
+    dev.fillRect(12, top + 72, scrW - 24, 10, COL_PANEL);
+    dev.fillRect(12, top + 72, constrain(w.pct, 0, 100) * (scrW - 24) / 100, 10, col);
+    if (strcmp(w.k, "BAL")) {
+      char dur[16], reset[32];
+      if (w.resetMin >= 1440) snprintf(dur, sizeof(dur), "%ldD %ldH", w.resetMin / 1440, w.resetMin % 1440 / 60);
+      else if (w.resetMin >= 60) snprintf(dur, sizeof(dur), "%ldH %ldM", w.resetMin / 60, w.resetMin % 60);
+      else snprintf(dur, sizeof(dur), "%ldM", w.resetMin);
+      snprintf(reset, sizeof(reset), "RESET IN %s", dur);
+      dev.setTextColor(muted ? COL_DIM : COL_TEXT, COL_BG);
+      dev.drawString(reset, 12, top + 96, 2);
+    }
+    drawFooter(dev);
+    return;
+  }
   for (int i = 0; i < f.nWins; i++) {
     const WinData &w = f.w[i];
-    uint16_t col = f.ghost ? COL_DIM : levelColor(w.lv);
+    uint16_t col = muted ? COL_DIM : levelColor(w.lv);
     char pct[10];
     snprintf(pct, sizeof(pct), "%d%%", constrain(w.pct, 0, 999));
     char used[12], limit[12], frac[30];
@@ -708,7 +772,7 @@ void drawDetailScreen(D &dev, int idx) {
       // Portrait: stacked 70px sections with a full-width bar.
       int sy = 78 + i * 70;
       dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(f.ghost ? COL_DIM : COL_BLUE, COL_BG);
+      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
       dev.drawString(windowName(w.k), 4, sy, 2);
       dev.setTextDatum(TR_DATUM);
       dev.setTextColor(col, COL_BG);
@@ -729,7 +793,7 @@ void drawDetailScreen(D &dev, int idx) {
       // Landscape: up to three 100px columns side by side.
       int sx = 4 + i * 106;
       dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(f.ghost ? COL_DIM : COL_BLUE, COL_BG);
+      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
       dev.drawString(windowName(w.k), sx, 78, 2);
       dev.setTextColor(col, COL_BG);
       dev.drawString(w.disp[0] ? w.disp : pct, sx, 96, 4);
@@ -1114,6 +1178,7 @@ void parseFeeds(JsonDocument &doc) {
   for (JsonObjectConst item : arr) {
     if (feedCount >= MAX_FEEDS) break;
     FeedData &f = feeds[feedCount];
+    f.checkedAge = item["age"] | -1L;
     strncpy(f.name, item["n"] | "FEED", sizeof(f.name) - 1);
     f.name[sizeof(f.name) - 1] = 0;
     strncpy(f.unit, item["u"] | "units", sizeof(f.unit) - 1);
@@ -1280,9 +1345,9 @@ void setup() {
 
 #if STATUS_LED
   // PWM the LED channels so the blend ratios above are possible at all.
-  ledcAttach(LED_R_PIN, 5000, 8);
-  ledcAttach(LED_G_PIN, 5000, 8);
-  ledcAttach(LED_B_PIN, 5000, 8);
+  attachPwm(LED_R_PIN);
+  attachPwm(LED_G_PIN);
+  attachPwm(LED_B_PIN);
   ledPollBlink();  // all channels dark until the self-test
 
   // Boot self-test: sweep red, green, blue for ~350ms each. If a channel never
@@ -1312,7 +1377,7 @@ void setup() {
 
   // tft.init() drives TFT_BL as plain GPIO; retake it for PWM afterwards so
   // ambient dimming and quiet hours can fade the backlight.
-  ledcAttach(TFT_BL, 5000, 8);
+  attachPwm(TFT_BL);
   applyBacklight();
 
   // Stable MAC-derived suffix shared by the setup AP and the OTA hostname.

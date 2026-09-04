@@ -126,6 +126,8 @@ export type WindowSnapshot = {
 };
 
 export type FeedSnapshot = {
+  /** Last successful provider collection, milliseconds since epoch. */
+  checkedAt?: number;
   id: string;
   label: string;
   short: string;
@@ -161,6 +163,8 @@ export type DeviceWindow = {
 };
 
 export type DeviceFeed = {
+  /** Minutes since successful collection; omitted when never checked/manual. */
+  age?: number;
   id: string;
   n: string;
   u: string;

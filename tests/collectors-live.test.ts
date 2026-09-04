@@ -230,7 +230,7 @@ describe("live collectors", () => {
     expect(result.windows?.week?.used).toBe(40);
   });
 
-  it("collectGrok reports an overdrawn prepaid balance past the cap, not folded back", async () => {
+  it("collectGrok converts xAI's inverted ledger into prepaid dollars remaining", async () => {
     vi.stubEnv("XAI_MANAGEMENT_KEY", "xai-token-test");
     vi.stubEnv("XAI_TEAM_ID", "team-1");
     const calls = stubFetch({ total: { val: -1250 } });
@@ -239,8 +239,21 @@ describe("live collectors", () => {
     const result = await collectGrok();
 
     expect(calls[0].url).toContain("/billing/teams/team-1/prepaid/balance");
-    // -$12.50 against the default $80 budget: used lands past the cap (crit),
-    // never |x| folded back inside it; the snapshot layer clamps remaining at $0.
+    // xAI records credit as a negative ledger balance: -1250 cents means
+    // $12.50 remains, or $67.50 drained from the default $80 reference.
+    expect(result.windows?.week).toMatchObject({ used: 67.5, code: "BAL" });
+    expect(result.status.state).toBe("ok");
+    expect(result.status.detail).toContain("$12.50 prepaid left");
+  });
+
+  it("collectGrok keeps a positive xAI ledger total as an overdraft", async () => {
+    vi.stubEnv("XAI_MANAGEMENT_KEY", "xai-token-test");
+    vi.stubEnv("XAI_TEAM_ID", "team-1");
+    stubFetch({ total: { val: 1250 } });
+
+    const { collectGrok } = await import("@/lib/collectors/grok");
+    const result = await collectGrok();
+
     expect(result.windows?.week).toMatchObject({ used: 92.5, code: "BAL" });
     expect(result.status.state).toBe("ok");
     expect(result.status.detail).toContain("overdrawn");

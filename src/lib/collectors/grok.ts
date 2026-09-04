@@ -5,8 +5,9 @@ function remainingFromLedger(json: unknown) {
   const total = asRecord(asRecord(json)?.total);
   const cents = num(total?.val);
   if (cents === null) return null;
-  // Negative cents is an overdrawn account, not a formatting quirk — keep the sign.
-  return cents / 100;
+  // xAI uses an inverted ledger: credit purchases are negative entries and
+  // spend is positive, so a negative total is prepaid credit still available.
+  return -cents / 100;
 }
 
 /**
