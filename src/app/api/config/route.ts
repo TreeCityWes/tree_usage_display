@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminGuard } from "@/lib/admin-auth";
 import {
-  clamp,
   emptyWindows,
   feedThresholds,
   isEnabledFeed,
@@ -14,6 +13,7 @@ import { DEFAULT_FEEDS } from "@/lib/seed";
 import { SECRET_FIELDS, secretStatuses } from "@/lib/secrets";
 import { customFeedColor, isValidThemeKey, THEME_KEYS } from "@/lib/theme";
 import type { FeedConfig, FeedGroup, QuietHours, Store, WindowKey } from "@/lib/types";
+import { clamp } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 

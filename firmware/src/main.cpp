@@ -125,7 +125,7 @@ uint16_t g_theme[9] = {
   C565(4, 10, 18),     // BG    #040a12
   C565(10, 26, 40),    // PANEL #0a1a28
   C565(18, 52, 76),    // LINE  #12344c
-  C565(74, 118, 146),  // DIM   #4a7692
+  C565(95, 138, 168),  // DIM   #5f8aa8
   C565(188, 226, 255), // TEXT  #bce2ff
   C565(54, 255, 154),  // GLOW  #36ff9a
   C565(64, 180, 255),  // ACCENT#40b4ff
@@ -977,14 +977,14 @@ void handlePortalRoot() {
       "<title>Usage Monitor Setup</title><style>"
       "body{font-family:monospace;background:#040a12;color:#bce2ff;margin:0;padding:16px;max-width:420px}"
       "h1{color:#36ff9a;font-size:18px;letter-spacing:2px;margin:4px 0 16px}"
-      "label{display:block;margin-top:12px;font-size:12px;color:#4a7692}"
+      "label{display:block;margin-top:12px;font-size:12px;color:#5f8aa8}"
       "input,select{width:100%;box-sizing:border-box;padding:8px;background:#0a1a28;"
       "border:1px solid #12344c;color:#bce2ff;border-radius:2px;font-family:inherit}"
       "input[type=checkbox]{width:auto}"
       "button{margin-top:18px;width:100%;padding:10px;background:#36ff9a;border:0;"
       "color:#040a12;font-weight:bold;font-family:inherit}"
       ".row{display:flex;gap:8px}.row>div{flex:1}"
-      "small{color:#4a7692}"
+      "small{color:#5f8aa8}"
       "</style></head><body><h1>USAGE MONITOR SETUP</h1>"
       "<form method=POST action=/save>"
       "<label>Wi-Fi network (2.4 GHz)</label><select name=ssid>");
