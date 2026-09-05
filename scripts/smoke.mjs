@@ -39,13 +39,38 @@ try {
   const snap = await json("/api/snapshot");
   check("GET /api/snapshot -> 200 JSON", snap.status === 200, `got ${snap.status}`);
   check("snapshot has feeds array", Array.isArray(snap.data?.feeds));
-  const feedId = snap.data?.feeds?.[0]?.id;
-  check("first feed id captured", typeof feedId === "string" && feedId.length > 0);
+  check("first feed id captured", typeof snap.data?.feeds?.[0]?.id === "string" && snap.data.feeds[0].id.length > 0);
 
   const dev = await json("/api/device");
   check("GET /api/device -> 200 JSON", dev.status === 200, `got ${dev.status}`);
   check("device payload has numeric i", typeof dev.data?.i === "number" && Number.isFinite(dev.data.i));
   check("device payload has string t", typeof dev.data?.t === "string");
+
+  if (!TOKEN) {
+    const status = await json("/api/auth/status");
+    if (status.data?.setup) {
+      console.log("[skip] mutating checks need QUOTA_TOKEN after admin password is claimed");
+      console.log(`smoke: ${passed}/${done} checks passed`);
+      process.exit(0);
+    }
+  }
+
+  // Ingest only accepts manual feeds — create one for the write path.
+  const create = await json("/api/config", {
+    method: "POST",
+    body: {
+      label: "Smoke Manual",
+      short: "SMOKE",
+      unit: "min",
+      limits: { hour: 60, day: 600, week: 3000 },
+    },
+    headers: authHeaders,
+  });
+  const feedId =
+    create.status === 200
+      ? create.data?.feeds?.find((f) => f.short === "SMOKE")?.id
+      : undefined;
+  check("manual feed available for ingest", typeof feedId === "string" && feedId.length > 0, `create ${create.status}`);
 
   const ingest = await json("/api/ingest", {
     method: "POST",

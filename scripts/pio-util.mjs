@@ -58,13 +58,63 @@ export function findFactoryImage() {
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
-/** Builds the cyd environment; returns true on success. */
+/** Builds the cyd environment and merges firmware.factory.bin; returns true on success. */
 export function buildFirmware(pio) {
   const res = spawnSync(pio, ["run", "-e", "cyd", "-d", firmwareDir], {
     stdio: "inherit",
     env: pythonEnv(),
   });
-  return res.status === 0;
+  if (res.status !== 0) return false;
+  return mergeFactoryImage();
+}
+
+/**
+ * Merges bootloader + partitions + app into firmware.factory.bin (full-flash image).
+ * PlatformIO alone only emits the app slot binary.
+ */
+export function mergeFactoryImage() {
+  const buildDir = path.join(firmwareDir, ".pio", "build", "cyd");
+  const bootloader = path.join(buildDir, "bootloader.bin");
+  const partitions = path.join(buildDir, "partitions.bin");
+  const app = path.join(buildDir, "firmware.bin");
+  const out = path.join(buildDir, factoryBinName);
+  for (const file of [bootloader, partitions, app]) {
+    if (!existsSync(file)) {
+      console.error(`Missing build artifact for factory merge: ${file}`);
+      return false;
+    }
+  }
+  const esptool = findEsptool();
+  if (!esptool) {
+    console.error("esptool not found (need python -m esptool) to merge firmware.factory.bin");
+    return false;
+  }
+  const args = [
+    ...esptool.slice(1),
+    "--chip",
+    "esp32",
+    "merge_bin",
+    "-o",
+    out,
+    "--flash_mode",
+    "dio",
+    "--flash_freq",
+    "40m",
+    "--flash_size",
+    "4MB",
+    "0x1000",
+    bootloader,
+    "0x8000",
+    partitions,
+    "0x10000",
+    app,
+  ];
+  const merge = spawnSync(esptool[0], args, { stdio: "inherit", env: pythonEnv() });
+  if (merge.status !== 0) {
+    console.error("esptool merge_bin failed");
+    return false;
+  }
+  return existsSync(out);
 }
 
 /** Windows COM-port listing (best effort; other platforms return []). */

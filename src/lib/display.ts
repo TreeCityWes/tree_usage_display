@@ -1,5 +1,8 @@
 import type { DeviceWindow } from "@/lib/types";
 
+/** Matches firmware `MAX_FEEDS` — device roster truncates beyond this. */
+export const DEVICE_FEEDS_MAX = 8;
+
 /** Landscape roster geometry mirrored by drawRosterScreen in main.cpp. */
 export function meterColumn(windows: DeviceWindow[], index: number) {
   const onlyLong = windows.length === 1 && ["W", "M"].includes(windows[0].k);

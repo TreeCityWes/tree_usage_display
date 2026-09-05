@@ -1,3 +1,4 @@
+import { DEVICE_FEEDS_MAX } from "@/lib/display";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { resolveTheme, themeWireHex } from "@/lib/theme";
 import { WINDOW_KEYS, type AlertLevel, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
@@ -413,7 +414,7 @@ export function toDevicePayload(
     // 14 chars is what fits beside the clock in the firmware's 240px header.
     hdr: (store.title || DEFAULT_TITLE).slice(0, 14).toUpperCase(),
     a: alerts,
-    f: roster.slice(0, 8).map((f) => {
+    f: roster.slice(0, DEVICE_FEEDS_MAX).map((f) => {
       const usd = f.unit === "usd";
       // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
       const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";

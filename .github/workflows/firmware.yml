@@ -19,11 +19,11 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
       - name: Build firmware (cyd)
-        run: pio run -e cyd -d firmware
+        run: node scripts/firmware-bundle.mjs
       - name: Collect artifact
         run: |
           mkdir -p out
-          cp firmware/.pio/build/cyd/firmware.factory.bin out/
+          cp public/firmware/firmware.factory.bin out/
           sha256sum out/firmware.factory.bin > out/firmware.factory.bin.sha256
       - uses: actions/upload-artifact@v4
         with:

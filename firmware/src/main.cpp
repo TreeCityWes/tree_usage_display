@@ -174,6 +174,7 @@ void writePwm(uint8_t pin, uint32_t duty) {
 #endif
 }
 
+// Keep in lockstep with DEVICE_FEEDS_MAX in src/lib/display.ts.
 #define MAX_FEEDS 8
 #define MAX_ROWS 6      // feed rows that fit on the VIEW ALL screen
 #define CYCLE_MS 7000   // auto-rotate cadence

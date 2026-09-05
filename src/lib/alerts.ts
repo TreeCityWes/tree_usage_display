@@ -130,29 +130,43 @@ export function alertTransitions(
  * next run instead of silently burning the cooldown. Returns the messages it
  * tried to send, which is what the tests assert on.
  */
+/** Serialize notify+persist so collect and ingest don't double-fire webhooks. */
+let alertChain: Promise<unknown> = Promise.resolve();
+
+function enqueueAlerts<T>(task: () => Promise<T>): Promise<T> {
+  const run = alertChain.then(task, task);
+  alertChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export async function notifyAlerts(now = Date.now()): Promise<string[]> {
-  const url = await credential("WEBHOOK_URL");
-  const [store, configured] = await Promise.all([readStore(), configuredSources()]);
-  const { alerts, pending } = alertTransitions(store, now, Boolean(url), configured);
+  return enqueueAlerts(async () => {
+    const url = await credential("WEBHOOK_URL");
+    const [store, configured] = await Promise.all([readStore(), configuredSources()]);
+    const { alerts, pending } = alertTransitions(store, now, Boolean(url), configured);
 
-  const failed = new Set<string>();
-  if (url) {
-    await Promise.all(
-      pending.map(async ({ feedId, message }) => {
-        if (!(await sendWebhook(url, message))) failed.add(feedId);
-      }),
-    );
-  }
-
-  await writeStore((current) => {
-    const next: Record<string, FeedAlertState> = { ...alerts };
-    for (const feedId of failed) {
-      const prev = current.alerts?.[feedId];
-      if (prev) next[feedId] = prev;
-      else delete next[feedId];
+    const failed = new Set<string>();
+    if (url) {
+      await Promise.all(
+        pending.map(async ({ feedId, message }) => {
+          if (!(await sendWebhook(url, message))) failed.add(feedId);
+        }),
+      );
     }
-    return { ...current, alerts: next };
-  });
 
-  return pending.map(({ message }) => message);
+    await writeStore((current) => {
+      const next: Record<string, FeedAlertState> = { ...alerts };
+      for (const feedId of failed) {
+        const prev = current.alerts?.[feedId];
+        if (prev) next[feedId] = prev;
+        else delete next[feedId];
+      }
+      return { ...current, alerts: next };
+    });
+
+    return pending.map(({ message }) => message);
+  });
 }
