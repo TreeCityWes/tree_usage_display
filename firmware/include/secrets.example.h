@@ -46,7 +46,7 @@
 
 // --- Optional: LED + backlight overrides (defaults suit stock CYD boards) ---
 
-// Rear RGB status LED: crit feed = red, warn = amber, ok = off.
+// Rear RGB status LED: crit = red, warn = amber, ok/connected = blue.
 // #define STATUS_LED 0            // disable entirely
 // #define LED_R_PIN 4             // stock CYD wiring, active-low
 // #define LED_G_PIN 16

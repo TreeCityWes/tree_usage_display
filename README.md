@@ -6,9 +6,6 @@ An AI usage monitor for your desk: a little display that shows how much of your 
 
 It's a Next.js server that polls your own accounts on a schedule, plus firmware for a ~$10 ESP32 LCD panel that shows the result. There's also a web preview if you don't want to flash any hardware.
 
-![Photo placeholder: the display sitting on a desk](docs/photo-placeholder.png)
-![GIF placeholder: cycling through feeds](docs/demo-placeholder.gif)
-
 ## Hardware (optional)
 
 You don't need a physical display — `npm run dev` gives you the same view in a browser. If you want the desk gadget:
@@ -34,6 +31,8 @@ cd treecity-usage-monitor
 docker compose up -d       # binds 0.0.0.0:43127; state lives in the monitor-data volume
 ```
 
+Claude and Codex collectors read `~/.claude` / `~/.codex` on the host — they won't see those logins inside Docker unless you bind-mount the home dirs. API-key feeds (OpenAI, Kimi, Z.AI, Grok, Cursor cookie, Anthropic admin) work fine via `/config` or env.
+
 …or straight from the checkout:
 
 ```bash
@@ -54,7 +53,7 @@ npm run flash              # finds the image + port, walks you through the BOOT 
 
 **4. Point it at the server.** The freshly flashed display broadcasts a Wi-Fi network called **`USAGE-MONITOR-XXXX`**. Join it, and the captive portal that pops up asks for your Wi-Fi and the server's address — no code editing, no config files. Details in [firmware/README.md](firmware/README.md), including the developer path (PlatformIO, `secrets.h` pre-seeding, OTA uploads).
 
-With the server running and a feed configured, `npm run smoke` checks the API surface end to end (`SMOKE_BASE`/`QUOTA_TOKEN` env vars adjust the target).
+With the server running and a feed configured, `npm run smoke` checks the API surface end to end (`SMOKE_BASE` adjusts the target). After the admin password is claimed, mutating smoke checks need `QUOTA_TOKEN` set (sent as `X-Quota-Token`) — a session cookie alone isn't available to the script.
 
 **Controls on the device:** short-press BOOT to cycle screens — the **SUBSCRIPTION** page (plan meters), the **API** page (pay-per-use spend), then one detail screen per feed; hold BOOT for about a second to toggle auto-rotate. When only one page has feeds the split disappears and you get a single roster.
 
