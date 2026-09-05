@@ -15,7 +15,7 @@ import {
   findEsptool,
   findFactoryImage,
   findPio,
-  listWindowsComPorts,
+  listSerialPorts,
   pythonEnv,
 } from "./pio-util.mjs";
 
@@ -65,15 +65,16 @@ if (!esptool) {
 // 3. The serial port.
 let port = arg("--port");
 if (!port) {
-  const ports = listWindowsComPorts();
-  const usbSerial = ports.filter((p) => /CH340|CP210|USB/i.test(p.name ?? ""));
+  const ports = listSerialPorts();
+  // Windows names mention the chip; Linux nodes are already ttyUSB*/ttyACM*.
+  const usbSerial = ports.filter((p) => /CH340|CP210|USB|ACM/i.test(p.name ?? ""));
   if (usbSerial.length === 1) {
     port = usbSerial[0].id;
     console.log(`Using serial port ${port} (${usbSerial[0].name}).`);
   } else if (ports.length > 0) {
     console.log("Serial ports found:");
     for (const p of ports) console.log(`  ${p.id}  ${p.name}`);
-    console.log("Letting esptool probe them; pass --port COMx to pick one explicitly.");
+    console.log("Letting esptool probe them; pass --port to pick one explicitly.");
   } else {
     console.log("No serial port picked — esptool will probe. Pass --port if it guesses wrong.");
   }
