@@ -118,7 +118,24 @@ describe("admin auth", () => {
     expect(res.status).toBe(400);
   });
 
-  it("marks the cookie Secure when the request arrived over https", async () => {
+  it("marks the cookie Secure when the request URL is https", async () => {
+    const { POST } = await importSetup();
+    const res = await POST(
+      jsonPost("https://localhost/api/auth/setup", { password: "hunter2hunter2" }),
+    );
+    expect(res.headers.get("set-cookie")).toContain("; Secure");
+  });
+
+  it("ignores forged x-forwarded-proto unless TRUST_PROXY is set", async () => {
+    const { POST } = await importSetup();
+    const forged = await POST(
+      jsonPost(SETUP_URL, { password: "hunter2hunter2" }, { "x-forwarded-proto": "https" }),
+    );
+    expect(forged.headers.get("set-cookie")).not.toContain("Secure");
+  });
+
+  it("trusts x-forwarded-proto for Secure cookies when TRUST_PROXY is set", async () => {
+    process.env.TRUST_PROXY = "1";
     const { POST } = await importSetup();
     const res = await POST(
       jsonPost(SETUP_URL, { password: "hunter2hunter2" }, { "x-forwarded-proto": "https" }),

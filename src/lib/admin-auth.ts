@@ -174,7 +174,20 @@ export function destroySession(request: Request): void {
 }
 
 function wantsSecure(request: Request): boolean {
-  return request.headers.get("x-forwarded-proto") === "https";
+  // Direct HTTPS (TLS terminated on this process) — the request URL scheme
+  // cannot be spoofed by a client header.
+  try {
+    if (new URL(request.url).protocol === "https:") return true;
+  } catch {
+    // ignore malformed URL
+  }
+  // Behind a reverse proxy: only trust X-Forwarded-Proto when TRUST_PROXY is
+  // set, matching clientIp — otherwise an attacker on plain HTTP can forge
+  // the header and force a Secure cookie that their own browser then drops.
+  if (process.env.TRUST_PROXY) {
+    return request.headers.get("x-forwarded-proto") === "https";
+  }
+  return false;
 }
 
 export function sessionCookieHeader(request: Request, id: string): string {

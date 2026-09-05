@@ -1,6 +1,6 @@
 // Shared helpers for the firmware scripts. Plain Node, no dependencies.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,4 +92,24 @@ export function listWindowsComPorts() {
   } catch {
     return [];
   }
+}
+
+/** Linux USB-serial devices under /dev/ttyUSB* and /dev/ttyACM*. */
+export function listLinuxSerialPorts() {
+  if (process.platform !== "linux") return [];
+  try {
+    return readdirSync("/dev")
+      .filter((name) => name.startsWith("ttyUSB") || name.startsWith("ttyACM"))
+      .sort()
+      .map((name) => ({ id: `/dev/${name}`, name }));
+  } catch {
+    return [];
+  }
+}
+
+/** Platform serial-port listing used by the flash script. */
+export function listSerialPorts() {
+  if (process.platform === "win32") return listWindowsComPorts();
+  if (process.platform === "linux") return listLinuxSerialPorts();
+  return [];
 }
