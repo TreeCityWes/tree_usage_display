@@ -110,6 +110,14 @@ describe("admin auth", () => {
     expect(body.authed).toBe(true);
   });
 
+  it("login rejects an oversize password with 400 before verifying", async () => {
+    await claimPassword();
+    const { POST: login } = await importLogin();
+    const { PASSWORD_MAX } = await importLib();
+    const res = await login(jsonPost(LOGIN_URL, { password: "x".repeat(PASSWORD_MAX + 1) }));
+    expect(res.status).toBe(400);
+  });
+
   it("marks the cookie Secure when the request arrived over https", async () => {
     const { POST } = await importSetup();
     const res = await POST(

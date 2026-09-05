@@ -17,7 +17,7 @@ import { readGuard, tokenMatches } from "@/lib/auth";
 
 export const SESSION_COOKIE = "monitor_session";
 export const PASSWORD_MIN = 8;
-const PASSWORD_MAX = 256;
+export const PASSWORD_MAX = 256;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // 2^15 doubles the pre-bump work factor while keeping a login well under a
 // second on small boxes. Params are stored per-hash, so records written with

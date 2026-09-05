@@ -32,7 +32,8 @@ export async function collectGrok(): Promise<AdapterResult> {
   const { readStore } = await import("@/lib/store");
   const store = await readStore();
   // The week "limit" doubles as the balance reference: bar fill = how far below it you've drained.
-  const cap = store.feeds.find((feed) => feed.id === "grok")?.limits.week ?? 80;
+  // Match on source, not id — a restored provider feed may carry a different id.
+  const cap = store.feeds.find((feed) => feed.source === "grok")?.limits.week ?? 80;
   return {
     feedId: "grok",
     windows: {

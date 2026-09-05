@@ -1,7 +1,14 @@
+import { configuredSources } from "@/lib/collectors/configured";
 import { buildSnapshots } from "@/lib/quotas";
 import { credential } from "@/lib/secrets";
 import { readStore, writeStore } from "@/lib/store";
-import { WINDOW_KEYS, type FeedAlertState, type FeedSnapshot, type Store } from "@/lib/types";
+import {
+  WINDOW_KEYS,
+  type FeedAlertState,
+  type FeedSnapshot,
+  type FeedSource,
+  type Store,
+} from "@/lib/types";
 
 /**
  * Webhook alerts on level transitions. Server-only, and deliberately best-effort:
@@ -77,21 +84,23 @@ export type PendingAlert = { feedId: string; message: string };
  * hourly cooldown throttles repeat crit alerts only — a recovery is the all-clear
  * and always goes out on the transition. With no webhook configured the levels are
  * still tracked, but the cooldown is left alone so adding a URL later does not
- * start out throttled.
+ * start out throttled. Unconfigured collector feeds are skipped the same way as
+ * ghosts — they must not fire webhooks on stale seeded zeros.
  */
 export function alertTransitions(
   store: Store,
   now: number,
   canSend = true,
+  configured?: Set<FeedSource>,
 ): { alerts: Store["alerts"]; pending: PendingAlert[] } {
-  const { feeds } = buildSnapshots(store, now);
+  const { feeds } = buildSnapshots(store, now, configured);
   const previous = store.alerts ?? {};
   const alerts: Record<string, FeedAlertState> = {};
   const pending: PendingAlert[] = [];
 
   for (const feed of feeds) {
-    // Ghosts are not a quota you can hit, and a disabled feed keeps whatever it had.
-    if (!feed.enabled || feed.ghost) {
+    // Ghosts / disabled / unconfigured collectors are not a quota you can hit.
+    if (!feed.enabled || feed.ghost || !feed.configured) {
       const kept = previous[feed.id];
       if (kept) alerts[feed.id] = kept;
       continue;
@@ -123,8 +132,8 @@ export function alertTransitions(
  */
 export async function notifyAlerts(now = Date.now()): Promise<string[]> {
   const url = await credential("WEBHOOK_URL");
-  const store = await readStore();
-  const { alerts, pending } = alertTransitions(store, now, Boolean(url));
+  const [store, configured] = await Promise.all([readStore(), configuredSources()]);
+  const { alerts, pending } = alertTransitions(store, now, Boolean(url), configured);
 
   const failed = new Set<string>();
   if (url) {

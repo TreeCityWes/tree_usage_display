@@ -59,6 +59,8 @@ describe("notifyAlerts", () => {
     storeDir = await mkdtemp(path.join(os.tmpdir(), "alerts-test-"));
     process.env.STORE_DIR = storeDir;
     process.env.WEBHOOK_URL = "https://discord.com/api/webhooks/1/token";
+    // Claude is a collector source — mark it configured so notifyAlerts can fire.
+    process.env.CLAUDE_USAGE = "1";
     posts = [];
     vi.resetModules();
     vi.stubGlobal(
@@ -76,6 +78,7 @@ describe("notifyAlerts", () => {
 
   afterEach(async () => {
     delete process.env.STORE_DIR;
+    delete process.env.CLAUDE_USAGE;
     if (originalUrl === undefined) delete process.env.WEBHOOK_URL;
     else process.env.WEBHOOK_URL = originalUrl;
     vi.unstubAllGlobals();
@@ -226,6 +229,14 @@ describe("notifyAlerts", () => {
       ...store,
       feeds: [{ ...feed, enabled: false }],
     }));
+    expect(await notifyAlerts(Date.now())).toEqual([]);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("skips unconfigured collector feeds", async () => {
+    delete process.env.CLAUDE_USAGE;
+    const { notifyAlerts } = await import("@/lib/alerts");
+    await seed(95);
     expect(await notifyAlerts(Date.now())).toEqual([]);
     expect(posts).toHaveLength(0);
   });

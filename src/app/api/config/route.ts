@@ -165,7 +165,6 @@ export async function PATCH(request: Request) {
   }
 
   const patches = Array.isArray(body.feeds) ? (body.feeds as FeedPatch[]) : [];
-  const unknownIds: string[] = [];
 
   let quiet: QuietHours | null | undefined;
   if (body.quiet !== undefined) {
@@ -181,11 +180,26 @@ export async function PATCH(request: Request) {
 
   // Thresholds are validated against the stored feed inside the store mutex —
   // a throw aborts before anything persists, so a bad number cannot land a
-  // half-applied patch even under concurrent writes.
+  // half-applied patch even under concurrent writes. Unknown ids fail the
+  // same way: validate every patch id before mutating so a 404 never leaves
+  // a partial write on disk.
   class InvalidThresholds extends Error {}
+  class UnknownFeeds extends Error {
+    constructor(readonly ids: string[]) {
+      super(ids.join(", "));
+    }
+  }
   let store: Store;
   try {
     store = await writeStore((current) => {
+      if (patches.length > 0) {
+        const known = new Set(current.feeds.map((feed) => feed.id));
+        const unknownIds = patches
+          .map((patch) => (typeof patch?.id === "string" ? patch.id.trim() : ""))
+          .filter((id) => id && !known.has(id));
+        if (unknownIds.length > 0) throw new UnknownFeeds(unknownIds);
+      }
+
       const next = { ...current };
 
       if (typeof body.title === "string") {
@@ -219,10 +233,7 @@ export async function PATCH(request: Request) {
         for (const patch of patches) {
           const id = typeof patch?.id === "string" ? patch.id.trim() : "";
           const idx = id ? feeds.findIndex((feed) => feed.id === id) : -1;
-          if (idx < 0) {
-            if (id) unknownIds.push(id);
-            continue;
-          }
+          if (idx < 0) continue;
           const prev = feeds[idx];
           const thresholds = parseThresholds(patch, prev);
           if (thresholds === "invalid") throw new InvalidThresholds(id);
@@ -253,14 +264,13 @@ export async function PATCH(request: Request) {
         { status: 400 },
       );
     }
+    if (err instanceof UnknownFeeds) {
+      return NextResponse.json(
+        { error: `Unknown feed id(s): ${err.ids.join(", ")}` },
+        { status: 404 },
+      );
+    }
     throw err;
-  }
-
-  if (unknownIds.length > 0) {
-    return NextResponse.json(
-      { error: `Unknown feed id(s): ${unknownIds.join(", ")}` },
-      { status: 404 },
-    );
   }
 
   return NextResponse.json(await configPayload(store));

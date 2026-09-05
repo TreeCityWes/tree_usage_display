@@ -102,18 +102,46 @@ describe("secrets", () => {
     await expect(readSecrets()).resolves.toEqual({});
   });
 
-  it("only reports CLAUDE_USAGE as set when the resolved value is exactly \"1\"", async () => {
+  it("only reports CLAUDE_USAGE as set when the resolved value is a truthy flag", async () => {
     const { secretStatuses } = await importSecrets();
     const originalFlag = process.env.CLAUDE_USAGE;
     try {
-      process.env.CLAUDE_USAGE = "yes"; // env bypasses write-time normalization
+      process.env.CLAUDE_USAGE = "maybe";
       expect((await secretStatuses()).CLAUDE_USAGE.set).toBe(false);
+      process.env.CLAUDE_USAGE = "yes"; // same normalization as writeSecrets / credential
+      expect((await secretStatuses()).CLAUDE_USAGE.set).toBe(true);
       process.env.CLAUDE_USAGE = "1";
       expect((await secretStatuses()).CLAUDE_USAGE.set).toBe(true);
     } finally {
       if (originalFlag === undefined) delete process.env.CLAUDE_USAGE;
       else process.env.CLAUDE_USAGE = originalFlag;
     }
+  });
+
+  it("credential normalizes env flag values the same way writeSecrets does", async () => {
+    const { credential } = await importSecrets();
+    const originalFlag = process.env.CLAUDE_USAGE;
+    try {
+      process.env.CLAUDE_USAGE = "YES";
+      await expect(credential("CLAUDE_USAGE")).resolves.toBe("1");
+      process.env.CLAUDE_USAGE = "nope";
+      await expect(credential("CLAUDE_USAGE")).resolves.toBeUndefined();
+    } finally {
+      if (originalFlag === undefined) delete process.env.CLAUDE_USAGE;
+      else process.env.CLAUDE_USAGE = originalFlag;
+    }
+  });
+
+  it("serializes concurrent writeSecrets so patches are not lost", async () => {
+    const { readSecrets, writeSecrets } = await importSecrets();
+    await Promise.all([
+      writeSecrets({ ZAI_API_KEY: "zai-one" }),
+      writeSecrets({ CURSOR_COOKIE: "cursor-two" }),
+    ]);
+    await expect(readSecrets()).resolves.toEqual({
+      ZAI_API_KEY: "zai-one",
+      CURSOR_COOKIE: "cursor-two",
+    });
   });
 
   it("reports masked status per field and never the raw value", async () => {

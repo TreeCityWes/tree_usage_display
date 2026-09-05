@@ -43,7 +43,8 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
   const kimiKey = await kimiCodeCandidate();
   if (kimiKey && isKimiCodeKey(kimiKey)) out.add("kimi");
   if (await kimiPlatformKey()) out.add("kimi-api");
-  if (await credential("ZAI_API_KEY")) out.add("zai");
+  // Same key resolution as collectZai — either name turns the feed on.
+  if ((await credential("ZAI_API_KEY")) || (await credential("GLM_API_KEY"))) out.add("zai");
   if ((await credential("XAI_MANAGEMENT_KEY")) && (await credential("XAI_TEAM_ID"))) out.add("grok");
   if (await credential("CURSOR_COOKIE")) out.add("cursor");
   return out;

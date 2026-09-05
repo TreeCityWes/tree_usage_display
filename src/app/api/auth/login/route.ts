@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  PASSWORD_MAX,
   clearLoginFailures,
   clientIp,
   createSession,
@@ -32,6 +33,14 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
   const password = typeof body?.password === "string" ? body.password : "";
+
+  // Reject oversize before scrypt so a huge body cannot burn CPU as a DoS.
+  if (password.length > PASSWORD_MAX) {
+    return NextResponse.json(
+      { error: `Password must be at most ${PASSWORD_MAX} characters.` },
+      { status: 400 },
+    );
+  }
 
   if (!password || !(await verifyPassword(password))) {
     recordLoginFailure(ip);

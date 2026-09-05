@@ -145,6 +145,18 @@ async function persist(secrets: SecretRecord) {
   await rename(tmpPath, secretsPath());
 }
 
+/** Serialize writes like writeStore so concurrent patches cannot clobber each other. */
+let chain = Promise.resolve();
+
+function enqueue<T>(op: () => Promise<T>): Promise<T> {
+  const result = chain.then(op, op);
+  chain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 /**
  * Flag keys are opt-ins, not credentials — the collector only honors the
  * literal "1". Common truthy spellings normalize to it; anything else is off.
@@ -158,22 +170,31 @@ function normalizeSecretValue(key: string, trimmed: string): string {
  * Merges a patch into secrets.json. An empty (or whitespace) value deletes the key.
  * Unknown names are rejected by the caller; they are ignored here as a second guard.
  */
-export async function writeSecrets(patch: Record<string, string>): Promise<SecretRecord> {
-  const current = await readSecrets();
-  for (const [key, value] of Object.entries(patch)) {
-    if (!isSecretName(key)) continue;
-    const trimmed = normalizeSecretValue(key, typeof value === "string" ? value.trim() : "");
-    if (trimmed) current[key] = trimmed;
-    else delete current[key];
-  }
-  await persist(current);
-  return current;
+export function writeSecrets(patch: Record<string, string>): Promise<SecretRecord> {
+  return enqueue(async () => {
+    const current = await readSecrets();
+    for (const [key, value] of Object.entries(patch)) {
+      if (!isSecretName(key)) continue;
+      const trimmed = normalizeSecretValue(key, typeof value === "string" ? value.trim() : "");
+      if (trimmed) current[key] = trimmed;
+      else delete current[key];
+    }
+    await persist(current);
+    return current;
+  });
 }
 
 /** Resolves a credential: process.env first, then secrets.json. */
 export async function credential(name: string): Promise<string | undefined> {
   const fromEnv = process.env[name]?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) {
+    // Env flags skip writeSecrets normalization — apply the same truthy → "1" here.
+    if (isFlagSecret(name)) {
+      const normalized = normalizeSecretValue(name, fromEnv);
+      return normalized || undefined;
+    }
+    return fromEnv;
+  }
   const stored = (await readSecrets())[name]?.trim();
   return stored ? stored : undefined;
 }
@@ -184,9 +205,11 @@ export async function secretStatuses(): Promise<Record<string, SecretStatus>> {
   const out: Record<string, SecretStatus> = {};
   for (const key of SECRET_KEYS) {
     const fromEnv = process.env[key]?.trim();
-    const value = fromEnv || stored[key];
-    // The flag reads "set" only when it would actually turn the collector on.
-    const set = isFlagSecret(key) ? value === "1" : Boolean(value);
+    const raw = fromEnv || stored[key];
+    // Flags: same truthy normalization as credential()/writeSecrets so the UI
+    // matches whether the collector would actually turn on.
+    const value = raw && isFlagSecret(key) ? normalizeSecretValue(key, raw) || undefined : raw;
+    const set = Boolean(value);
     out[key] = {
       set,
       hint: value ? maskSecret(value) : "",

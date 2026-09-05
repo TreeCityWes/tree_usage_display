@@ -26,9 +26,15 @@ export async function POST(request: Request) {
   }
 
   let found = false;
+  let notManual = false;
   const store = await writeStore((current) => {
     const feed = current.feeds.find((f) => f.id === feedId);
     if (!feed) return current;
+    // Collectors own their meters — /api/ingest is only for manual/custom feeds.
+    if ((feed.source ?? "manual") !== "manual") {
+      notManual = true;
+      return current;
+    }
     found = true;
     const prev = current.state[feedId] ?? { windows: emptyWindows(Date.now()) };
     return {
@@ -36,6 +42,13 @@ export async function POST(request: Request) {
       state: { ...current.state, [feedId]: ingestUsage(prev, amount) },
     };
   });
+
+  if (notManual) {
+    return NextResponse.json(
+      { error: "Only manual feeds accept ingest; collector feeds are updated by their adapters." },
+      { status: 400 },
+    );
+  }
 
   if (!found) {
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });

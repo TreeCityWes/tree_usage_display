@@ -152,18 +152,28 @@ describe("/api/config", () => {
 
   it("a disabled feed leaves the device payload and the alert count", async () => {
     const { PATCH } = await importRoute();
-    const { readStore } = await import("../src/lib/store");
+    const { readStore, writeStore } = await import("../src/lib/store");
     const { toDevicePayload, toSnapshot } = await import("../src/lib/quotas");
-    const { POST: ingest } = await import("../src/app/api/ingest/route");
 
     await PATCH(patch({ feeds: [{ id: "claude", enabled: false }] }));
-    await ingest(
-      new Request("http://localhost/api/ingest", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...AUTH },
-        body: JSON.stringify({ feedId: "claude", amount: 95 }),
-      }),
-    );
+    // Seed usage directly — /api/ingest rejects collector feeds.
+    await writeStore((store) => {
+      const now = Date.now();
+      return {
+        ...store,
+        state: {
+          ...store.state,
+          claude: {
+            windows: {
+              hour: { used: 95, startedAt: now, resetAt: now + 3_600_000, code: "5H" },
+              day: { used: 0, startedAt: now },
+              week: { used: 0, startedAt: now },
+            },
+            metered: ["hour" as const],
+          },
+        },
+      };
+    });
 
     const now = Date.now();
     const store = await readStore();
@@ -301,10 +311,16 @@ describe("/api/config", () => {
     expect((await DELETE(del("build-minutes", { "x-quota-token": "secret-token" }))).status).toBe(200);
   });
 
-  it("PATCH rejects an unknown feed id with 404", async () => {
-    const { PATCH } = await importRoute();
-    const res = await PATCH(patch({ feeds: [{ id: "nope", label: "X" }] }));
+  it("PATCH rejects an unknown feed id with 404 and writes nothing", async () => {
+    const { GET, PATCH } = await importRoute();
+    const before = (await (await GET(get())).json()) as ConfigResponse;
+    const res = await PATCH(
+      patch({ title: "should-not-land", feeds: [{ id: "nope", label: "X" }, { id: "claude", label: "Renamed" }] }),
+    );
     expect(res.status).toBe(404);
+    const after = (await (await GET(get())).json()) as ConfigResponse;
+    expect(after.title).toBe(before.title);
+    expect(after.feeds.find((feed) => feed.id === "claude")?.label).toBe("Claude");
   });
 
   it("PATCH honors QUOTA_TOKEN via the X-Quota-Token header", async () => {

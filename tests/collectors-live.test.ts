@@ -13,6 +13,8 @@ const KEY_ENVS = [
   "MOONSHOT_PLATFORM_KEY",
   "XAI_MANAGEMENT_KEY",
   "XAI_TEAM_ID",
+  "GLM_API_KEY",
+  "ZAI_API_KEY",
 ];
 
 type FetchCall = { url: string; init: RequestInit | undefined };
@@ -57,24 +59,38 @@ describe("live collectors", () => {
     await rm(storeDir, { recursive: true, force: true });
   });
 
-  it("configuredSources counts CLAUDE_USAGE only when it is exactly \"1\"", async () => {
+  it("configuredSources counts CLAUDE_USAGE truthy spellings the same as writeSecrets", async () => {
     for (const name of ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE"]) vi.stubEnv(name, "");
     const { configuredSources } = await import("@/lib/collectors/configured");
 
-    vi.stubEnv("CLAUDE_USAGE", "yes"); // truthy but not the opt-in literal
+    vi.stubEnv("CLAUDE_USAGE", "maybe");
     expect((await configuredSources()).has("claude")).toBe(false);
 
-    vi.stubEnv("CLAUDE_USAGE", "1");
-    expect((await configuredSources()).has("claude")).toBe(true);
+    for (const truthy of ["1", "true", "YES", "on"]) {
+      vi.stubEnv("CLAUDE_USAGE", truthy);
+      expect((await configuredSources()).has("claude")).toBe(true);
+    }
   });
 
-  it("configuredSources counts CODEX_USAGE only when it is exactly \"1\"", async () => {
+  it("configuredSources counts CODEX_USAGE truthy spellings the same as writeSecrets", async () => {
     for (const name of ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE", "CLAUDE_USAGE"]) vi.stubEnv(name, "");
     const { configuredSources } = await import("@/lib/collectors/configured");
-    vi.stubEnv("CODEX_USAGE", "true");
+    vi.stubEnv("CODEX_USAGE", "maybe");
     expect((await configuredSources()).has("codex")).toBe(false);
+    vi.stubEnv("CODEX_USAGE", "true");
+    expect((await configuredSources()).has("codex")).toBe(true);
     vi.stubEnv("CODEX_USAGE", "1");
     expect((await configuredSources()).has("codex")).toBe(true);
+  });
+
+  it("configuredSources treats GLM_API_KEY as a Z.ai credential", async () => {
+    for (const name of ["OPENAI_ADMIN_KEY", "ZAI_API_KEY", "CURSOR_COOKIE", "CLAUDE_USAGE", "CODEX_USAGE"]) {
+      vi.stubEnv(name, "");
+    }
+    const { configuredSources } = await import("@/lib/collectors/configured");
+    expect((await configuredSources()).has("zai")).toBe(false);
+    vi.stubEnv("GLM_API_KEY", "glm-test-key");
+    expect((await configuredSources()).has("zai")).toBe(true);
   });
 
   it("collectCodex reads the local login and maps the plan windows", async () => {
