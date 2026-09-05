@@ -1,6 +1,6 @@
 "use client";
 
-import { clamp } from "@/lib/quotas";
+import { clamp } from "@/lib/utils";
 import { themeFromWire, type ThemeSpec } from "@/lib/theme";
 import { checkedLabel, meterColumn, resetDuration } from "@/lib/display";
 import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
@@ -105,7 +105,7 @@ function FeedRow({ feed, spec }: { feed: DeviceFeed; spec: ThemeSpec }) {
   const muted = ghost || feed.st === 1;
   const color = muted ? spec.dim : levelColor(spec, feed.lv);
   return (
-    <div className="px-1" style={{ height: 42, opacity: ghost ? 0.75 : 1 }}>
+    <div className="px-1" style={{ height: 42 }}>
       <div className="flex items-baseline justify-between">
         <span
           className="font-[family-name:var(--font-chakra)] text-[12px] leading-none tracking-wider"
@@ -146,7 +146,7 @@ function WideFeedRow({ feed, spec, y }: { feed: DeviceFeed; spec: ThemeSpec; y: 
   const muted = ghost || feed.st === 1;
   const wins = pickWindows(feed);
   return (
-    <div className="absolute" style={{ top: y, left: 0, height: 28, width: 320, opacity: ghost ? 0.75 : 1 }}>
+    <div className="absolute" style={{ top: y, left: 0, height: 28, width: 320 }}>
       <span
         className="absolute font-[family-name:var(--font-chakra)] text-[12px] leading-none tracking-wider"
         style={{ left: 4, top: 3, color: muted ? spec.dim : spec.text }}
@@ -407,6 +407,18 @@ export function LcdScreen({
           </div>
           <p className="mt-3 text-[11px] leading-4" style={{ color: spec.dim }}>
             No snapshot from /api/device. Check the companion server, then wait for the next poll.
+          </p>
+        </div>
+      ) : roster.length === 0 && status === "loading" ? (
+        <div
+          className="flex flex-col items-center justify-center px-6 text-center"
+          style={{ height: scrH - 23 - 24 }}
+        >
+          <div className="font-[family-name:var(--font-chakra)] text-[16px] tracking-[0.28em]" style={{ color: spec.warn }}>
+            SYNCING
+          </div>
+          <p className="mt-3 text-[11px] leading-4" style={{ color: spec.dim }}>
+            Waiting for the first snapshot from the companion server.
           </p>
         </div>
       ) : roster.length === 0 ? (

@@ -4,7 +4,6 @@ import {
   alertLevel,
   applyBurn,
   buildSnapshots,
-  clamp,
   ingestUsage,
   rolloverWindows,
   slugify,
@@ -13,6 +12,7 @@ import {
   toSnapshot,
   uniqueId,
 } from "@/lib/quotas";
+import { clamp } from "@/lib/utils";
 import {
   WINDOW_KEYS,
   type FeedConfig,

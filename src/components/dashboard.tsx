@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DeviceBezel } from "@/components/device-bezel";
 import { deviceScreenCount } from "@/components/lcd-screen";
 import { SiteNav } from "@/components/site-nav";
-import { clamp } from "@/lib/quotas";
+import { clamp } from "@/lib/utils";
 import { DisplayThemeProvider, displayPalette, useDisplayPalette } from "@/components/display-theme";
 import { checkedLabel } from "@/lib/display";
 import type { CollectorStatus, FeedSnapshot, SnapshotPayload, WindowKey } from "@/lib/types";
@@ -309,6 +309,8 @@ export function Dashboard() {
 
         {error && (
           <p
+            role="alert"
+            aria-live="polite"
             className="rounded-sm px-3 py-2 text-[12px]"
             style={{ ...panelStyle(phosphor), color: phosphor.crit, borderColor: `${phosphor.crit}55` }}
           >

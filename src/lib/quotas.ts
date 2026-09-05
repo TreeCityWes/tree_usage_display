@@ -1,6 +1,7 @@
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { resolveTheme, themeWireHex } from "@/lib/theme";
 import { WINDOW_KEYS, type AlertLevel, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
+import { clamp } from "@/lib/utils";
 
 export const WINDOW_MS: Record<WindowKey, number> = {
   hour: 60 * 60 * 1000,
@@ -24,10 +25,6 @@ export const STALE_FEED_MS = 10 * 60 * 1000;
 export const SAMPLE_LIMIT = 12;
 /** Shorter spans than this are noise, not a trend. */
 export const ETA_MIN_SPAN_MS = 10 * 60 * 1000;
-
-export function clamp(n: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, n));
-}
 
 export function alertLevel(pct: number, warnAt = DEFAULT_WARN_AT, critAt = DEFAULT_CRIT_AT): AlertLevel {
   if (pct >= critAt) return "crit";

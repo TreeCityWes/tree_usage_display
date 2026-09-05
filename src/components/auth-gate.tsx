@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { phosphor } from "@/lib/theme";
 
 /**
@@ -56,6 +56,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const errorId = useId();
 
   const refresh = useCallback(async () => {
     try {
@@ -123,6 +124,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   const isSetup = state === "setup";
+  const invalid = Boolean(error);
+  const describedBy = invalid ? errorId : undefined;
 
   return (
     <Frame
@@ -140,29 +143,47 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           void submit(isSetup ? "setup" : "login");
         }}
       >
-        <input
-          type="password"
-          autoFocus
-          autoComplete={isSetup ? "new-password" : "current-password"}
-          placeholder="PASSWORD"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="w-full rounded-sm px-3 py-2 font-mono text-sm tracking-widest outline-none focus:ring-1 focus:ring-[#36ff9a]"
-          style={fieldStyle()}
-        />
-        {isSetup && (
+        <div>
+          <label className="sr-only" htmlFor="auth-password">
+            {isSetup ? "New password" : "Password"}
+          </label>
           <input
+            id="auth-password"
             type="password"
-            autoComplete="new-password"
-            placeholder="CONFIRM PASSWORD"
-            value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
+            autoFocus
+            autoComplete={isSetup ? "new-password" : "current-password"}
+            placeholder="PASSWORD"
+            aria-label={isSetup ? "New password" : "Password"}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
             className="w-full rounded-sm px-3 py-2 font-mono text-sm tracking-widest outline-none focus:ring-1 focus:ring-[#36ff9a]"
             style={fieldStyle()}
           />
+        </div>
+        {isSetup && (
+          <div>
+            <label className="sr-only" htmlFor="auth-confirm">
+              Confirm password
+            </label>
+            <input
+              id="auth-confirm"
+              type="password"
+              autoComplete="new-password"
+              placeholder="CONFIRM PASSWORD"
+              aria-label="Confirm password"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              value={confirm}
+              onChange={(event) => setConfirm(event.target.value)}
+              className="w-full rounded-sm px-3 py-2 font-mono text-sm tracking-widest outline-none focus:ring-1 focus:ring-[#36ff9a]"
+              style={fieldStyle()}
+            />
+          </div>
         )}
         {error && (
-          <p className="text-xs" style={{ color: phosphor.crit }}>
+          <p id={errorId} role="alert" className="text-xs" style={{ color: phosphor.crit }}>
             {error}
           </p>
         )}
