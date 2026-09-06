@@ -56,3 +56,7 @@ firmware/flash.log
 
 # agent scratch
 /agent-tools/
+/.work/
+/.venv/
+/artifacts/
+/backups/

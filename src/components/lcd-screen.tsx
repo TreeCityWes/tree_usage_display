@@ -1,5 +1,6 @@
 "use client";
 
+import { ServerClock } from "@/components/server-clock";
 import { clamp } from "@/lib/utils";
 import { themeFromWire, type ThemeSpec } from "@/lib/theme";
 import { checkedLabel, meterColumn, resetDuration } from "@/lib/display";
@@ -393,7 +394,7 @@ export function LcdScreen({
         <span className="font-[family-name:var(--font-chakra)]" style={{ color: spec.glow }}>
           {payload?.hdr || "USAGE MONITOR"}
         </span>
-        <span style={{ color: spec.text }}>{payload?.t ?? "--:--:--"}</span>
+        <ServerClock time={payload?.t} color={spec.text} />
       </header>
       <div className="h-px" style={{ background: spec.line }} />
 

@@ -17,12 +17,12 @@ describe("display protocol", () => {
     expect(themeFromWire("broken").bg).toBe(THEME_PRESETS[0].bg);
   });
 
-  it("aligns a solitary weekly/monthly meter with the long window of a pair", () => {
-    const right = meterColumn([win("5H"), win("W")], 1);
-    expect(meterColumn([win("W")], 0)).toEqual(right);
-    expect(meterColumn([win("M")], 0)).toEqual(right);
-    expect(right).toEqual({ left: 226, width: 90 });
-    expect(meterColumn([win("BAL")], 0)).toEqual({ left: 128, width: 188 });
+  it("uses the full meter area for one tracker and splits it for a pair", () => {
+    for (const code of ["W", "M", "5H", "BAL"]) {
+      expect(meterColumn([win(code)], 0)).toEqual({ left: 128, width: 188 });
+    }
+    expect(meterColumn([win("5H"), win("W")], 0)).toEqual({ left: 128, width: 90 });
+    expect(meterColumn([win("5H"), win("W")], 1)).toEqual({ left: 226, width: 90 });
   });
 
   it("ages the last successful result even when a later collection ran", () => {

@@ -1,4 +1,8 @@
 #include <Arduino.h>
+#include <esp_timer.h>
+#include "display_clock.h"
+#include "touch_navigation.h"
+#include <XPT2046_Touchscreen.h>
 #include <math.h>
 #include <WiFi.h>
 #include <esp_arduino_version.h>
@@ -113,6 +117,14 @@ using NetworkClientSecure = WiFiClientSecure;
 #define SCREEN_ROT 0
 #endif
 
+// Touch uses its own SPI peripheral; TFT_eSPI retains the default VSPI bus.
+// Stock CYD XPT2046 wiring, independent of display rotation (tap anywhere).
+SPIClass touchSpi(HSPI);
+XPT2046_Touchscreen touchPanel(33);
+TouchPress touchPress;
+uint32_t lastTouchMs = 0;
+constexpr uint8_t TOUCH_IRQ_PIN = 36;
+
 #define C565(r, g, b) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
 
 // Runtime palette, one C565 slot per role. The server can repaint every screen
@@ -225,6 +237,8 @@ int apiCount = 0;   // feeds tagged pg:"A"
 int pageCount = 1;  // 2 when both pages have feeds; 1 collapses to a single roster
 int alerts = 0;
 char clockStr[12] = "--:--:--";
+DisplayClock displayClock;
+uint64_t clockTickMs = 0;
 // Display title, pushed by the server (`hdr` in the device payload) so users
 // can rebrand from the config page without reflashing.
 char hdrTitle[16] = "USAGE MONITOR";
@@ -427,9 +441,8 @@ void applyStatusLed() {
 #endif
 }
 
-// All channels dark for the duration of a poll; applyStatusLed() (or the
-// link-down path) restores the color afterward, so each fetch reads as a blink.
-void ledPollBlink() {
+// Start with the status LED dark; regular polls keep its current color steady.
+void clearStatusLed() {
 #if STATUS_LED
   ledDuty(LED_R_PIN, 0);
   ledDuty(LED_G_PIN, 0);
@@ -658,11 +671,10 @@ void drawRosterScreen(D &dev, char group) {
       else snprintf(nm, sizeof(nm), "%.14s", f.name);
       dev.drawString(nm, 4, y + 3, 2);
       const int clX = 128, clW = 188, gap = 8;
-      bool onlyLong = nw == 1 && (!strcmp(f.w[idx[0]].k, "W") || !strcmp(f.w[idx[0]].k, "M"));
-      int colW = (nw == 2 || onlyLong) ? 90 : clW;
+      int colW = nw == 2 ? 90 : clW;
       for (int j = 0; j < nw; j++) {
         const WinData &w = f.w[idx[j]];
-        int cx = clX + (onlyLong ? 1 : j) * (colW + gap);
+        int cx = clX + j * (colW + gap);
         uint16_t col = dimRow ? COL_DIM : levelColor(w.lv);
         dev.setTextDatum(TL_DATUM);
         dev.setTextColor(dimRow ? COL_DIM : COL_BLUE, COL_BG);
@@ -867,7 +879,7 @@ void paintClock() {
   if (!strcmp(clockStr, lastClock)) return;
   strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
-  // Composite the clock strip off-screen so the per-poll repaint doesn't blink.
+  // Repaint only the clock strip once per second, without blinking the display.
   TFT_eSprite cs = TFT_eSprite(&tft);
   if (cs.createSprite(92, 22)) {
     cs.fillSprite(COL_BG);
@@ -1266,8 +1278,9 @@ bool fetchWith(NetworkClient &client, bool tls) {
   pollMs = doc["i"] | 8000;
   pollMs = constrain((int)pollMs, 5000, 10000);
 
-  strncpy(clockStr, doc["t"] | "--:--:--", sizeof(clockStr) - 1);
-  clockStr[sizeof(clockStr) - 1] = 0;
+  const uint64_t clockNow = esp_timer_get_time() / 1000;
+  displayClock.sync(doc["t"] | "--:--:--", clockNow);
+  displayClock.format(clockStr, sizeof(clockStr), clockNow);
   // hdr stays in the signature so a config-page rebrand triggers a redraw.
   strncpy(hdrTitle, doc["hdr"] | "USAGE MONITOR", sizeof(hdrTitle) - 1);
   hdrTitle[sizeof(hdrTitle) - 1] = 0;
@@ -1304,7 +1317,6 @@ bool fetchDevice() {
   // The full-frame sprite is freed around the poll on purpose: TLS alone wants
   // ~45KB of heap, and even plain HTTP needs room for the TCP buffers.
   dropSprite();
-  ledPollBlink();
   if (cfgTls) {
     NetworkClientSecure client;
 #ifdef QUOTA_TLS_CA
@@ -1323,6 +1335,29 @@ bool fetchDevice() {
 void nextScreen() {
   screen = (screen + 1) % (pageCount + feedCount);
   renderCurrent();
+}
+
+void handleTouch(uint32_t now) {
+  if (uint32_t(now - lastTouchMs) < 20) return;
+  lastTouchMs = now;
+  // IRQ gates pressure reads; checking pressure rejects spurious edges.
+  bool pressed = digitalRead(TOUCH_IRQ_PIN) == LOW && touchPanel.touched();
+  if (!touchPress.update(pressed, now)) return;
+  if (digitalRead(0) == LOW || resetCountdown) return;
+  if (displayAsleep()) {
+    wakeUntil = now + 30000;
+    applyBacklight();
+    if (linkUp) renderCurrent();
+    else showHttpDown();
+    Serial.println("touch: wake");
+    return;
+  }
+  if (!linkUp || feedCount == 0) return;
+  screen = nextUsageScreen(screen, pageCount, feedCount);
+  manualHoldUntil = now + MANUAL_HOLD_MS;
+  lastCycleMs = now;
+  renderCurrent();
+  Serial.printf("touch: screen=%d\n", screen);
 }
 
 void setup() {
@@ -1349,21 +1384,7 @@ void setup() {
   attachPwm(LED_R_PIN);
   attachPwm(LED_G_PIN);
   attachPwm(LED_B_PIN);
-  ledPollBlink();  // all channels dark until the self-test
-
-  // Boot self-test: sweep red, green, blue for ~350ms each. If a channel never
-  // shows (or the order looks wrong), the LED_x_PIN defines don't match this
-  // board — override them in secrets.h.
-  {
-    const uint8_t pins[3] = {LED_R_PIN, LED_G_PIN, LED_B_PIN};
-    const char *names[3] = {"red", "green", "blue"};
-    for (int i = 0; i < 3; i++) {
-      Serial.printf("led test: %s (gpio %u)\n", names[i], pins[i]);
-      ledDuty(pins[i], 255);
-      delay(350);
-      ledDuty(pins[i], 0);
-    }
-  }
+  clearStatusLed();  // stays dark until the first successful poll
 #endif
 
   delay(100);
@@ -1380,6 +1401,11 @@ void setup() {
   // ambient dimming and quiet hours can fade the backlight.
   attachPwm(TFT_BL);
   applyBacklight();
+
+  pinMode(TOUCH_IRQ_PIN, INPUT);
+  touchSpi.begin(25, 39, 32, 33);
+  touchPanel.begin(touchSpi);
+  Serial.println("touch: input initialized");
 
   // Stable MAC-derived suffix shared by the setup AP and the OTA hostname.
   uint16_t suffix = (uint16_t)(ESP.getEfuseMac() >> 32);
@@ -1466,6 +1492,8 @@ void loop() {
   }
   if (otaReady) ArduinoOTA.handle();
 
+  handleTouch(millis());
+
   // BOOT button: short press = next screen (all local, instant),
   // long press (>= 900ms) = toggle auto-rotate,
   // very long hold (10s, countdown from 3s) = factory reset into the portal.
@@ -1523,6 +1551,15 @@ void loop() {
       nowMs - lastCycleMs >= CYCLE_MS) {
     lastCycleMs = nowMs;
     nextScreen();
+  }
+
+  // Advance independently of the 5-10 second usage poll. A 64-bit timer avoids
+  // millis() rollover. paintClock skips unchanged seconds and never redraws rows.
+  const uint64_t clockNow = esp_timer_get_time() / 1000;
+  if (clockNow - clockTickMs >= 50) {
+    clockTickMs = clockNow;
+    displayClock.format(clockStr, sizeof(clockStr), clockNow);
+    if (linkUp && !displayAsleep() && !resetCountdown) paintClock();
   }
 
   // Quiet-hours wake window expiring puts the backlight back out.

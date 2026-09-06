@@ -4,14 +4,16 @@
 
 An AI usage monitor for your desk: a little display that shows how much of your AI subscriptions you've burned through — OpenAI, Claude, Kimi, Z.AI, Grok, Cursor — at a glance, without opening six dashboards.
 
-It's a Next.js server that polls your own accounts on a schedule, plus firmware for a ~$10 ESP32 LCD panel that shows the result. There's also a web preview if you don't want to flash any hardware.
+It's a Next.js server that collects usage from your own accounts, plus firmware for an ESP32 LCD panel that shows the result. The device and web preview poll the server; those requests trigger background collection when provider readings are due for refresh.
+
+The display includes a clock that ticks once per second, touch navigation through individual providers, portrait and landscape layouts, and a steady status light. A provider with one tracker uses the full available bar width; two trackers share it.
 
 ## Hardware (optional)
 
 You don't need a physical display — `npm run dev` gives you the same view in a browser. If you want the desk gadget:
 
 - A **"Cheap Yellow Display" (CYD)** dev board — ESP32 + built-in 2.8" 240×320 ILI9341 LCD, sold under various names on AliExpress/Amazon for around $10. This project targets the **USB-C variant with an inverted panel** (board id `ESP32-2432S029`); see [firmware/README.md](firmware/README.md) if you have a different CYD revision.
-- A USB-C cable (also used to flash it).
+- A USB data cable (also used to flash it; a charging-only cable will not work).
 - 2.4 GHz Wi-Fi (the ESP32 has no 5 GHz radio).
 
 A case is optional but nice. Two 3D-printed models we've used and liked (both fit the 2.8" CYD family — they're listed for the micro-USB `2432S028`, and the USB-C `S029` shares the shell, so double-check the USB cutout position against your board):
@@ -26,8 +28,8 @@ Both portrait and landscape stands work — orientation is a `/config` toggle, n
 **1. Start the server** — with Docker:
 
 ```bash
-git clone <this repo>
-cd treecity-usage-monitor
+git clone https://github.com/TreeCityWes/tree_usage_display.git
+cd tree_usage_display
 docker compose up -d       # binds 0.0.0.0:43127; state lives in the monitor-data volume
 ```
 
@@ -49,17 +51,19 @@ pip install esptool        # one-time, if you don't have it
 npm run flash              # finds the image + port, walks you through the BOOT button
 ```
 
-`npm run flash` uses a prebuilt image from `public/firmware/` (a release download, or `npm run firmware:bundle` if you have PlatformIO) and tells you exactly when to hold the BOOT button. This first USB flash is also the last one — it installs the OTA partition layout, so future updates arrive over Wi-Fi.
+`npm run flash` uses a prebuilt image from `public/firmware/` (a release download, or `npm run firmware:bundle` if you have PlatformIO and esptool) and tells you when to hold the BOOT button. This installs the OTA partition layout. Future updates can arrive over Wi-Fi once you configure an OTA password. Factory images are for initial setup and can erase saved device settings; use the app image for OTA updates.
 
 **4. Point it at the server.** The freshly flashed display broadcasts a Wi-Fi network called **`USAGE-MONITOR-XXXX`**. Join it, and the captive portal that pops up asks for your Wi-Fi and the server's address — no code editing, no config files. Details in [firmware/README.md](firmware/README.md), including the developer path (PlatformIO, `secrets.h` pre-seeding, OTA uploads).
 
-With the server running and a feed configured, `npm run smoke` checks the API surface end to end (`SMOKE_BASE` adjusts the target). After the admin password is claimed, mutating smoke checks need `QUOTA_TOKEN` set (sent as `X-Quota-Token`) — a session cookie alone isn't available to the script.
+For an optional end-to-end API check, run `npm run smoke` against a disposable test instance (`SMOKE_BASE` adjusts the target). Its write checks create a manual `SMOKE` feed and do not remove it, so avoid running it against your everyday dashboard. After the admin password is claimed, mutating smoke checks need `QUOTA_TOKEN` set (sent as `X-Quota-Token`).
 
-**Controls on the device:** short-press BOOT to cycle screens — the **SUBSCRIPTION** page (plan meters), the **API** page (pay-per-use spend), then one detail screen per feed; hold BOOT for about a second to toggle auto-rotate. When only one page has feeds the split disappears and you get a single roster.
+**Controls on the device:** tap the screen to open the first provider, advance through each provider, and return to the overview. Holding a finger advances only once. Short-press BOOT to cycle all overview and detail pages; hold BOOT for about a second to toggle auto-rotate. A tap or BOOT press during quiet hours wakes the display first. See [device controls](firmware/README.md#controls) for reset behavior.
+
+**`ALERT n`** counts feeds at warning or critical usage. It clears when refreshed usage falls below their warning thresholds; it is not an unread-message badge. The default warning/critical thresholds are 70%/90% and can be changed per feed in `/config`.
 
 ## The `/config` page
 
-Everything that used to require editing `.env` and restarting the server can be done from the browser at `/config`:
+Display preferences and provider credentials can be managed from the browser at `/config`:
 
 - Set the display title shown on the header.
 - Pick the **orientation** — portrait 240×320 (the default) or landscape 320×240. The device rotates on its next poll; no reflash.
@@ -71,7 +75,7 @@ Everything that used to require editing `.env` and restarting the server can be 
 
 The device also shows a burn-rate ETA (`FULL ~3:40PM`) when a meter is rising fast enough to hit its limit before the window resets, and marks a feed with `!` when its collector has gone quiet for ten minutes.
 
-Environment variables (`.env.example`) still work and are the better fit if you're running the server unattended (e.g. as a service) — see that file for the full list.
+Environment variables (`.env.example`) still work for unattended services. Server access tokens remain environment-only. The device's Wi-Fi settings and OTA password belong to its setup portal, not `/config`; the web admin password does not authenticate firmware updates. See [OTA updates](firmware/README.md#ota-updates-after-provisioning).
 
 ## Supported providers
 

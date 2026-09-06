@@ -5,10 +5,8 @@ export const DEVICE_FEEDS_MAX = 8;
 
 /** Landscape roster geometry mirrored by drawRosterScreen in main.cpp. */
 export function meterColumn(windows: DeviceWindow[], index: number) {
-  const onlyLong = windows.length === 1 && ["W", "M"].includes(windows[0].k);
-  const columns = windows.length === 2 || onlyLong ? 2 : 1;
-  const width = columns === 2 ? 90 : 188;
-  return { left: 128 + (onlyLong ? 1 : index) * (width + 8), width };
+  const width = windows.length === 2 ? 90 : 188;
+  return { left: 128 + index * (width + 8), width };
 }
 
 /** Same compact freshness label on the LCD and its preview. */
