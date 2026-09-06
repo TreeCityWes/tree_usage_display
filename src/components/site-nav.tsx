@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useDisplayPalette } from "@/components/display-theme";
 
-/** Shared page header: the configured display title, DASHBOARD / SETTINGS tabs, and log out. */
-export function SiteNav({ title, active }: { title: string; active: "dashboard" | "settings" }) {
+type NavTab = "dashboard" | "settings" | "infra";
+
+/** Shared page header: the configured display title, DASHBOARD / INFRA / SETTINGS tabs, and log out. */
+export function SiteNav({ title, active }: { title: string; active: NavTab }) {
   const phosphor = useDisplayPalette();
-  const tab = (href: string, key: "dashboard" | "settings", label: string) => {
+  const tab = (href: string, key: NavTab, label: string) => {
     const current = active === key;
     return (
       <Link
@@ -42,6 +44,7 @@ export function SiteNav({ title, active }: { title: string; active: "dashboard" 
       </div>
       <nav className="flex items-center gap-1 pb-0.5">
         {tab("/", "dashboard", "DASHBOARD")}
+        {tab("/infra", "infra", "INFRA")}
         {tab("/config", "settings", "SETTINGS")}
         <button
           type="button"
