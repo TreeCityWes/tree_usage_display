@@ -1,0 +1,238 @@
+.rail {
+  --night: #050a0a;
+  --canopy: #121a14;
+  --paper: #ffffff;
+  --moss: #d6eee2;
+  --rain: #b5eff5;
+  --green: #91ffd0;
+  --amber: #ffd080;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: 126px repeat(5, minmax(0, 1fr));
+  width: 1760px;
+  height: 44px;
+  overflow: hidden;
+  color: var(--paper);
+  background: linear-gradient(100deg, #071719, #081310 55%, #17130b);
+  border: 1px solid rgb(102 138 146 / 28%);
+  border-bottom: 2px solid transparent;
+  box-shadow: none;
+  font-family: Consolas, "Lucida Console", monospace;
+  image-rendering: pixelated;
+}
+
+.rail::before {
+  /* Keep the cards clean; ASCII motion belongs in the outer side borders. */
+  display: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  content: " . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..    . : .\A  : .   .::++**##%%##**++::.   . : .    .::++**##%%##**++::.   . : .    .::++**##%%##**++::.   . : .    .::++**##%%##**++::.   . : .    .::++**##%%##**++::.   . : .    .::++**##%%##**++::.   . : .    .::++**##%%##**++::.\A . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..    . : .    ..::++**##**++::..    . : .   ..::==++**##**++==::..";
+  white-space: pre;
+  font: 10px/14px Consolas, "Lucida Console", monospace;
+  letter-spacing: 2px;
+  color: transparent;
+  background: linear-gradient(100deg, #48b6a7, #7ac48e 35%, #ee9e49 65%, #747eb0 85%, #48b6a7);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  opacity: .72;
+  animation: signal 7s linear infinite alternate, ascii-drift 8s ease-in-out infinite alternate;
+}
+
+.rail::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, #5debd4 0, #a8f3a3 180px, #ffc776 360px, #5debd4 540px);
+  animation: edge-flow 9s linear infinite;
+  opacity: 1;
+}
+
+.rail > * {
+  position: relative;
+  z-index: 1;
+}
+
+.title {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 13px;
+  background: rgb(5 10 10 / 48%);
+  border-right: 1px solid rgb(102 138 146 / 36%);
+}
+
+.titleStrong {
+  color: var(--amber);
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 1.3px;
+  white-space: nowrap;
+}
+
+.titleSub {
+  margin-top: 4px;
+  color: var(--moss);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: .4px;
+  white-space: nowrap;
+}
+
+.feed {
+  position: relative;
+  display: grid;
+  grid-template-rows: 20px 14px;
+  min-width: 0;
+  padding: 4px 11px 3px;
+  border-right: 1px solid rgb(102 138 146 / 24%);
+  background: rgb(5 10 10 / 18%);
+}
+
+.feed:last-child {
+  border-right: 0;
+}
+
+.feedTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+}
+
+.feedName {
+  overflow: hidden;
+  color: var(--paper);
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.45px;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000, 0 0 7px rgb(181 239 245 / 25%);
+  white-space: nowrap;
+}
+
+.feedName::before {
+  content: "> ";
+  color: var(--green);
+  font-weight: 400;
+}
+
+.worst {
+  flex: 0 0 auto;
+  font-size: 18px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-shadow: 1px 1px 0 #000;
+}
+
+.windows {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+}
+
+.window {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 34px;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 0;
+  gap: 4px;
+}
+
+.windowCode,
+.windowValue {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.windowCode {
+  color: var(--rain);
+}
+
+.windowValue {
+  text-align: right;
+}
+
+.worst,
+.windowValue,
+.fill {
+  filter: brightness(1.24);
+}
+
+.windowCode,
+.windowValue,
+.titleStrong,
+.titleSub {
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000;
+}
+
+.track {
+  height: 5px;
+  overflow: hidden;
+  background: rgb(143 186 191 / 20%);
+  mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  transition: width 320ms steps(8, end);
+}
+
+.stale {
+  opacity: 0.48;
+}
+
+.placeholder {
+  display: flex;
+  grid-column: span 5;
+  align-items: center;
+  padding: 0 14px;
+  color: var(--moss);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+}
+
+.linkDown {
+  color: #ff4d5e;
+}
+
+@keyframes signal {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+/* Move the glyph rows inside a clipped pseudo-element, never the labels. */
+@keyframes ascii-drift {
+  from { padding-left: 0; padding-top: 0; }
+  to { padding-left: 96px; padding-top: 5px; }
+}
+
+@keyframes edge-flow {
+  from { background-position: 0 0; }
+  to { background-position: 540px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail::before,
+  .rail::after {
+    animation: none;
+  }
+}
