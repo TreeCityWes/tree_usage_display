@@ -494,38 +494,51 @@ describe("parseOpencodeUsage", () => {
 });
 
 describe("parseGrokBilling", () => {
-  it("reads the weekly pool percent, reset, and product split", () => {
+  it("reads a direct consumer percent, reset, and product split when present", () => {
     const b = parseGrokBilling({
       creditUsagePercent: 22,
-      periodStart: "2026-09-15T00:00:00Z",
       periodEnd: "2026-09-22T00:00:00Z",
       periodType: "USAGE_PERIOD_TYPE_WEEKLY",
       productUsage: [
         { product: "GrokChat", usagePercent: 5 },
         { product: "Api", usagePercent: 12 },
       ],
-      prepaidBalance: 0,
     });
-    expect(b?.used).toBe(22);
+    expect(b?.usedPct).toBe(22);
     expect(b?.resetAt).toBe(Date.parse("2026-09-22T00:00:00Z"));
-    expect(b?.code).toBe("W"); // weekly period → week slot
+    expect(b?.code).toBe("W");
     expect(b?.products[0]).toEqual({ name: "Api", pct: 12 }); // sorted desc
   });
 
-  it("tolerates snake_case field names and a monthly period", () => {
+  it("derives the percent from unified-billing dollars against the monthly limit", () => {
     const b = parseGrokBilling({
-      credit_usage_percent: 8,
-      period_end: "2026-10-01T00:00:00Z",
-      period_type: "USAGE_PERIOD_TYPE_MONTHLY",
-      product_usage: [{ product: "Build", usage_percent: 8 }],
+      config: {
+        monthlyLimit: { val: 40 },
+        used: { val: 10 },
+        billingPeriodEnd: "2026-10-01T00:00:00+00:00",
+      },
     });
-    expect(b?.used).toBe(8);
+    expect(b?.usedPct).toBe(25); // 10 / 40
     expect(b?.code).toBe("M");
-    expect(b?.products[0]).toEqual({ name: "Build", pct: 8 });
+    expect(b?.resetAt).toBe(Date.parse("2026-10-01T00:00:00+00:00"));
   });
 
-  it("returns null without a usage percent", () => {
-    expect(parseGrokBilling({ periodEnd: "2026-10-01T00:00:00Z" })).toBeNull();
+  it("returns usedPct null when the account has no metered dollar limit (bundled plan)", () => {
+    const b = parseGrokBilling({
+      config: {
+        currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end: "2026-09-22T17:09:59Z" },
+        monthlyLimit: { val: 0 },
+        used: { val: 0 },
+        isUnifiedBillingUser: true,
+      },
+    });
+    expect(b).not.toBeNull();
+    expect(b?.usedPct).toBeNull();
+    expect(b?.code).toBe("W");
+  });
+
+  it("returns null for an unrecognizable payload", () => {
+    expect(parseGrokBilling({ nothing: true })).toBeNull();
     expect(parseGrokBilling(null)).toBeNull();
   });
 });
@@ -536,6 +549,8 @@ describe("pickGrokToken", () => {
     expect(pickGrokToken({ access_token: "tok_b" })).toBe("tok_b");
     expect(pickGrokToken({ tokens: { access_token: "tok_c" } })).toBe("tok_c");
     expect(pickGrokToken({ oauth: { access_token: "  tok_d  " } })).toBe("tok_d");
+    // The current CLI nests the token under a per-account "<issuer>::<id>" wrapper.
+    expect(pickGrokToken({ "https://auth.x.ai::abc-123": { key: "tok_e", auth_mode: "oidc" } })).toBe("tok_e");
     expect(pickGrokToken({ note: "no token here" })).toBeNull();
     expect(pickGrokToken(null)).toBeNull();
   });
