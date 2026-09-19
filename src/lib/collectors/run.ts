@@ -7,6 +7,7 @@ import { collectGrok } from "@/lib/collectors/grok";
 import { CollectorError, sanitizeError } from "@/lib/collectors/http";
 import { collectKimi, collectKimiApi } from "@/lib/collectors/kimi";
 import { collectOpenAI } from "@/lib/collectors/openai";
+import { collectOpencode } from "@/lib/collectors/opencode";
 import type { AdapterResult } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
 import { applyCollectorWindows, isEnabledFeed } from "@/lib/quotas";
@@ -21,6 +22,7 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "claude", label: "Claude", run: collectClaude },
   { id: "claude-fable", label: "Claude Fable", run: collectClaudeFable },
   { id: "codex", label: "Codex", run: collectCodex },
+  { id: "opencode", label: "OpenCode Go", run: collectOpencode },
   { id: "kimi", label: "Kimi Code", run: collectKimi },
   { id: "kimi-api", label: "Kimi API", run: collectKimiApi },
   { id: "zai", label: "Z.ai", run: collectZai },

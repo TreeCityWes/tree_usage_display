@@ -18,6 +18,7 @@ const RESTORABLE_SOURCES = [
   "claude",
   "claude-fable",
   "codex",
+  "opencode",
   "kimi",
   "kimi-api",
   "zai",
@@ -32,6 +33,7 @@ const SOURCE_PROVIDER: Record<string, string> = {
   claude: "Claude",
   "claude-fable": "Claude",
   codex: "Codex",
+  opencode: "OpenCode Go",
   kimi: "Kimi",
   "kimi-api": "Kimi API",
   zai: "Z.AI",
@@ -51,6 +53,8 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Reads the Fable model's own weekly limit from the same Claude usage payload (same CLAUDE_USAGE=1 opt-in and login as the Claude feed); the 5-hour meter appears too when the plan exposes one.",
   codex:
     "Reads the Codex CLI login already on this machine (opt-in via CODEX_USAGE=1) and reports the ChatGPT plan's Codex 5-hour and weekly meters. Never refreshes the token: run codex once if it expires.",
+  opencode:
+    "Polls opencode.ai/zen/go/v1/usage with your OpenCode Go plan key (oc_sk_…) for the 5-hour, weekly, and monthly percent meters the opencode.ai/auth console shows.",
   kimi:
     "Polls the Kimi Code usage API with an sk-kimi- membership key for the plan's 5-hour and weekly percent meters.",
   "kimi-api":

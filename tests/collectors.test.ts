@@ -3,6 +3,7 @@ import { normalizeCursorCookie, parseCursorSummary, parseCursorUsage } from "@/l
 import { sanitizeError } from "@/lib/collectors/http";
 import { parseCodexUsage } from "@/lib/collectors/codex";
 import { parseFableLimits } from "@/lib/collectors/claude";
+import { parseOpencodeUsage } from "@/lib/collectors/opencode";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
 import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
@@ -458,5 +459,35 @@ describe("migrateStore", () => {
       unit: "usd",
       group: "api",
     });
+  });
+});
+
+describe("parseOpencodeUsage", () => {
+  it("maps rolling/weekly/monthly onto the 5H/W/M window slots", () => {
+    const windows = parseOpencodeUsage({
+      usage: {
+        rolling: { status: "ok", percent: 12, resetsAt: "2026-09-19T20:01:03.987Z" },
+        weekly: { status: "ok", percent: 34, resetsAt: "2026-09-21T00:00:00.000Z" },
+        monthly: { status: "ok", percent: 56, resetsAt: "2026-10-16T21:44:22.000Z" },
+      },
+    });
+    expect(windows.hour).toEqual({
+      used: 12,
+      resetAt: Date.parse("2026-09-19T20:01:03.987Z"),
+      code: "5H",
+    });
+    expect(windows.day).toMatchObject({ used: 34, code: "W" });
+    expect(windows.week).toMatchObject({ used: 56, code: "M" });
+  });
+
+  it("skips windows missing a percent and returns {} for a shapeless payload", () => {
+    const windows = parseOpencodeUsage({
+      usage: { rolling: { status: "ok", percent: 7 }, weekly: { status: "pending" } },
+    });
+    expect(windows.hour).toMatchObject({ used: 7, code: "5H" });
+    expect(windows.hour?.resetAt).toBeUndefined();
+    expect(windows.day).toBeUndefined();
+    expect(parseOpencodeUsage({})).toEqual({});
+    expect(parseOpencodeUsage(null)).toEqual({});
   });
 });

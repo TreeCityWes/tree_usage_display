@@ -44,6 +44,7 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
     out.add("claude-fable");
   }
   if ((await credential("CODEX_USAGE")) === "1") out.add("codex");
+  if (await credential("OPENCODE_API_KEY")) out.add("opencode");
   const kimiKey = await kimiCodeCandidate();
   if (kimiKey && isKimiCodeKey(kimiKey)) out.add("kimi");
   if (await kimiPlatformKey()) out.add("kimi-api");

@@ -234,6 +234,7 @@ export const FEED_COLORS = {
   claude: "#36ff9a",
   claudeFable: "#b8ff66",
   codex: "#a6dcff",
+  opencode: "#ff9e64",
   kimi: "#5fe0c8",
   kimiApi: "#4cc9b0",
   cursor: "#66d9ff",

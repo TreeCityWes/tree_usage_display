@@ -10,6 +10,7 @@ export type FeedSource =
   | "claude"
   | "claude-fable"
   | "codex"
+  | "opencode"
   | "kimi"
   | "kimi-api"
   | "zai"

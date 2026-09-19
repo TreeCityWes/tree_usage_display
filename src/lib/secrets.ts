@@ -39,6 +39,11 @@ export const SECRET_FIELDS: SecretMeta[] = [
     hint: "Moonshot Open Platform key from platform.moonshot.ai — reports the prepaid balance in USD.",
   },
   {
+    key: "OPENCODE_API_KEY",
+    provider: "OpenCode Go",
+    hint: "OpenCode Go plan key (oc_sk_…) from opencode.ai/auth — reads the 5-hour, weekly, and monthly meters.",
+  },
+  {
     key: "ZAI_API_KEY",
     provider: "Z.AI",
     hint: "Coding-plan API key from the Z.ai console.",

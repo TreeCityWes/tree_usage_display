@@ -37,6 +37,17 @@ export const DEFAULT_FEEDS: FeedConfig[] = [
     group: "sub",
   },
   {
+    id: "opencode",
+    label: "OpenCode Go",
+    short: "OPENCODE",
+    unit: "%",
+    color: FEED_COLORS.opencode,
+    limits: { hour: 100, day: 100, week: 100 },
+    burnPerMinute: 0,
+    source: "opencode",
+    group: "sub",
+  },
+  {
     id: "kimi",
     label: "Kimi Code",
     short: "KIMI CODE",
