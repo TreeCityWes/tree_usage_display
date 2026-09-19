@@ -15,6 +15,7 @@ export type FeedSource =
   | "kimi-api"
   | "zai"
   | "grok"
+  | "grok-sub"
   | "cursor";
 
 /** Which device page a feed renders on: metered subscriptions vs pay-per-use API spend. */

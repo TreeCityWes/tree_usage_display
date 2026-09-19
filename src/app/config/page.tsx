@@ -23,6 +23,7 @@ const RESTORABLE_SOURCES = [
   "kimi-api",
   "zai",
   "grok",
+  "grok-sub",
   "cursor",
 ] as const;
 
@@ -38,6 +39,7 @@ const SOURCE_PROVIDER: Record<string, string> = {
   "kimi-api": "Kimi API",
   zai: "Z.AI",
   grok: "Grok",
+  "grok-sub": "SuperGrok",
   cursor: "Cursor",
 };
 
@@ -62,6 +64,8 @@ const PROVIDER_NOTES: Record<string, string> = {
   zai: "Polls the Z.ai coding-plan usage API for the plan percent meters.",
   grok:
     "Polls the xAI management API for the team's prepaid balance and shows the dollars left against your budget line.",
+  "grok-sub":
+    "Reads the Grok CLI login already on this machine (opt-in via GROK_USAGE=1; run `grok login`) and reports the SuperGrok/X Premium shared weekly usage pool from cli-chat-proxy.grok.com/v1/billing.",
   cursor:
     "Polls cursor.com/api/usage-summary with your session cookie for the plan's included-usage percent.",
 };

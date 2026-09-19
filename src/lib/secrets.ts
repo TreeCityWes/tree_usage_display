@@ -83,10 +83,15 @@ export const SECRET_FIELDS: SecretMeta[] = [
     provider: "Codex",
     hint: "Set to 1 to opt in to reading the Codex CLI login already on this machine (no key to paste).",
   },
+  {
+    key: "GROK_USAGE",
+    provider: "SuperGrok",
+    hint: "Set to 1 to opt in to reading the Grok CLI login already on this machine (run `grok login`; no key to paste). Shows the SuperGrok/X Premium weekly usage pool.",
+  },
 ];
 
 /** On/off opt-ins rather than credentials: only the literal "1" turns their collector on. */
-export const FLAG_SECRET_KEYS: readonly string[] = ["CLAUDE_USAGE", "CODEX_USAGE"];
+export const FLAG_SECRET_KEYS: readonly string[] = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE"];
 
 export function isFlagSecret(key: string): boolean {
   return FLAG_SECRET_KEYS.includes(key);

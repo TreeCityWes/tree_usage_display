@@ -4,6 +4,7 @@ import { sanitizeError } from "@/lib/collectors/http";
 import { parseCodexUsage } from "@/lib/collectors/codex";
 import { parseFableLimits } from "@/lib/collectors/claude";
 import { parseOpencodeUsage } from "@/lib/collectors/opencode";
+import { parseGrokBilling, pickGrokToken } from "@/lib/collectors/grok-sub";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
 import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
@@ -489,5 +490,53 @@ describe("parseOpencodeUsage", () => {
     expect(windows.day).toBeUndefined();
     expect(parseOpencodeUsage({})).toEqual({});
     expect(parseOpencodeUsage(null)).toEqual({});
+  });
+});
+
+describe("parseGrokBilling", () => {
+  it("reads the weekly pool percent, reset, and product split", () => {
+    const b = parseGrokBilling({
+      creditUsagePercent: 22,
+      periodStart: "2026-09-15T00:00:00Z",
+      periodEnd: "2026-09-22T00:00:00Z",
+      periodType: "USAGE_PERIOD_TYPE_WEEKLY",
+      productUsage: [
+        { product: "GrokChat", usagePercent: 5 },
+        { product: "Api", usagePercent: 12 },
+      ],
+      prepaidBalance: 0,
+    });
+    expect(b?.used).toBe(22);
+    expect(b?.resetAt).toBe(Date.parse("2026-09-22T00:00:00Z"));
+    expect(b?.code).toBe("W"); // weekly period → week slot
+    expect(b?.products[0]).toEqual({ name: "Api", pct: 12 }); // sorted desc
+  });
+
+  it("tolerates snake_case field names and a monthly period", () => {
+    const b = parseGrokBilling({
+      credit_usage_percent: 8,
+      period_end: "2026-10-01T00:00:00Z",
+      period_type: "USAGE_PERIOD_TYPE_MONTHLY",
+      product_usage: [{ product: "Build", usage_percent: 8 }],
+    });
+    expect(b?.used).toBe(8);
+    expect(b?.code).toBe("M");
+    expect(b?.products[0]).toEqual({ name: "Build", pct: 8 });
+  });
+
+  it("returns null without a usage percent", () => {
+    expect(parseGrokBilling({ periodEnd: "2026-10-01T00:00:00Z" })).toBeNull();
+    expect(parseGrokBilling(null)).toBeNull();
+  });
+});
+
+describe("pickGrokToken", () => {
+  it("finds the token under whichever field name the CLI wrote", () => {
+    expect(pickGrokToken({ key: "tok_a" })).toBe("tok_a");
+    expect(pickGrokToken({ access_token: "tok_b" })).toBe("tok_b");
+    expect(pickGrokToken({ tokens: { access_token: "tok_c" } })).toBe("tok_c");
+    expect(pickGrokToken({ oauth: { access_token: "  tok_d  " } })).toBe("tok_d");
+    expect(pickGrokToken({ note: "no token here" })).toBeNull();
+    expect(pickGrokToken(null)).toBeNull();
   });
 });

@@ -51,6 +51,7 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
   // Same key resolution as collectZai — either name turns the feed on.
   if ((await credential("ZAI_API_KEY")) || (await credential("GLM_API_KEY"))) out.add("zai");
   if ((await credential("XAI_MANAGEMENT_KEY")) && (await credential("XAI_TEAM_ID"))) out.add("grok");
+  if ((await credential("GROK_USAGE")) === "1") out.add("grok-sub");
   if (await credential("CURSOR_COOKIE")) out.add("cursor");
   return out;
 }

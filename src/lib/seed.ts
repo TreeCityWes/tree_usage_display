@@ -37,6 +37,17 @@ export const DEFAULT_FEEDS: FeedConfig[] = [
     group: "sub",
   },
   {
+    id: "grok-sub",
+    label: "SuperGrok",
+    short: "SUPERGROK",
+    unit: "%",
+    color: FEED_COLORS.grokSub,
+    limits: { hour: 100, day: 100, week: 100 },
+    burnPerMinute: 0,
+    source: "grok-sub",
+    group: "sub",
+  },
+  {
     id: "opencode",
     label: "OpenCode Go",
     short: "OPENCODE",

@@ -4,6 +4,7 @@ import { collectClaude, collectClaudeFable } from "@/lib/collectors/claude";
 import { collectCodex } from "@/lib/collectors/codex";
 import { collectCursor } from "@/lib/collectors/cursor";
 import { collectGrok } from "@/lib/collectors/grok";
+import { collectGrokSub } from "@/lib/collectors/grok-sub";
 import { CollectorError, sanitizeError } from "@/lib/collectors/http";
 import { collectKimi, collectKimiApi } from "@/lib/collectors/kimi";
 import { collectOpenAI } from "@/lib/collectors/openai";
@@ -28,6 +29,7 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "zai", label: "Z.ai", run: collectZai },
   { id: "cursor", label: "Cursor", run: collectCursor },
   { id: "grok", label: "Grok", run: collectGrok },
+  { id: "grok-sub", label: "SuperGrok", run: collectGrokSub },
 ];
 
 let lastStatus: CollectorStatus = {

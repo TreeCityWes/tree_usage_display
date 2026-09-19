@@ -240,6 +240,7 @@ export const FEED_COLORS = {
   cursor: "#66d9ff",
   zai: "#9ab8ff",
   grok: "#bfe8ff",
+  grokSub: "#c8d4ff",
   xApi: "#40b4ff",
   github: "#36ff9a",
   vercel: "#9ae6c9",
