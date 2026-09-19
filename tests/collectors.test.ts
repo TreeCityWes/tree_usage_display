@@ -4,7 +4,7 @@ import { sanitizeError } from "@/lib/collectors/http";
 import { parseCodexUsage } from "@/lib/collectors/codex";
 import { parseFableLimits } from "@/lib/collectors/claude";
 import { parseOpencodeUsage } from "@/lib/collectors/opencode";
-import { parseGrokBilling, pickGrokToken } from "@/lib/collectors/grok-sub";
+import { parseGrokBilling, pickGrokToken, grpcDataFrame, parseGrokCreditsConfig } from "@/lib/collectors/grok-sub";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
 import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
@@ -553,5 +553,45 @@ describe("pickGrokToken", () => {
     expect(pickGrokToken({ "https://auth.x.ai::abc-123": { key: "tok_e", auth_mode: "oidc" } })).toBe("tok_e");
     expect(pickGrokToken({ note: "no token here" })).toBeNull();
     expect(pickGrokToken(null)).toBeNull();
+  });
+});
+
+describe("parseGrokCreditsConfig (gRPC-web protobuf)", () => {
+  const hex = (h: string) => Uint8Array.from(h.match(/../g)!.map((b) => parseInt(b, 16)));
+
+  it("extracts the weekly reset (path [1,5,1]) and defaults an omitted 0% to 0", () => {
+    // Real captured GetGrokCreditsConfig response (data frame + trailer).
+    const resp = hex(
+      "00000000480a4612001a00220c08e7f7a5d50610c8e5abbc032a0c08e7eccad50610c8e5abbc03" +
+        "421e0802120c08e7f7a5d50610c8e5abbc031a0c08e7eccad50610c8e5abbc0358016200680180" +
+        "0000000f677270632d7374617475733a300d0a",
+    );
+    const frame = grpcDataFrame(resp)!;
+    expect(frame).not.toBeNull();
+    const cfg = parseGrokCreditsConfig(frame);
+    expect(cfg?.usedPct).toBe(0); // proto3 omits a 0.0 percent
+    expect(cfg?.resetAt).toBe(1790096999 * 1000); // period end, exactly 7 days after start
+  });
+
+  it("reads a non-zero credit_usage_percent float at [1,1]", () => {
+    // Build a config: wrapper field1 { field1 = float32(42.5), field5 = Timestamp(seconds) }
+    const f32 = new Uint8Array(4);
+    new DataView(f32.buffer).setFloat32(0, 42.5, true);
+    const enc = (n: number) => {
+      const out: number[] = [];
+      while (n > 0x7f) {
+        out.push((n & 0x7f) | 0x80);
+        n = Math.floor(n / 128);
+      }
+      out.push(n);
+      return out;
+    };
+    const secs = enc(1790000000);
+    const ts = [0x08, ...secs]; // Timestamp{ field1 = seconds }
+    const cfg = [0x0d, ...f32, 0x2a, ts.length, ...ts]; // field1 fixed32, field5 len-delim ts
+    const msg = Uint8Array.from([0x0a, cfg.length, ...cfg]); // wrapper field1
+    const out = parseGrokCreditsConfig(msg);
+    expect(out?.usedPct).toBeCloseTo(42.5);
+    expect(out?.resetAt).toBe(1790000000 * 1000);
   });
 });

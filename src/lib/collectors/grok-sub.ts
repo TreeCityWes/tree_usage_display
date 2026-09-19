@@ -114,6 +114,134 @@ function resetFrom(value: unknown): number | undefined {
   return n < 1e12 ? n * 1000 : n; // tolerate epoch seconds
 }
 
+// --- Consumer weekly pool: grok.com Build-billing gRPC-Web RPC ----------------
+// The SuperGrok / X Premium weekly usage pool is not on the cli-chat-proxy
+// billing surface (that is metered dollars). It comes from GetGrokCreditsConfig,
+// a gRPC-Web/protobuf call the Grok CLI itself makes. No public .proto, so we
+// scan the protobuf generically for the two fields we need — field mapping cross-
+// checked against xai-org/grok-build and raycast's agent-usage parser:
+//   credit_usage_percent → a float32 (0-100) at path [1,1]; proto3 omits it at 0.
+//   period end (reset)    → a varint Unix-seconds timestamp at path [1,5,1].
+const CONSUMER_URL = "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig";
+
+function readVarint(buf: Uint8Array, i: number): [number, number] {
+  let shift = 0;
+  let result = 0;
+  let pos = i;
+  while (pos < buf.length) {
+    const b = buf[pos++];
+    result += (b & 0x7f) * 2 ** shift;
+    if ((b & 0x80) === 0) return [result, pos];
+    shift += 7;
+    if (shift > 63) break;
+  }
+  throw new Error("bad varint");
+}
+
+type ProtoScan = { fixed32: { path: number[]; f: number }[]; varint: { path: number[]; v: number }[] };
+
+/** Recursively walk a protobuf message, recording fixed32 and varint fields with their paths. */
+export function scanProto(buf: Uint8Array, path: number[], acc: ProtoScan, depth: number): void {
+  let i = 0;
+  while (i < buf.length) {
+    let tag: number;
+    [tag, i] = readVarint(buf, i);
+    const field = Math.floor(tag / 8);
+    const wire = tag & 7;
+    if (field === 0) throw new Error("bad field");
+    if (wire === 0) {
+      let v: number;
+      [v, i] = readVarint(buf, i);
+      acc.varint.push({ path: [...path, field], v });
+    } else if (wire === 5) {
+      if (i + 4 > buf.length) throw new Error("short fixed32");
+      const dv = new DataView(buf.buffer, buf.byteOffset + i, 4);
+      acc.fixed32.push({ path: [...path, field], f: dv.getFloat32(0, true) });
+      i += 4;
+    } else if (wire === 1) {
+      i += 8; // fixed64 — not needed
+    } else if (wire === 2) {
+      let len: number;
+      [len, i] = readVarint(buf, i);
+      if (i + len > buf.length) throw new Error("short bytes");
+      const sub = buf.subarray(i, i + len);
+      i += len;
+      if (depth < 6 && len > 0) {
+        try {
+          scanProto(sub, [...path, field], acc, depth + 1);
+        } catch {
+          /* a real string/bytes leaf that isn't a sub-message — ignore */
+        }
+      }
+    } else {
+      throw new Error(`bad wire ${wire}`);
+    }
+  }
+}
+
+/** Take the first gRPC-Web data frame (flag bit 0x80 clear), skipping trailers. */
+export function grpcDataFrame(buf: Uint8Array): Uint8Array | null {
+  let i = 0;
+  while (i + 5 <= buf.length) {
+    const flags = buf[i];
+    const len = (buf[i + 1] << 24) | (buf[i + 2] << 16) | (buf[i + 3] << 8) | buf[i + 4];
+    const start = i + 5;
+    const end = start + len;
+    if ((flags & 0x80) === 0) return buf.subarray(start, end);
+    i = end;
+  }
+  return null;
+}
+
+const samePath = (a: number[], b: number[]) => a.length === b.length && a.every((x, k) => x === b[k]);
+
+/** Weekly pool percent + reset from a decoded GetGrokCreditsConfig message. */
+export function parseGrokCreditsConfig(message: Uint8Array): { usedPct: number; resetAt?: number } | null {
+  const acc: ProtoScan = { fixed32: [], varint: [] };
+  try {
+    scanProto(message, [], acc, 0);
+  } catch {
+    return null;
+  }
+  const preferred = acc.varint.find((v) => samePath(v.path, [1, 5, 1]));
+  const stamps = acc.varint.filter((v) => v.v >= 1_600_000_000 && v.v <= 2_200_000_000);
+  const resetSec = preferred?.v ?? (stamps.length ? Math.max(...stamps.map((v) => v.v)) : undefined);
+  if (resetSec === undefined) return null; // no period → not the config message
+  const pct =
+    acc.fixed32.find((f) => samePath(f.path, [1, 1]) && f.f >= 0 && f.f <= 100) ??
+    acc.fixed32.find((f) => f.path[f.path.length - 1] === 1 && f.f >= 0 && f.f <= 100);
+  return { usedPct: pct ? pct.f : 0, resetAt: resetSec * 1000 };
+}
+
+async function grokConsumerUsage(token: string, timeoutMs = 8000): Promise<{ usedPct: number; resetAt?: number } | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(CONSUMER_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/grpc-web+proto",
+        "X-Grpc-Web": "1",
+        Accept: "application/grpc-web+proto",
+        "User-Agent": "grok-cli",
+      },
+      body: new Uint8Array([0, 0, 0, 0, 0]), // empty request message
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const gstatus = res.headers.get("grpc-status");
+    if (gstatus && gstatus !== "0") return null;
+    const frame = grpcDataFrame(new Uint8Array(await res.arrayBuffer()));
+    return frame ? parseGrokCreditsConfig(frame) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type GrokBilling = {
   /** Percent of the metered allowance used, or null when the account has no $ limit set. */
   usedPct: number | null;
@@ -188,6 +316,18 @@ export async function collectGrokSub(): Promise<AdapterResult> {
     return { status: { state: "error", detail: "Grok login expired. Run `grok login` once to refresh it." } };
   }
 
+  // Primary: the consumer weekly pool (SuperGrok / X Premium). 0% is a real
+  // reading, not a miss — a fresh week reads 0 until you spend against it.
+  const pool = await grokConsumerUsage(auth.token);
+  if (pool) {
+    return {
+      feedId: "grok-sub",
+      windows: { week: { used: pool.usedPct, resetAt: pool.resetAt, code: "W" } },
+      status: { state: "ok", detail: `week ${Math.round(pool.usedPct)}% used` },
+    };
+  }
+
+  // Fallback: the metered cli-chat-proxy billing surface (accounts with a $ cap).
   let json: unknown;
   try {
     ({ json } = await fetchJson(BILLING_URL, {
