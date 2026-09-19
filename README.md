@@ -86,6 +86,7 @@ Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the q
 | Provider | Page | What it shows | Where the credential comes from |
 | --- | --- | --- | --- |
 | Claude | SUB | Pro/Max 5-hour and weekly % used | Your local `claude` CLI login (`~/.claude/.credentials.json`); opt-in via `CLAUDE_USAGE=1` |
+| Claude Fable | SUB | The Fable model's own weekly limit % (plus its 5-hour meter when the plan exposes one) | Same local `claude` CLI login and `CLAUDE_USAGE=1` opt-in as the Claude feed — one payload, two feeds |
 | Codex | SUB | ChatGPT plan's Codex 5-hour and weekly % used (Pro reports weekly only) | Your local `codex` CLI login (`~/.codex/auth.json`, signed in with ChatGPT); opt-in via `CODEX_USAGE=1`. Never refreshes the token — run `codex` once if it expires |
 | Kimi Code | SUB | Code plan 5-hour/weekly % | `sk-kimi-` membership key from `kimi.com/code/console` (`MOONSHOT_API_KEY`) |
 | Z.AI | SUB | GLM coding-plan 5-hour/weekly % | API key from your Z.ai coding-plan console |

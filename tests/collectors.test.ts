@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeCursorCookie, parseCursorSummary, parseCursorUsage } from "@/lib/collectors/cursor";
 import { sanitizeError } from "@/lib/collectors/http";
 import { parseCodexUsage } from "@/lib/collectors/codex";
+import { parseFableLimits } from "@/lib/collectors/claude";
 import { parseKimiCodeUsages } from "@/lib/collectors/kimi";
 import { applyCollectorWindows } from "@/lib/quotas";
 import { DEFAULT_TITLE, migrateStore } from "@/lib/seed";
@@ -130,6 +131,59 @@ describe("cursor collector", () => {
     expect(summary?.plan).toBe("pro plus");
     expect(parseCursorSummary({ individualUsage: { plan: { enabled: false, totalPercentUsed: 5 } } })).toBeNull();
     expect(parseCursorSummary(null)).toBeNull();
+  });
+});
+
+describe("parseFableLimits", () => {
+  const fableWeekly = {
+    kind: "weekly_scoped",
+    group: "weekly",
+    percent: 3,
+    resets_at: "2026-09-16T19:00:00.189312+00:00",
+    scope: { model: { id: null, display_name: "Fable" }, surface: null },
+    is_active: true,
+  };
+
+  it("maps the Fable weekly_scoped limit into the week window", () => {
+    const windows = parseFableLimits({
+      limits: [
+        { kind: "session", group: "session", percent: 0, resets_at: "2026-09-11T02:10:00Z", scope: null },
+        { kind: "weekly_all", group: "weekly", percent: 40, resets_at: "2026-09-16T19:00:00Z", scope: null },
+        fableWeekly,
+      ],
+    });
+    expect(windows.week).toEqual({ used: 3, resetAt: Date.parse("2026-09-16T19:00:00.189312+00:00") });
+    expect(windows.hour).toBeUndefined();
+  });
+
+  it("maps a session_scoped Fable limit into the 5-hour window and ignores other models", () => {
+    const windows = parseFableLimits({
+      limits: [
+        {
+          kind: "session_scoped",
+          group: "session",
+          percent: 22,
+          resets_at: "2026-09-10T20:00:00Z",
+          scope: { model: { id: null, display_name: "Fable" } },
+        },
+        {
+          kind: "weekly_scoped",
+          group: "weekly",
+          percent: 80,
+          resets_at: "2026-09-16T19:00:00Z",
+          scope: { model: { id: null, display_name: "Opus" } },
+        },
+      ],
+    });
+    expect(windows.hour).toEqual({ used: 22, resetAt: Date.parse("2026-09-10T20:00:00Z"), code: "5H" });
+    // Opus is not Fable — its scoped limit must not leak onto the Fable feed.
+    expect(windows.week).toBeUndefined();
+  });
+
+  it("returns nothing when the payload carries no Fable limits", () => {
+    expect(parseFableLimits({ limits: [{ kind: "weekly_all", percent: 5, scope: null }] })).toEqual({});
+    expect(parseFableLimits(null)).toEqual({});
+    expect(parseFableLimits({})).toEqual({});
   });
 });
 
@@ -385,10 +439,15 @@ describe("migrateStore", () => {
 
   it("appends newly shipped default feeds with seeded state", () => {
     const next = migrateStore(renamedStore(), 2);
-    for (const id of ["anthropic", "kimi-api", "claude", "codex", "zai", "cursor", "grok"]) {
+    for (const id of ["anthropic", "kimi-api", "claude", "claude-fable", "codex", "zai", "cursor", "grok"]) {
       expect(next.feeds.some((feed) => feed.id === id)).toBe(true);
       expect(next.state[id]?.windows.week).toEqual({ used: 0, startedAt: 2 });
     }
+    expect(next.feeds.find((feed) => feed.id === "claude-fable")).toMatchObject({
+      source: "claude-fable",
+      unit: "%",
+      group: "sub",
+    });
     expect(next.feeds.find((feed) => feed.id === "anthropic")).toMatchObject({
       source: "anthropic",
       unit: "usd",

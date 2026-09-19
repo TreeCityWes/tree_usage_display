@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +29,17 @@ function fakeJwt(claims: Record<string, unknown>) {
 async function seedCodexHome(dir: string, auth: Record<string, unknown>) {
   await writeFile(path.join(dir, "auth.json"), JSON.stringify(auth));
   vi.stubEnv("CODEX_HOME", dir);
+}
+
+/** Writes a Claude OAuth login under a stubbed HOME so the collector never reads the developer's. */
+async function seedClaudeHome(dir: string, oauth: Record<string, unknown>) {
+  await mkdir(path.join(dir, ".claude"), { recursive: true });
+  await writeFile(
+    path.join(dir, ".claude", ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: oauth }),
+    "utf8",
+  );
+  vi.stubEnv("HOME", dir);
 }
 
 function stubFetch(payload: unknown): FetchCall[] {
@@ -65,10 +76,13 @@ describe("live collectors", () => {
 
     vi.stubEnv("CLAUDE_USAGE", "maybe");
     expect((await configuredSources()).has("claude")).toBe(false);
+    expect((await configuredSources()).has("claude-fable")).toBe(false);
 
     for (const truthy of ["1", "true", "YES", "on"]) {
       vi.stubEnv("CLAUDE_USAGE", truthy);
       expect((await configuredSources()).has("claude")).toBe(true);
+      // The Fable feed rides the same opt-in and login as the Claude feed.
+      expect((await configuredSources()).has("claude-fable")).toBe(true);
     }
   });
 
@@ -149,6 +163,70 @@ describe("live collectors", () => {
       tokens: { access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 }) },
     });
     expect((await collectCodex()).status).toMatchObject({ state: "skipped" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("collectClaude and collectClaudeFable share one fetch and map their own windows", async () => {
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
+    const calls = stubFetch({
+      five_hour: { utilization: 12, resets_at: "2026-09-11T02:10:00Z" },
+      seven_day: { utilization: 40, resets_at: "2026-09-16T19:00:00Z" },
+      limits: [
+        { kind: "session", group: "session", percent: 0, resets_at: "2026-09-11T02:10:00Z", scope: null },
+        { kind: "weekly_all", group: "weekly", percent: 40, resets_at: "2026-09-16T19:00:00Z", scope: null },
+        {
+          kind: "weekly_scoped",
+          group: "weekly",
+          percent: 1,
+          resets_at: "2026-09-16T19:00:00.189312+00:00",
+          scope: { model: { id: null, display_name: "Fable" }, surface: null },
+          is_active: true,
+        },
+      ],
+    });
+
+    const { collectClaude, collectClaudeFable } = await import("@/lib/collectors/claude");
+    const claude = await collectClaude();
+    const fable = await collectClaudeFable();
+
+    // Both collectors ride a single GET of the shared usage payload.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://api.anthropic.com/api/oauth/usage");
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer tok");
+
+    expect(claude.feedId).toBe("claude");
+    expect(claude.windows?.hour).toMatchObject({ used: 12, code: "5H" });
+    expect(claude.windows?.week).toMatchObject({ used: 40 });
+
+    expect(fable.feedId).toBe("claude-fable");
+    expect(fable.windows?.week).toEqual({ used: 1, resetAt: Date.parse("2026-09-16T19:00:00.189312+00:00") });
+    expect(fable.windows?.hour).toBeUndefined();
+  });
+
+  it("collectClaudeFable reports an error when the plan carries no Fable limits", async () => {
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
+    stubFetch({ five_hour: { utilization: 3 }, seven_day: { utilization: 9 }, limits: [] });
+
+    const { collectClaudeFable } = await import("@/lib/collectors/claude");
+    const result = await collectClaudeFable();
+    expect(result.status.state).toBe("error");
+    expect(result.status.detail).toContain("Fable");
+    expect(result.feedId).toBeUndefined();
+  });
+
+  it("collectClaudeFable skips without the CLAUDE_USAGE opt-in or a login", async () => {
+    await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
+    const calls = stubFetch({});
+    const { collectClaudeFable } = await import("@/lib/collectors/claude");
+    expect((await collectClaudeFable()).status.state).toBe("skipped");
+    expect(calls).toHaveLength(0);
+
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    vi.stubEnv("HOME", path.join(storeDir, "nowhere"));
+    expect((await collectClaudeFable()).status.state).toBe("skipped");
     expect(calls).toHaveLength(0);
   });
 

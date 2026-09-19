@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { CollectorError, cred, env, fetchJson, asRecord, num, sanitizeError } from "@/lib/collectors/http";
-import type { AdapterResult } from "@/lib/collectors/types";
+import { CollectorError, cred, env, fetchJson, asArray, asRecord, num, sanitizeError } from "@/lib/collectors/http";
+import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
 
 const CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
@@ -100,19 +100,22 @@ function meter(raw: unknown) {
   };
 }
 
-export async function collectClaude(): Promise<AdapterResult> {
+/** The plan-wide meters and the Fable model-scoped meters come from one payload. */
+type UsageGate =
+  | { state: "skip"; detail: string }
+  | { state: "ok"; body: Record<string, unknown> | null };
+
+async function fetchUsageGate(): Promise<UsageGate> {
   if ((await cred("CLAUDE_USAGE")) !== "1") {
     return {
-      status: {
-        state: "skipped",
-        detail: "Opt in with CLAUDE_USAGE=1 to read the local Claude Code login (undocumented usage endpoint).",
-      },
+      state: "skip",
+      detail: "Opt in with CLAUDE_USAGE=1 to read the local Claude Code login (undocumented usage endpoint).",
     };
   }
 
   const oauth = await loadFreshOauth();
   if (!oauth?.accessToken) {
-    return { status: { state: "skipped", detail: "No Claude Code login on this machine. Run `claude` once." } };
+    return { state: "skip", detail: "No Claude Code login on this machine. Run `claude` once." };
   }
 
   const version = env("CLAUDE_CODE_VERSION") || "2.1.72";
@@ -123,13 +126,65 @@ export async function collectClaude(): Promise<AdapterResult> {
       "User-Agent": `claude-code/${version}`,
     },
   });
+  return { state: "ok", body: asRecord(json) };
+}
 
-  // Only the plan-wide meters. The payload also carries per-model weekly
+/**
+ * Both Claude feeds run in the same collect pass; this shares one GET (and one
+ * token refresh) between them. A successful payload is reused for a few
+ * seconds; skips and errors are dropped immediately so a toggle or a retry
+ * takes effect on the very next call.
+ */
+const USAGE_MEMO_MS = 15_000;
+let usageMemo: { at: number; promise: Promise<UsageGate> } | null = null;
+
+function loadUsagePayload(): Promise<UsageGate> {
+  if (usageMemo && Date.now() - usageMemo.at < USAGE_MEMO_MS) return usageMemo.promise;
+  const promise = fetchUsageGate();
+  usageMemo = { at: Date.now(), promise };
+  const forget = () => {
+    if (usageMemo?.promise === promise) usageMemo = null;
+  };
+  promise.then((gate) => {
+    if (gate.state === "skip") forget();
+  }, forget);
+  return promise;
+}
+
+/**
+ * Fable's meters ride the payload's `limits` array as model-scoped entries:
+ * `weekly_scoped` → the week window, `session_scoped` (when the plan exposes
+ * one) → the 5-hour window. Other models' scoped limits are ignored.
+ */
+export function parseFableLimits(json: unknown): CollectorWindows {
+  const out: CollectorWindows = {};
+  for (const raw of asArray(asRecord(json)?.limits)) {
+    const limit = asRecord(raw);
+    if (!limit) continue;
+    const model = asRecord(asRecord(limit.scope)?.model);
+    const name = typeof model?.display_name === "string" ? model.display_name.trim().toLowerCase() : "";
+    if (name !== "fable") continue;
+    const used = num(limit.percent);
+    if (used === null) continue;
+    const reset = limit.resets_at;
+    const resetAt = typeof reset === "string" ? Date.parse(reset) : num(reset);
+    const window = { used, resetAt: resetAt && Number.isFinite(resetAt) ? resetAt : undefined };
+    if (limit.kind === "weekly_scoped") out.week = window;
+    else if (limit.kind === "session_scoped") out.hour = { ...window, code: "5H" };
+  }
+  return out;
+}
+
+export async function collectClaude(): Promise<AdapterResult> {
+  const gate = await loadUsagePayload();
+  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
+
+  // Only the plan-wide meters. The payload also carries other per-model weekly
   // windows (seven_day_opus / seven_day_sonnet ...) and the extra-usage
-  // overage block; those are deliberately not shown.
-  const body = asRecord(json);
-  const five = meter(body?.five_hour);
-  const week = meter(body?.seven_day);
+  // overage block; those are deliberately not shown (Fable is the exception —
+  // it has its own feed via parseFableLimits).
+  const five = meter(gate.body?.five_hour);
+  const week = meter(gate.body?.seven_day);
   if (!five && !week) {
     return { status: { state: "error", detail: "Usage payload had no 5-hour or weekly meters." } };
   }
@@ -143,6 +198,27 @@ export async function collectClaude(): Promise<AdapterResult> {
     status: {
       state: "ok",
       detail: `5h ${five ? Math.round(five.used) : "—"}% · week ${week ? Math.round(week.used) : "—"}%`,
+    },
+  };
+}
+
+export async function collectClaudeFable(): Promise<AdapterResult> {
+  const gate = await loadUsagePayload();
+  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
+
+  const windows = parseFableLimits(gate.body);
+  if (!windows.hour && !windows.week) {
+    return { status: { state: "error", detail: "Usage payload had no Fable limits." } };
+  }
+
+  return {
+    feedId: "claude-fable",
+    windows,
+    status: {
+      state: "ok",
+      detail: `week ${windows.week ? Math.round(windows.week.used) : "—"}%${
+        windows.hour ? ` · 5h ${Math.round(windows.hour.used)}%` : ""
+      }`,
     },
   };
 }

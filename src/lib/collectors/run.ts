@@ -1,6 +1,6 @@
 import { notifyAlerts } from "@/lib/alerts";
 import { collectAnthropic } from "@/lib/collectors/anthropic";
-import { collectClaude } from "@/lib/collectors/claude";
+import { collectClaude, collectClaudeFable } from "@/lib/collectors/claude";
 import { collectCodex } from "@/lib/collectors/codex";
 import { collectCursor } from "@/lib/collectors/cursor";
 import { collectGrok } from "@/lib/collectors/grok";
@@ -19,6 +19,7 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "openai", label: "OpenAI", run: collectOpenAI },
   { id: "anthropic", label: "Claude API", run: collectAnthropic },
   { id: "claude", label: "Claude", run: collectClaude },
+  { id: "claude-fable", label: "Claude Fable", run: collectClaudeFable },
   { id: "codex", label: "Codex", run: collectCodex },
   { id: "kimi", label: "Kimi Code", run: collectKimi },
   { id: "kimi-api", label: "Kimi API", run: collectKimiApi },

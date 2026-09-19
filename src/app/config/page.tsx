@@ -16,6 +16,7 @@ const RESTORABLE_SOURCES = [
   "openai",
   "anthropic",
   "claude",
+  "claude-fable",
   "codex",
   "kimi",
   "kimi-api",
@@ -29,6 +30,7 @@ const SOURCE_PROVIDER: Record<string, string> = {
   openai: "OpenAI",
   anthropic: "Claude API",
   claude: "Claude",
+  "claude-fable": "Claude",
   codex: "Codex",
   kimi: "Kimi",
   "kimi-api": "Kimi API",
@@ -45,6 +47,8 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Polls the Anthropic organization cost report (api.anthropic.com/v1/organizations/cost_report) for API spend this month and today. This is API-org dollars — not your Claude subscription plan.",
   claude:
     "Reads the Claude Code OAuth login already on this machine (opt-in via CLAUDE_USAGE=1) and reports the plan's 5-hour and weekly meters.",
+  "claude-fable":
+    "Reads the Fable model's own weekly limit from the same Claude usage payload (same CLAUDE_USAGE=1 opt-in and login as the Claude feed); the 5-hour meter appears too when the plan exposes one.",
   codex:
     "Reads the Codex CLI login already on this machine (opt-in via CODEX_USAGE=1) and reports the ChatGPT plan's Codex 5-hour and weekly meters. Never refreshes the token: run codex once if it expires.",
   kimi:

@@ -8,6 +8,7 @@ export type FeedSource =
   | "openai"
   | "anthropic"
   | "claude"
+  | "claude-fable"
   | "codex"
   | "kimi"
   | "kimi-api"

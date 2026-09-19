@@ -15,6 +15,17 @@ export const DEFAULT_FEEDS: FeedConfig[] = [
     group: "sub",
   },
   {
+    id: "claude-fable",
+    label: "Claude Fable",
+    short: "FABLE",
+    unit: "%",
+    color: FEED_COLORS.claudeFable,
+    limits: { hour: 100, day: 100, week: 100 },
+    burnPerMinute: 0,
+    source: "claude-fable",
+    group: "sub",
+  },
+  {
     id: "codex",
     label: "Codex",
     short: "CODEX",
