@@ -24,7 +24,9 @@ function runsOk(cmd, args) {
   }
 }
 
-/** Finds a PlatformIO executable: PLATFORMIO_EXE, PATH, or the default penv install. */
+const pythonCommands = [["python"], ["python3"], ["py", "-3"]];
+
+/** Finds PlatformIO on PATH, in its managed environment, or as a Python module. */
 export function findPio() {
   const candidates = [
     process.env.PLATFORMIO_EXE,
@@ -34,16 +36,21 @@ export function findPio() {
   ].filter(Boolean);
   for (const cmd of candidates) {
     if (cmd !== "pio" && !existsSync(cmd)) continue;
-    if (runsOk(cmd, ["--version"])) return cmd;
+    if (runsOk(cmd, ["--version"])) return [cmd];
+  }
+  for (const [python, ...args] of pythonCommands) {
+    if (runsOk(python, [...args, "-m", "platformio", "--version"])) {
+      return [python, ...args, "-m", "platformio"];
+    }
   }
   return null;
 }
 
 /** Finds a Python that can run esptool as a module; returns the interpreter argv prefix. */
 export function findEsptool() {
-  for (const python of [["python"], ["python3"], ["py", "-3"]]) {
-    if (runsOk([...python, "-m", "esptool", "version"][0], [...python.slice(1), "-m", "esptool", "version"])) {
-      return [...python, "-m", "esptool"];
+  for (const [python, ...args] of pythonCommands) {
+    if (runsOk(python, [...args, "-m", "esptool", "version"])) {
+      return [python, ...args, "-m", "esptool"];
     }
   }
   return null;
@@ -59,8 +66,8 @@ export function findFactoryImage() {
 }
 
 /** Builds the cyd environment and merges firmware.factory.bin; returns true on success. */
-export function buildFirmware(pio) {
-  const res = spawnSync(pio, ["run", "-e", "cyd", "-d", firmwareDir], {
+export function buildFirmware([cmd, ...args]) {
+  const res = spawnSync(cmd, [...args, "run", "-e", "cyd", "-d", firmwareDir], {
     stdio: "inherit",
     env: pythonEnv(),
   });

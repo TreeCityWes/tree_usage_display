@@ -16,8 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install PlatformIO
-        run: pip install platformio
+      - name: Install firmware build tools
+        run: python -m pip install platformio "esptool>=5,<6"
       - name: Build firmware (cyd)
         run: node scripts/firmware-bundle.mjs
       - name: Collect artifact

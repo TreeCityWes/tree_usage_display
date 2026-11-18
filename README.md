@@ -44,11 +44,15 @@ npm run dev                # binds 0.0.0.0:43127
 
 **2. Claim it.** Open `http://127.0.0.1:43127` — the first visit asks you to create the admin password (see [Security model](#security-model)), then shows the same layout the hardware renders, live in your browser. Visit `/config` to set the display title and paste in provider credentials (stored server-side in `data/secrets.json`, never in git).
 
-**3. Flash the display** (skip if you're staying browser-only). From the checkout, with the board plugged in over USB-C:
+For a first check without provider credentials, turn on **demo mode** in `/config` and return to the dashboard. The preview shows sample usage bars and a **DEMO** label. After the board joins the server, it shows the same demo. Turn demo mode off when you want live readings.
+
+**3. Flash the display** (skip if you're staying browser-only). To build from a fresh checkout, run these commands on the computer you will use to flash the board:
 
 ```bash
-pip install esptool        # one-time, if you don't have it
-npm run flash              # finds the image + port, walks you through the BOOT button
+python -m pip install platformio "esptool>=5,<6"
+npm run firmware:bundle
+npm run flash -- --dry-run # check the image and flashing command
+npm run flash              # connect the board by USB and follow the BOOT instructions
 ```
 
 `npm run flash` uses a prebuilt image from `public/firmware/` (a release download, or `npm run firmware:bundle` if you have PlatformIO and esptool) and tells you when to hold the BOOT button. This installs the OTA partition layout. Future updates can arrive over Wi-Fi once you configure an OTA password. Factory images are for initial setup and can erase saved device settings; use the app image for OTA updates.

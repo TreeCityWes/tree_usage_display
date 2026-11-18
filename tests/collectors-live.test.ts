@@ -1,7 +1,12 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock(import("node:os"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  homedir: vi.fn(),
+}));
 
 // Every credential the collectors under test resolve, stubbed empty so a
 // developer's real .env can never leak into an assertion.
@@ -15,6 +20,8 @@ const KEY_ENVS = [
   "XAI_TEAM_ID",
   "GLM_API_KEY",
   "ZAI_API_KEY",
+  "CLAUDE_USAGE",
+  "CODEX_USAGE",
 ];
 
 type FetchCall = { url: string; init: RequestInit | undefined };
@@ -31,7 +38,7 @@ async function seedCodexHome(dir: string, auth: Record<string, unknown>) {
   vi.stubEnv("CODEX_HOME", dir);
 }
 
-/** Writes a Claude OAuth login under a stubbed HOME so the collector never reads the developer's. */
+/** Writes a synthetic Claude login under the test's isolated home directory. */
 async function seedClaudeHome(dir: string, oauth: Record<string, unknown>) {
   await mkdir(path.join(dir, ".claude"), { recursive: true });
   await writeFile(
@@ -39,7 +46,6 @@ async function seedClaudeHome(dir: string, oauth: Record<string, unknown>) {
     JSON.stringify({ claudeAiOauth: oauth }),
     "utf8",
   );
-  vi.stubEnv("HOME", dir);
 }
 
 function stubFetch(payload: unknown): FetchCall[] {
@@ -58,7 +64,8 @@ describe("live collectors", () => {
   let storeDir: string;
 
   beforeEach(async () => {
-    storeDir = await mkdtemp(path.join(os.tmpdir(), "collectors-live-"));
+    storeDir = await mkdtemp(path.join(tmpdir(), "collectors-live-"));
+    vi.mocked(homedir).mockReturnValue(storeDir);
     vi.stubEnv("STORE_DIR", storeDir);
     for (const name of KEY_ENVS) vi.stubEnv(name, "");
     vi.resetModules();
@@ -194,7 +201,8 @@ describe("live collectors", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://api.anthropic.com/api/oauth/usage");
     const headers = calls[0].init?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer tok");
+    // Comparing booleans keeps the header out of failure output.
+    expect(headers.Authorization === "Bearer tok").toBe(true);
 
     expect(claude.feedId).toBe("claude");
     expect(claude.windows?.hour).toMatchObject({ used: 12, code: "5H" });
@@ -225,7 +233,7 @@ describe("live collectors", () => {
     expect(calls).toHaveLength(0);
 
     vi.stubEnv("CLAUDE_USAGE", "1");
-    vi.stubEnv("HOME", path.join(storeDir, "nowhere"));
+    vi.mocked(homedir).mockReturnValue(path.join(storeDir, "nowhere"));
     expect((await collectClaudeFable()).status.state).toBe("skipped");
     expect(calls).toHaveLength(0);
   });

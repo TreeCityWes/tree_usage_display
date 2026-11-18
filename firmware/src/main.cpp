@@ -624,7 +624,8 @@ void drawRosterScreen(D &dev, char group) {
     dev.setTextColor(COL_WARN, COL_BG);
     dev.drawString("NO FEEDS", scrW / 2, scrH / 2 - 20, 4);
     dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("Add a feed on the bench", scrW / 2, scrH / 2 + 20, 2);
+    dev.drawString("Open /config on your server", scrW / 2, scrH / 2 + 10, 2);
+    dev.drawString("Add a feed or turn on demo mode", scrW / 2, scrH / 2 + 30, 2);
     drawFooter(dev);
     return;
   }
