@@ -206,3 +206,5 @@ One sharp edge to know: `/config` saves the whole feed roster on each edit, last
 ## License
 
 [MIT](LICENSE) © 2026 TreeCity ([treecity.dev](https://treecity.dev))
+
+Third-party libraries keep their own licences. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
