@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" font-family="Consolas, DejaVu Sans Mono, monospace">
+  <title>Cheap Yellow Display on-board wiring</title>
+  <desc>Block diagram of the ESP32-2432S029 board as this project uses it. The ESP32 drives the ILI9341 display over VSPI and reads the XPT2046 touch controller over HSPI. It also drives the rear RGB LED, reads the light sensor and the BOOT button. A CH340 chip connects the USB-C port to the ESP32 serial port, and a regulator makes 3.3 V from USB 5 V. All of this is printed on the board, so nothing needs soldering.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#0d2436" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#40b4ff"/>
+    </marker>
+    <marker id="arrowA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ffb347"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="820" fill="#040a12"/>
+  <rect width="1280" height="820" fill="url(#grid)"/>
+
+  <text x="40" y="52" fill="#36ff9a" font-size="28" font-weight="bold" letter-spacing="4">CHEAP YELLOW DISPLAY · ON-BOARD WIRING</text>
+  <text x="40" y="80" fill="#5f8aa8" font-size="15">ESP32-2432S029 (USB-C). Every connection below is already on the circuit board: no soldering, one USB-C cable.</text>
+
+  <!-- ESP32 -->
+  <g transform="translate(480 150)">
+    <rect width="320" height="450" rx="10" fill="#0a1a28" stroke="#36ff9a" stroke-width="2.5"/>
+    <rect x="70" y="140" width="180" height="160" rx="4" fill="#02060c" stroke="#12344c"/>
+    <text x="160" y="205" fill="#36ff9a" font-size="22" font-weight="bold" text-anchor="middle">ESP32</text>
+    <text x="160" y="232" fill="#bce2ff" font-size="13" text-anchor="middle">WROOM-32</text>
+    <text x="160" y="268" fill="#5f8aa8" font-size="12" text-anchor="middle">2 cores, 240 MHz</text>
+    <text x="160" y="286" fill="#5f8aa8" font-size="12" text-anchor="middle">Wi-Fi 2.4 GHz</text>
+    <path d="M110 140v-28h22v-14M160 140v-28h22v-14" fill="none" stroke="#12344c" stroke-width="2"/>
+    <text x="160" y="40" fill="#5f8aa8" font-size="12" text-anchor="middle">PCB antenna</text>
+    <text x="160" y="58" fill="#5f8aa8" font-size="12" text-anchor="middle">(keep it clear of metal)</text>
+  </g>
+
+  <!-- Display (left top) -->
+  <g transform="translate(40 150)">
+    <rect width="270" height="210" rx="8" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="18" y="32" fill="#40b4ff" font-size="16" font-weight="bold" letter-spacing="1">ILI9341 LCD</text>
+    <text x="18" y="54" fill="#bce2ff" font-size="13">2.8" 240x320 colour TFT</text>
+    <text x="18" y="74" fill="#5f8aa8" font-size="12">panel colours are inverted</text>
+    <text x="18" y="92" fill="#5f8aa8" font-size="12">on this board (handled in</text>
+    <text x="18" y="110" fill="#5f8aa8" font-size="12">platformio.ini)</text>
+    <text x="18" y="150" fill="#5f8aa8" font-size="12">SPI bus: VSPI, 27 MHz</text>
+    <text x="18" y="168" fill="#5f8aa8" font-size="12">reset: tied to board reset</text>
+    <text x="18" y="194" fill="#ffb347" font-size="12">backlight: PWM, auto-dims</text>
+  </g>
+  <g font-size="13">
+    <g stroke="#40b4ff" stroke-width="2">
+      <line x1="310" y1="186" x2="480" y2="186"/><line x1="310" y1="212" x2="480" y2="212"/>
+      <line x1="310" y1="238" x2="480" y2="238"/><line x1="310" y1="264" x2="480" y2="264"/>
+      <line x1="310" y1="290" x2="480" y2="290"/>
+    </g>
+    <line x1="310" y1="330" x2="480" y2="330" stroke="#ffb347" stroke-width="2"/>
+    <g fill="#bce2ff"><text x="318" y="181">MISO</text><text x="318" y="207">MOSI</text><text x="318" y="233">SCLK</text><text x="318" y="259">CS</text><text x="318" y="285">DC</text><text x="318" y="325">BL</text></g>
+    <g fill="#36ff9a" text-anchor="end"><text x="474" y="181">GPIO12</text><text x="474" y="207">GPIO13</text><text x="474" y="233">GPIO14</text><text x="474" y="259">GPIO15</text><text x="474" y="285">GPIO2</text><text x="474" y="325">GPIO21</text></g>
+  </g>
+
+  <!-- Touch (left bottom) -->
+  <g transform="translate(40 390)">
+    <rect width="270" height="190" rx="8" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="18" y="32" fill="#40b4ff" font-size="16" font-weight="bold" letter-spacing="1">XPT2046 TOUCH</text>
+    <text x="18" y="54" fill="#bce2ff" font-size="13">resistive touch layer</text>
+    <text x="18" y="88" fill="#5f8aa8" font-size="12">SPI bus: HSPI (its own,</text>
+    <text x="18" y="106" fill="#5f8aa8" font-size="12">so touch never fights</text>
+    <text x="18" y="124" fill="#5f8aa8" font-size="12">the display)</text>
+    <text x="18" y="160" fill="#5f8aa8" font-size="12">tap: next provider</text>
+  </g>
+  <g font-size="13">
+    <g stroke="#40b4ff" stroke-width="2">
+      <line x1="310" y1="420" x2="480" y2="420"/><line x1="310" y1="446" x2="480" y2="446"/>
+      <line x1="310" y1="472" x2="480" y2="472"/><line x1="310" y1="498" x2="480" y2="498"/>
+      <line x1="310" y1="524" x2="480" y2="524"/>
+    </g>
+    <g fill="#bce2ff"><text x="318" y="415">CLK</text><text x="318" y="441">MISO</text><text x="318" y="467">MOSI</text><text x="318" y="493">CS</text><text x="318" y="519">IRQ</text></g>
+    <g fill="#36ff9a" text-anchor="end"><text x="474" y="415">GPIO25</text><text x="474" y="441">GPIO39</text><text x="474" y="467">GPIO32</text><text x="474" y="493">GPIO33</text><text x="474" y="519">GPIO36</text></g>
+  </g>
+
+  <!-- RGB LED (right top) -->
+  <g transform="translate(970 150)">
+    <rect width="270" height="170" rx="8" fill="#0a1a28" stroke="#ffb347" stroke-width="2"/>
+    <text x="18" y="32" fill="#ffb347" font-size="16" font-weight="bold" letter-spacing="1">RGB LED (rear)</text>
+    <text x="18" y="54" fill="#5f8aa8" font-size="12">common anode: LOW = on, PWM</text>
+    <circle cx="30" cy="84" r="8" fill="#40b4ff"/><text x="48" y="89" fill="#bce2ff" font-size="13">blue: all normal</text>
+    <circle cx="30" cy="110" r="8" fill="#ffb347"/><text x="48" y="115" fill="#bce2ff" font-size="13">amber: a warning</text>
+    <circle cx="30" cy="136" r="8" fill="#ff4d5e"/><text x="48" y="141" fill="#bce2ff" font-size="13">red: near a limit</text>
+    <text x="18" y="162" fill="#5f8aa8" font-size="11">off: link down or quiet hours</text>
+  </g>
+  <g font-size="13">
+    <g stroke="#ffb347" stroke-width="2">
+      <line x1="800" y1="186" x2="970" y2="186"/><line x1="800" y1="212" x2="970" y2="212"/><line x1="800" y1="238" x2="970" y2="238"/>
+    </g>
+    <g fill="#36ff9a"><text x="808" y="181">GPIO4</text><text x="808" y="207">GPIO16</text><text x="808" y="233">GPIO17</text></g>
+    <g fill="#bce2ff" text-anchor="end"><text x="962" y="181">R</text><text x="962" y="207">G</text><text x="962" y="233">B</text></g>
+  </g>
+
+  <!-- Light sensor -->
+  <g transform="translate(970 345)">
+    <rect width="270" height="100" rx="8" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="18" y="32" fill="#40b4ff" font-size="16" font-weight="bold" letter-spacing="1">LIGHT SENSOR</text>
+    <text x="18" y="56" fill="#bce2ff" font-size="13">LDR, analog input</text>
+    <text x="18" y="80" fill="#5f8aa8" font-size="12">dims the backlight at night</text>
+  </g>
+  <line x1="800" y1="395" x2="970" y2="395" stroke="#40b4ff" stroke-width="2"/>
+  <text x="808" y="390" fill="#36ff9a" font-size="13">GPIO34</text>
+  <text x="962" y="390" fill="#bce2ff" font-size="13" text-anchor="end">ADC</text>
+
+  <!-- BOOT button -->
+  <g transform="translate(970 470)">
+    <rect width="270" height="130" rx="8" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="18" y="32" fill="#40b4ff" font-size="16" font-weight="bold" letter-spacing="1">BOOT BUTTON</text>
+    <text x="18" y="56" fill="#bce2ff" font-size="12">press: next screen</text>
+    <text x="18" y="76" fill="#bce2ff" font-size="12">hold 1 s: auto-rotate</text>
+    <text x="18" y="96" fill="#bce2ff" font-size="12">hold 10 s: factory reset</text>
+    <text x="18" y="118" fill="#5f8aa8" font-size="11">also selects flash mode</text>
+  </g>
+  <line x1="800" y1="520" x2="970" y2="520" stroke="#40b4ff" stroke-width="2"/>
+  <text x="808" y="515" fill="#36ff9a" font-size="13">GPIO0</text>
+  <text x="962" y="515" fill="#bce2ff" font-size="13" text-anchor="end">pull-up</text>
+
+  <!-- Power and USB (bottom) -->
+  <g transform="translate(40 650)">
+    <rect width="270" height="130" rx="8" fill="#0a1a28" stroke="#ffb347" stroke-width="2"/>
+    <text x="18" y="32" fill="#ffb347" font-size="16" font-weight="bold" letter-spacing="1">USB-C PORT</text>
+    <text x="18" y="58" fill="#bce2ff" font-size="13">5 V power + data</text>
+    <text x="18" y="84" fill="#5f8aa8" font-size="12">use a data cable to flash;</text>
+    <text x="18" y="102" fill="#5f8aa8" font-size="12">a charge-only cable won't</text>
+    <text x="18" y="120" fill="#5f8aa8" font-size="12">show up as a serial port</text>
+  </g>
+  <g transform="translate(480 640)">
+    <rect width="200" height="70" rx="6" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="100" y="30" fill="#bce2ff" font-size="14" text-anchor="middle">CH340 USB-serial</text>
+    <text x="100" y="52" fill="#5f8aa8" font-size="12" text-anchor="middle">flashing + serial log</text>
+  </g>
+  <g transform="translate(480 730)">
+    <rect width="200" height="56" rx="6" fill="#0a1a28" stroke="#ffb347" stroke-width="2"/>
+    <text x="100" y="24" fill="#bce2ff" font-size="14" text-anchor="middle">3.3 V regulator</text>
+    <text x="100" y="44" fill="#5f8aa8" font-size="12" text-anchor="middle">powers everything</text>
+  </g>
+  <line x1="310" y1="675" x2="472" y2="675" stroke="#40b4ff" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="392" y="668" fill="#5f8aa8" font-size="12" text-anchor="middle">D+ / D-</text>
+  <line x1="310" y1="758" x2="472" y2="758" stroke="#ffb347" stroke-width="2" marker-end="url(#arrowA)"/>
+  <text x="392" y="751" fill="#ffb347" font-size="12" text-anchor="middle">5 V</text>
+  <line x1="580" y1="640" x2="580" y2="608" stroke="#40b4ff" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="590" y="630" fill="#5f8aa8" font-size="12">UART0 (TX0 / RX0)</text>
+  <path d="M680 758H760V608" fill="none" stroke="#ffb347" stroke-width="2" marker-end="url(#arrowA)"/>
+  <text x="770" y="700" fill="#ffb347" font-size="12">3.3 V</text>
+  <text x="820" y="660" fill="#5f8aa8" font-size="12">To flash: hold BOOT, tap RST,</text>
+  <text x="820" y="678" fill="#5f8aa8" font-size="12">keep holding BOOT until the</text>
+  <text x="820" y="696" fill="#5f8aa8" font-size="12">flasher says "Connected".</text>
+  <text x="820" y="730" fill="#5f8aa8" font-size="12">Not used here: SD slot and</text>
+  <text x="820" y="748" fill="#5f8aa8" font-size="12">the expansion connectors.</text>
+</svg>

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" font-family="Consolas, DejaVu Sans Mono, monospace">
+  <title>Usage Monitor system diagram</title>
+  <desc>An old Android phone runs the usage server and the main display. It asks AI provider APIs for usage over HTTPS. The Cheap Yellow Display polls the phone over 2.4 GHz Wi-Fi. A PC is used once to build the phone bundle and to flash the CYD.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#0d2436" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#40b4ff"/>
+    </marker>
+    <marker id="arrowG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#36ff9a"/>
+    </marker>
+    <marker id="arrowA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ffb347"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="800" fill="#040a12"/>
+  <rect width="1280" height="800" fill="url(#grid)"/>
+
+  <!-- Title -->
+  <text x="40" y="52" fill="#36ff9a" font-size="28" font-weight="bold" letter-spacing="4">USAGE MONITOR · SYSTEM DIAGRAM</text>
+  <text x="40" y="80" fill="#5f8aa8" font-size="15">An old phone is the server and the main display. The Cheap Yellow Display is a second screen on the same Wi-Fi.</text>
+
+  <!-- Cloud -->
+  <g transform="translate(40 150)">
+    <rect width="260" height="190" rx="14" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <text x="20" y="38" fill="#40b4ff" font-size="17" font-weight="bold" letter-spacing="2">AI PROVIDER APIs</text>
+    <text x="20" y="64" fill="#5f8aa8" font-size="13">on the internet</text>
+    <text x="20" y="100" fill="#bce2ff" font-size="14">OpenAI · Anthropic</text>
+    <text x="20" y="122" fill="#bce2ff" font-size="14">xAI · Moonshot · ...</text>
+    <text x="20" y="158" fill="#5f8aa8" font-size="13">usage and cost reports,</text>
+    <text x="20" y="176" fill="#5f8aa8" font-size="13">read with your own keys</text>
+  </g>
+
+  <!-- Cloud <-> phone -->
+  <line x1="306" y1="245" x2="392" y2="245" stroke="#40b4ff" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="349" y="228" fill="#40b4ff" font-size="13" text-anchor="middle">HTTPS</text>
+  <text x="349" y="270" fill="#5f8aa8" font-size="12" text-anchor="middle">read-only</text>
+
+  <!-- Phone -->
+  <g transform="translate(400 112)">
+    <rect width="320" height="400" rx="34" fill="#0a1a28" stroke="#36ff9a" stroke-width="2.5"/>
+    <rect x="14" y="14" width="292" height="372" rx="22" fill="#02060c" stroke="#12344c"/>
+    <circle cx="160" cy="30" r="5" fill="#12344c"/>
+    <text x="34" y="70" fill="#36ff9a" font-size="17" font-weight="bold" letter-spacing="2">OLD ANDROID PHONE</text>
+    <text x="34" y="92" fill="#5f8aa8" font-size="13">Pixel 5 · Termux · Node.js</text>
+    <g font-size="14">
+      <rect x="30" y="112" width="260" height="56" rx="6" fill="#0a1a28" stroke="#12344c"/>
+      <text x="44" y="136" fill="#bce2ff">Usage server, port 43127</text>
+      <text x="44" y="156" fill="#5f8aa8" font-size="12">collects usage, serves the screens</text>
+      <rect x="30" y="178" width="260" height="56" rx="6" fill="#0a1a28" stroke="#12344c"/>
+      <text x="44" y="202" fill="#bce2ff">/display</text>
+      <text x="44" y="222" fill="#5f8aa8" font-size="12">full-screen ring gauges</text>
+      <rect x="30" y="244" width="260" height="56" rx="6" fill="#0a1a28" stroke="#12344c"/>
+      <text x="44" y="268" fill="#bce2ff">/config</text>
+      <text x="44" y="288" fill="#5f8aa8" font-size="12">settings, keys, firmware updates</text>
+      <rect x="30" y="310" width="260" height="56" rx="6" fill="#0a1a28" stroke="#12344c"/>
+      <text x="44" y="334" fill="#bce2ff">~/usage-monitor-data</text>
+      <text x="44" y="354" fill="#5f8aa8" font-size="12">settings, keys, password hash</text>
+    </g>
+  </g>
+  <!-- Phone power -->
+  <line x1="560" y1="568" x2="560" y2="518" stroke="#ffb347" stroke-width="2.5" marker-end="url(#arrowA)"/>
+  <text x="575" y="560" fill="#ffb347" font-size="13">USB charger (always on)</text>
+
+  <!-- Router -->
+  <g transform="translate(790 255)">
+    <rect width="150" height="96" rx="10" fill="#0a1a28" stroke="#40b4ff" stroke-width="2"/>
+    <path d="M52 30a32 32 0 0 1 46 0M60 40a20 20 0 0 1 30 0" fill="none" stroke="#40b4ff" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="75" cy="50" r="4" fill="#40b4ff"/>
+    <text x="75" y="74" fill="#bce2ff" font-size="14" text-anchor="middle">Wi-Fi router</text>
+    <text x="75" y="90" fill="#5f8aa8" font-size="12" text-anchor="middle">2.4 GHz for the CYD</text>
+  </g>
+  <line x1="728" y1="303" x2="782" y2="303" stroke="#40b4ff" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line x1="946" y1="303" x2="1000" y2="303" stroke="#40b4ff" stroke-width="2.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="865" y="214" fill="#36ff9a" font-size="13" text-anchor="middle">CYD asks: GET /api/device</text>
+  <text x="865" y="234" fill="#5f8aa8" font-size="12" text-anchor="middle">every 8 s, small JSON reply</text>
+  <text x="865" y="384" fill="#5f8aa8" font-size="12" text-anchor="middle">phone gets a fixed IP</text>
+  <text x="865" y="400" fill="#5f8aa8" font-size="12" text-anchor="middle">(DHCP reservation)</text>
+
+  <!-- CYD -->
+  <g transform="translate(1008 150)">
+    <rect width="236" height="250" rx="10" fill="#c9a227" stroke="#ffd24d" stroke-width="2"/>
+    <rect x="18" y="18" width="200" height="150" fill="#02060c" stroke="#12344c"/>
+    <text x="28" y="38" fill="#36ff9a" font-size="10">USAGE MONITOR</text>
+    <g fill="#12344c"><rect x="28" y="56" width="180" height="6"/><rect x="28" y="84" width="180" height="6"/><rect x="28" y="112" width="180" height="6"/><rect x="28" y="140" width="180" height="6"/></g>
+    <rect x="28" y="56" width="120" height="6" fill="#36ff9a"/>
+    <rect x="28" y="84" width="160" height="6" fill="#ffb347"/>
+    <rect x="28" y="112" width="70" height="6" fill="#36ff9a"/>
+    <rect x="28" y="140" width="175" height="6" fill="#ff4d5e"/>
+    <text x="18" y="196" fill="#02060c" font-size="15" font-weight="bold">CHEAP YELLOW DISPLAY</text>
+    <text x="18" y="216" fill="#1c1200" font-size="12">ESP32-2432S029</text>
+    <text x="18" y="234" fill="#1c1200" font-size="12">2.8" 240x320 touch LCD</text>
+  </g>
+  <line x1="1126" y1="470" x2="1126" y2="408" stroke="#ffb347" stroke-width="2.5" marker-end="url(#arrowA)"/>
+  <text x="1114" y="436" fill="#ffb347" font-size="13" text-anchor="end">USB-C, 5 V</text>
+  <text x="1114" y="454" fill="#5f8aa8" font-size="12" text-anchor="end">any phone charger</text>
+  <text x="1114" y="472" fill="#5f8aa8" font-size="12" text-anchor="end">(same port flashes it)</text>
+
+  <!-- One-time setup lane -->
+  <rect x="40" y="600" width="1204" height="170" rx="12" fill="none" stroke="#5f8aa8" stroke-width="1.5" stroke-dasharray="8 6"/>
+  <text x="60" y="628" fill="#5f8aa8" font-size="14" letter-spacing="3">ONE-TIME SETUP FROM A PC</text>
+  <g transform="translate(60 646)">
+    <rect width="220" height="104" rx="8" fill="#0a1a28" stroke="#5f8aa8"/>
+    <text x="16" y="30" fill="#bce2ff" font-size="15" font-weight="bold">Any PC</text>
+    <text x="16" y="54" fill="#5f8aa8" font-size="12">Windows, macOS or Linux</text>
+    <text x="16" y="74" fill="#5f8aa8" font-size="12">Node.js 20+, PlatformIO</text>
+    <text x="16" y="94" fill="#5f8aa8" font-size="12">(not needed afterwards)</text>
+  </g>
+  <path d="M280 680H480V520" fill="none" stroke="#36ff9a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowG)"/>
+  <text x="300" y="668" fill="#36ff9a" font-size="13">npm run phone:bundle</text>
+  <text x="300" y="704" fill="#5f8aa8" font-size="12">copy the .tar.gz to the phone</text>
+  <text x="300" y="720" fill="#5f8aa8" font-size="12">over USB</text>
+  <path d="M280 740H1206V408" fill="none" stroke="#36ff9a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowG)"/>
+  <text x="640" y="730" fill="#36ff9a" font-size="13">npm run flash</text>
+  <text x="760" y="730" fill="#5f8aa8" font-size="12">over a USB-C data cable, first time only</text>
+  <text x="640" y="660" fill="#bce2ff" font-size="13">Later firmware updates need no cable:</text>
+  <text x="640" y="680" fill="#5f8aa8" font-size="12">upload in /config on the phone, the CYD downloads it over Wi-Fi,</text>
+  <text x="640" y="696" fill="#5f8aa8" font-size="12">checks SHA-256 and a signature, and rolls back if the new build fails.</text>
+</svg>

@@ -140,7 +140,13 @@ Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the q
 
 ## Unofficial APIs — use at your own risk
 
-The Claude, Codex, Kimi, Z.AI, and Cursor integrations talk to **undocumented, unofficial endpoints** that aren't part of any published API. They:
+Only four collectors use published APIs: **OpenAI** (organization costs), **Claude API** (Anthropic Admin cost report), **Grok** (xAI management API) and **Kimi API** (Moonshot balance). The rest talk to **undocumented endpoints** that aren't part of any published API:
+
+- **Claude subscription, Codex, SuperGrok** reuse the login that the vendor's own CLI saved on your computer.
+- **Cursor** reuses your browser session cookie.
+- **Kimi Code, Z.AI, OpenCode Go** use your API key, but on a usage endpoint the vendor doesn't document.
+
+All of these are opt-in. They:
 
 - can change or break without notice,
 - only ever read usage data for your own account (nothing is written, nothing is shared),
