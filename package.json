@@ -15,6 +15,7 @@
     "smoke": "node scripts/smoke.mjs",
     "flash": "node scripts/flash.mjs",
     "firmware:bundle": "node scripts/firmware-bundle.mjs",
+    "flasher:site": "node scripts/flasher-site.mjs",
     "phone:bundle": "node scripts/phone-bundle.mjs"
   },
   "dependencies": {

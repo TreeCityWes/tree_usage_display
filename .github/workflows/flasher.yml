@@ -1,0 +1,52 @@
+# Builds the CYD firmware from a clean checkout and publishes the browser
+# flasher (flasher/index.html + the factory image) to GitHub Pages.
+#
+# One-time setup on GitHub: Settings -> Pages -> Build and deployment ->
+# Source: "GitHub Actions". Then run this workflow from the Actions tab, or
+# publish a release. The page appears at https://<user>.github.io/<repo>/.
+name: flasher
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install firmware build tools
+        run: python -m pip install platformio "esptool>=5,<6"
+      - name: Build firmware (cyd)
+        run: node scripts/firmware-bundle.mjs
+      - name: Assemble flasher site
+        run: node scripts/flasher-site.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/flasher-site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
