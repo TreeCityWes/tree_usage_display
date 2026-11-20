@@ -14,6 +14,12 @@ const nextConfig: NextConfig = {
   // can run without node_modules. Left off otherwise: `npm run start` and the
   // standalone output tracer disagree about how to serve the app.
   ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
+  // The tracer sees `path.join(cwd, "data", "firmware")` in the updater and
+  // copies the firmware sources and route files into the standalone output.
+  // The server never reads them.
+  outputFileTracingExcludes: {
+    "/**": ["firmware/**/*", "src/**/*"],
+  },
 };
 
 export default nextConfig;

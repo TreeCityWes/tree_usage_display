@@ -60,3 +60,6 @@ firmware/flash.log
 /.venv/
 /artifacts/
 /backups/
+
+# Phone bundle (npm run phone:bundle)
+/dist/
