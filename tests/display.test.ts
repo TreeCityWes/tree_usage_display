@@ -36,3 +36,38 @@ describe("display protocol", () => {
     expect(checkedLabel()).toBe("NOT CHECKED");
   });
 });
+
+describe("phone display", () => {
+  it("fits the whole roster on one screen", async () => {
+    const { phoneGrid } = await import("@/lib/display");
+    expect(phoneGrid(0, true)).toEqual({ cols: 1, rows: 1, tall: true });
+    expect(phoneGrid(3, true)).toEqual({ cols: 3, rows: 1, tall: true });
+    expect(phoneGrid(4, true)).toEqual({ cols: 2, rows: 2, tall: false });
+    expect(phoneGrid(5, true)).toEqual({ cols: 3, rows: 2, tall: false });
+    expect(phoneGrid(8, true)).toEqual({ cols: 4, rows: 2, tall: false });
+    // The device payload never carries more than DEVICE_FEEDS_MAX feeds.
+    expect(phoneGrid(20, true)).toEqual(phoneGrid(8, true));
+    expect(phoneGrid(2, false)).toEqual({ cols: 1, rows: 2, tall: true });
+    expect(phoneGrid(5, false)).toEqual({ cols: 2, rows: 3, tall: false });
+    for (let n = 1; n <= 8; n++) {
+      for (const landscape of [true, false]) {
+        const { cols, rows } = phoneGrid(n, landscape);
+        expect(cols * rows).toBeGreaterThanOrEqual(n);
+      }
+    }
+  });
+
+  it("drifts within a few pixels and visits every offset", async () => {
+    const { burnInOffset, BURN_IN_SHIFT_PX, BURN_IN_STEP_MS } = await import("@/lib/display");
+    const seen = new Set<string>();
+    for (let step = 0; step < 9; step++) {
+      const { x, y } = burnInOffset(step * BURN_IN_STEP_MS + 1);
+      expect(Math.abs(x)).toBeLessThanOrEqual(BURN_IN_SHIFT_PX);
+      expect(Math.abs(y)).toBeLessThanOrEqual(BURN_IN_SHIFT_PX);
+      seen.add(`${x},${y}`);
+    }
+    expect(seen.size).toBe(9);
+    // Steady within one step.
+    expect(burnInOffset(5)).toEqual(burnInOffset(BURN_IN_STEP_MS - 1));
+  });
+});

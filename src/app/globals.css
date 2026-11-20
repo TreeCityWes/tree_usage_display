@@ -53,9 +53,51 @@
   }
 }
 
+/* Phone display (/display). */
+@keyframes phone-sweep {
+  from {
+    transform: translateY(-100%);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+.phone-sweep {
+  animation: phone-sweep 1.2s ease-out both;
+}
+@keyframes phone-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.phone-pulse {
+  animation: phone-pulse 2s ease-in-out infinite;
+}
+.phone-crit {
+  animation: phone-pulse 1.4s ease-in-out infinite;
+}
+.phone-arc {
+  transition: stroke-dasharray 900ms ease;
+}
+.phone-bar {
+  transition: width 900ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [class*="lcd-sweep"],
+  .phone-sweep,
+  .phone-pulse,
+  .phone-crit,
   .animate-pulse {
     animation: none !important;
+  }
+  .phone-sweep {
+    opacity: 0;
+  }
+  .phone-arc,
+  .phone-bar {
+    transition: none !important;
   }
 }

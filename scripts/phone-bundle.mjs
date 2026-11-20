@@ -71,7 +71,7 @@ export PORT="\${PORT:-43127}"
 export STORE_DIR="\${STORE_DIR:-$HOME/usage-monitor-data}"
 mkdir -p "$STORE_DIR"
 [ -f "$STORE_DIR/.env" ] && set -a && . "$STORE_DIR/.env" && set +a
-echo "Usage Monitor: http://localhost:$PORT  (data in $STORE_DIR)"
+echo "Usage Monitor: http://localhost:$PORT  (display: /display, data in $STORE_DIR)"
 exec node server.js
 `;
 writeFileSync(path.join(appDir, "start.sh"), startSh.replace(/\r\n/g, "\n"));
@@ -91,7 +91,9 @@ writeFileSync(
     "   termux-setup-storage   (allow it; then copy the bundle in: cp ~/storage/downloads/usage-monitor-phone.tar.gz ~)",
     "3. tar xzf usage-monitor-phone.tar.gz",
     "4. sh usage-monitor/start.sh",
-    "5. Open http://localhost:43127 on the phone. The first-run setup code is printed in Termux.",
+    "5. Open http://localhost:43127 in Chrome on the phone. The first-run setup code is printed in Termux.",
+    "6. Open http://localhost:43127/display for the full-screen display. Chrome menu > Add to Home screen",
+    "   turns it into an icon that opens full screen. It keeps the screen on while it is open.",
     "",
     "Optional environment variables go in ~/usage-monitor-data/.env (one KEY=value per line).",
     "Android settings: turn off battery optimisation for Termux, and keep the phone on its charger.",

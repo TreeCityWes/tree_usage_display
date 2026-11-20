@@ -65,6 +65,43 @@ For an optional end-to-end API check, run `npm run smoke` against a disposable t
 
 **`ALERT n`** counts feeds at warning or critical usage. It clears when refreshed usage falls below their warning thresholds; it is not an unread-message badge. The default warning/critical thresholds are 70%/90% and can be changed per feed in `/config`.
 
+## An old phone as the server and main display
+
+An old Android phone from a drawer can replace the PC: it runs the server and shows a full-screen display, and the CYD polls it like any other server.
+
+**1. Build the bundle** on your computer (Next.js has no build tools for Android, so the phone only runs the finished server):
+
+```bash
+npm install
+npm run phone:bundle       # -> dist/usage-monitor-phone.tar.gz (about 5 MB)
+```
+
+**2. Run it on the phone.** Install [Termux](https://f-droid.org/packages/com.termux/) from F-Droid (the Play Store build is out of date), copy the `.tar.gz` to the phone's Download folder, then in Termux:
+
+```bash
+pkg update && pkg install nodejs-lts
+termux-setup-storage                     # allow access, then:
+cp ~/storage/downloads/usage-monitor-phone.tar.gz ~
+tar xzf usage-monitor-phone.tar.gz
+sh usage-monitor/start.sh
+```
+
+Open `http://localhost:43127` in Chrome on the phone and claim it with the setup code Termux printed. Settings, keys and the password live in `~/usage-monitor-data`, outside the app folder, so unpacking a newer bundle keeps them. Optional environment variables go in `~/usage-monitor-data/.env`.
+
+**3. Open the display.** `http://localhost:43127/display` is a full-screen view of the same feed the CYD shows: every provider on one screen as ring gauges, in the theme set in `/config`. In Chrome's menu, **Add to Home screen** turns it into an icon that opens full screen in landscape. While it is open it:
+
+- keeps the screen on (Screen Wake Lock; browsers only allow this on `localhost` or HTTPS, which is why the phone opens its own server as `localhost`),
+- shifts the layout a few pixels every two minutes so a static image doesn't burn into an OLED screen,
+- goes nearly black during the quiet hours set in `/config`, like the CYD's backlight.
+
+Tap the screen for **Full screen** and **Keep screen on** buttons. Other devices can open `http://<phone-ip>:43127/display` too.
+
+**4. Point the CYD at the phone.** In the CYD's setup portal, enter the phone's IP address as the server. Give the phone a fixed address (a DHCP reservation in your router) so the CYD keeps finding it.
+
+**Keep it running:** in Android settings, turn off battery optimisation for Termux and keep the phone on its charger. `start.sh` takes a Termux wake lock so Android doesn't suspend the server. An old battery that has been charging for months can swell, so check the phone now and then and remove the battery if you can.
+
+API-key providers work the same on the phone. The Claude, Codex and SuperGrok subscription collectors read CLI logins (`~/.claude`, `~/.codex`, `~/.grok`) from the home folder of whoever runs the server, so on the phone they only work if you have signed in to those CLIs inside Termux.
+
 ## The `/config` page
 
 Display preferences and provider credentials can be managed from the browser at `/config`:
@@ -128,6 +165,7 @@ The admin surface works like a home router: one admin password, created in the b
 | `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
 | `/api/firmware` (upload, status, cancel) and `/api/firmware/arm` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN`; arming also needs the board's OTA password |
 | `GET /api/firmware/image` | same as `/api/device` (the board downloads it); the image is not secret |
+| `/display` page | no login: it reads `/api/device` like the CYD. With `DEVICE_TOKEN` set it falls back to the browser's admin session |
 
 - `QUOTA_TOKEN` is **machine-only** now: set it for scripts and cron jobs that POST to the API (sent as the `X-Quota-Token` header). Humans use the password. It is env-only on purpose — it guards the config routes, so it can't be set *from* `/config`.
 - `DEVICE_TOKEN` (also env-only) gates the read-only `GET`s. Give the firmware the same value via `#define QUOTA_TOKEN` in `secrets.h`. Left unset, reads stay open — the right default for a trusted LAN, and what the device expects out of the box.
