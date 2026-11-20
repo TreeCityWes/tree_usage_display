@@ -1,13 +1,8 @@
 import { homedir } from "node:os";
 import path from "node:path";
-import { readFile, rename, writeFile } from "node:fs/promises";
-import { CollectorError, cred, env, fetchJson, asArray, asRecord, num, sanitizeError } from "@/lib/collectors/http";
+import { readFile } from "node:fs/promises";
+import { CollectorError, cred, env, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
-
-const CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-/** Same budget the other collectors get from fetchJson. */
-const REFRESH_TIMEOUT_MS = 8000;
 
 type OauthBlock = {
   accessToken?: string;
@@ -29,60 +24,18 @@ async function readClaudeFile(): Promise<Record<string, unknown> | null> {
   }
 }
 
-async function writeClaudeOauth(oauth: OauthBlock) {
-  const file = credentialsPath();
-  const raw = (await readClaudeFile()) ?? {};
-  raw.claudeAiOauth = { ...(asRecord(raw.claudeAiOauth) ?? {}), ...oauth };
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(raw, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  await rename(tmp, file);
-}
-
-async function refreshClaudeOauth(oauth: OauthBlock): Promise<OauthBlock> {
-  if (!oauth.refreshToken) {
-    throw new CollectorError("Claude Code session expired. Run `claude` once to refresh.");
-  }
-  let res: Response;
-  try {
-    res = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "refresh_token",
-        refresh_token: oauth.refreshToken,
-        client_id: CLAUDE_CLIENT_ID,
-      }),
-      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
-    });
-  } catch (err) {
-    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
-      throw new CollectorError(`Claude token refresh timed out after ${REFRESH_TIMEOUT_MS}ms.`);
-    }
-    throw new CollectorError(err instanceof Error ? err.message : "Claude token refresh failed.");
-  }
-  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok) {
-    const detail = json ? JSON.stringify(json).slice(0, 180) : res.statusText;
-    throw new CollectorError(`Claude refresh ${res.status} ${sanitizeError(detail)}. Run \`claude\` once to log in.`, res.status);
-  }
-  const access = typeof json?.access_token === "string" ? json.access_token : "";
-  if (!access) throw new CollectorError("Claude refresh returned no access_token.");
-  const next: OauthBlock = {
-    ...oauth,
-    accessToken: access,
-    refreshToken: typeof json?.refresh_token === "string" ? json.refresh_token : oauth.refreshToken,
-    expiresAt: Date.now() + (num(json?.expires_in) ?? 3600) * 1000,
-  };
-  await writeClaudeOauth(next);
-  return next;
-}
-
-async function loadFreshOauth(): Promise<OauthBlock | null> {
+/**
+ * Read-only, like the Codex and Grok collectors: the Claude CLI owns this login.
+ * Refreshing it here would rotate the refresh token underneath a running CLI,
+ * and a refresh/write race can sign one side out. An expired token is reported
+ * so the user can run `claude` once, which renews it.
+ */
+async function loadOauth(): Promise<OauthBlock | null> {
   const file = await readClaudeFile();
-  let oauth = asRecord(file?.claudeAiOauth) as OauthBlock | null;
-  if (!oauth?.accessToken && !oauth?.refreshToken) return null;
-  if (!oauth.expiresAt || oauth.expiresAt < Date.now() + 60_000) {
-    oauth = await refreshClaudeOauth(oauth);
+  const oauth = asRecord(file?.claudeAiOauth) as OauthBlock | null;
+  if (!oauth?.accessToken) return null;
+  if (oauth.expiresAt && oauth.expiresAt < Date.now() + 60_000) {
+    throw new CollectorError("Claude Code login expired. Run `claude` once to renew it.");
   }
   return oauth;
 }
@@ -113,7 +66,7 @@ async function fetchUsageGate(): Promise<UsageGate> {
     };
   }
 
-  const oauth = await loadFreshOauth();
+  const oauth = await loadOauth();
   if (!oauth?.accessToken) {
     return { state: "skip", detail: "No Claude Code login on this machine. Run `claude` once." };
   }
@@ -130,8 +83,7 @@ async function fetchUsageGate(): Promise<UsageGate> {
 }
 
 /**
- * Both Claude feeds run in the same collect pass; this shares one GET (and one
- * token refresh) between them. A successful payload is reused for a few
+ * Both Claude feeds run in the same collect pass; this shares one GET between them. A successful payload is reused for a few
  * seconds; skips and errors are dropped immediately so a toggle or a retry
  * takes effect on the very next call.
  */

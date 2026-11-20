@@ -11,6 +11,7 @@ import {
 import { readStore, writeStore } from "@/lib/store";
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { SECRET_FIELDS, secretStatuses } from "@/lib/secrets";
+import { configuredSources } from "@/lib/collectors/configured";
 import { customFeedColor, isValidThemeKey, THEME_KEYS } from "@/lib/theme";
 import type { FeedConfig, FeedGroup, QuietHours, Store, WindowKey } from "@/lib/types";
 import { clamp } from "@/lib/utils";
@@ -116,6 +117,9 @@ async function configPayload(store: Store) {
     feeds: store.feeds.map(publicFeed),
     secretFields: SECRET_FIELDS,
     secrets: await secretStatuses(),
+    // The server's own credential check, so the UI's CONFIGURED badge matches
+    // what the collectors and device roster actually do (Grok needs both fields).
+    configuredSources: [...(await configuredSources())],
   };
 }
 

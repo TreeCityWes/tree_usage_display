@@ -42,7 +42,7 @@ npm install
 npm run dev                # binds 0.0.0.0:43127
 ```
 
-**2. Claim it.** Open `http://127.0.0.1:43127` — the first visit asks you to create the admin password (see [Security model](#security-model)), then shows the same layout the hardware renders, live in your browser. Visit `/config` to set the display title and paste in provider credentials (stored server-side in `data/secrets.json`, never in git).
+**2. Claim it.** Open `http://127.0.0.1:43127` — the first visit asks for the one-time **setup code** the server printed in its terminal (Docker: `docker compose logs`) and a new admin password (see [Security model](#security-model)), then shows the same layout the hardware renders, live in your browser. Visit `/config` to set the display title and paste in provider credentials (stored server-side in `data/secrets.json`, never in git).
 
 For a first check without provider credentials, turn on **demo mode** in `/config` and return to the dashboard. The preview shows sample usage bars and a **DEMO** label. After the board joins the server, it shows the same demo. Turn demo mode off when you want live readings.
 
@@ -75,11 +75,12 @@ Display preferences and provider credentials can be managed from the browser at 
 - Flip on **demo mode** for a screen recording: the device and the preview show plausible animated fake usage while your real numbers keep being collected in the background, untouched.
 - Set **quiet hours** — the device dims between two local times (a start after the end wraps past midnight).
 - Paste in provider credentials — stored in a gitignored local file, never committed, never sent anywhere except the provider's own API.
+- **Update the display's firmware over Wi-Fi** (FIRMWARE UPDATE): pick the app `.bin`, see the server's checks, then send it with the board's OTA password. No USB cable, no PlatformIO on this machine. See [web firmware updates](firmware/README.md#web-firmware-updates-from-config).
 - Set `WEBHOOK_URL` alongside the credentials to get a message when a feed goes critical and one when it recovers, at most one per feed per hour. A Discord webhook URL, a Slack incoming webhook, or an `ntfy.sh` topic URL all work.
 
 The device also shows a burn-rate ETA (`FULL ~3:40PM`) when a meter is rising fast enough to hit its limit before the window resets, and marks a feed with `!` when its collector has gone quiet for ten minutes.
 
-Environment variables (`.env.example`) still work for unattended services. Server access tokens remain environment-only. The device's Wi-Fi settings and OTA password belong to its setup portal, not `/config`; the web admin password does not authenticate firmware updates. See [OTA updates](firmware/README.md#ota-updates-after-provisioning).
+Environment variables (`.env.example`) still work for unattended services. Server access tokens remain environment-only. The device's Wi-Fi settings and OTA password belong to its setup portal, not `/config`. The web admin password alone cannot install firmware: the FIRMWARE UPDATE panel asks for the board's OTA password each time, and the board checks it. See [OTA updates](firmware/README.md#ota-updates-after-provisioning).
 
 ## Supported providers
 
@@ -114,7 +115,7 @@ If a collector starts failing, check this repo for updates before assuming your 
 
 The admin surface works like a home router: one admin password, created in the browser on first run, exchanged at login for a session cookie. Machines (the ESP32, your cron scripts) use tokens instead and never see the password.
 
-**First run.** Until a password exists, `/` and `/config` show only a create-password screen (minimum 8 characters) and every mutating API answers `403 setup required` — a half-set-up box is closed, not open. Whoever reaches the server first claims the password (trust-on-first-use, exactly like a fresh router on your LAN — set it before you walk away). The password is stored as a salted scrypt hash in the gitignored `data/auth.json`; to reset it, stop the server and delete that file.
+**First run.** Until a password exists, `/` and `/config` show only a create-password screen (minimum 8 characters) and every mutating API answers `403 setup required` — a half-set-up box is closed, not open. The server listens on your whole LAN, so claiming the password also needs a one-time **setup code** (`ABCD-EFGH`) that the server prints in its terminal at start-up (Docker: `docker compose logs`). Only the person who started the server can see it, so nobody else on the network can claim the monitor first. Wrong codes count against the same per-IP lockout as wrong passwords. The password is stored as a salted scrypt hash in the gitignored `data/auth.json`; to reset it, stop the server and delete that file. If that file is damaged or unreadable, the server does **not** reopen setup: sign-in and every admin API answer an error that says to restore or delete the file.
 
 **Sessions.** Logging in sets an `HttpOnly; SameSite=Strict` cookie (256-bit random id, `Secure` when served over HTTPS). Sessions live in server memory with a 7-day sliding expiry, so a server restart logs every browser out — by design. LOG OUT in the nav kills the session server-side.
 
@@ -125,13 +126,15 @@ The admin surface works like a home router: one admin password, created in the b
 | Mutations (`/api/config` + `/secrets`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
 | `GET /api/snapshot`, `GET /api/collect` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
 | `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
+| `/api/firmware` (upload, status, cancel) and `/api/firmware/arm` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN`; arming also needs the board's OTA password |
+| `GET /api/firmware/image` | same as `/api/device` (the board downloads it); the image is not secret |
 
 - `QUOTA_TOKEN` is **machine-only** now: set it for scripts and cron jobs that POST to the API (sent as the `X-Quota-Token` header). Humans use the password. It is env-only on purpose — it guards the config routes, so it can't be set *from* `/config`.
 - `DEVICE_TOKEN` (also env-only) gates the read-only `GET`s. Give the firmware the same value via `#define QUOTA_TOKEN` in `secrets.h`. Left unset, reads stay open — the right default for a trusted LAN, and what the device expects out of the box.
 - Provider credentials live server-side only (in `.env`/`.env.local`, or in `secrets.json` via `/config`). The ESP32 firmware holds zero API keys — it only ever `GET`s the rendered numbers.
 - Everything the server persists — `store.json`, `secrets.json`, `auth.json` — lives in `data/` (the `/data` volume under Docker). **Backups of that directory contain your provider credentials and password hash**; treat them like the keys themselves.
 
-**Hardening baked in:** every request's `Host` header is checked — IP addresses, `localhost`, and Tailscale `*.ts.net` names pass; any other DNS name is refused with a 403 unless you list it in `ALLOWED_HOSTS` (comma-separated). That blocks DNS-rebinding attacks, where a malicious page tricks your own browser into talking to `http://192.168.x.x` under a hostile hostname. Browser-originated writes must come from the same origin and carry `Content-Type: application/json` (remember that header in your `curl -X POST` scripts), login attempts are rate-limited per IP (5 free tries, then doubling delays up to 15 minutes), password and token comparisons are constant-time, and every response carries a conservative CSP plus `X-Frame-Options: DENY` and `nosniff`.
+**Hardening baked in:** every request's `Host` header is checked — IP addresses, `localhost`, and Tailscale `*.ts.net` names pass; any other DNS name is refused with a 403 unless you list it in `ALLOWED_HOSTS` (comma-separated). That blocks DNS-rebinding attacks, where a malicious page tricks your own browser into talking to `http://192.168.x.x` under a hostile hostname. Browser-originated writes must come from the same origin and carry `Content-Type: application/json` (remember that header in your `curl -X POST` scripts; the one exception is the firmware upload, which must be `application/octet-stream` and may be up to the 1.9 MB update-slot size instead of 256 KB), login attempts are rate-limited per IP (5 free tries, then doubling delays up to 15 minutes), password and token comparisons are constant-time, and every response carries a conservative CSP plus `X-Frame-Options: DENY` and `nosniff`.
 
 ## Running it beyond your LAN
 
@@ -149,7 +152,8 @@ One sharp edge to know: `/config` saves the whole feed roster on each edit, last
 
 - **`Wrong boot mode detected (0x13)` while flashing:** the board didn't enter download mode. Hold **BOOT**, tap **RESET**, keep holding BOOT until the flasher prints `Connected`, then release.
 - **Flash succeeds but nothing happens / wrong COM port:** check Device Manager (Windows) or `ls /dev/tty.*` (macOS) / `ls /dev/ttyUSB*` (Linux) for the CH340 USB-serial port, and pass it explicitly, e.g. `pio run -e cyd -t upload --upload-port COM4`.
-- **Display shows `LINK DOWN` / `http -1`:** the companion server is unreachable — confirm `npm run dev` is running, `QUOTA_HOST` in `secrets.h` matches this machine's current LAN IP, and that your firewall allows inbound TCP `43127`.
+- **Display shows `LINK DOWN` / `http -1`:** the companion server is unreachable — confirm `npm run dev` is running, the server host saved in the device's setup portal (or `QUOTA_HOST` in `secrets.h`, if you build with one) matches this machine's current LAN IP, and that your firewall allows inbound TCP `43127`. To change the saved host, factory-reset the board (hold BOOT 10 s) and run setup again.
+- **A feed shows `WAITING` / `--`:** its credentials are set but the collector has not had a good reading yet. Check the feed's status on `/config`; numbers appear after the first successful collection.
 - **`npm run typecheck` fails on a fresh clone with `Cannot find name 'LayoutProps'`:** Next.js hasn't generated its route types yet — run `npx next typegen` (or `npm run dev`/`npm run build` once) first.
 - **Dev-server warnings about cross-origin requests when browsing from another machine:** the dev server only trusts origins it knows. Start it with yours listed: `ALLOWED_DEV_ORIGINS=192.168.1.90 npm run dev`. (Production builds and the Docker image don't need this.)
 

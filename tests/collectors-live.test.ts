@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -211,6 +211,25 @@ describe("live collectors", () => {
     expect(fable.feedId).toBe("claude-fable");
     expect(fable.windows?.week).toEqual({ used: 1, resetAt: Date.parse("2026-09-16T19:00:00.189312+00:00") });
     expect(fable.windows?.hour).toBeUndefined();
+  });
+
+  it("collectClaude never refreshes or rewrites the CLI login: an expired token is reported", async () => {
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    await seedClaudeHome(storeDir, {
+      accessToken: "old-tok",
+      refreshToken: "r",
+      expiresAt: Date.now() - 1000,
+    });
+    const file = path.join(storeDir, ".claude", ".credentials.json");
+    const before = await readFile(file, "utf8");
+    const calls = stubFetch({});
+
+    const { collectClaude } = await import("@/lib/collectors/claude");
+    // A CollectorError, which the runner turns into the feed's error status.
+    await expect(collectClaude()).rejects.toThrow(/Run `claude` once/);
+    // No token endpoint, no usage call, and the Claude CLI's file is untouched.
+    expect(calls).toHaveLength(0);
+    expect(await readFile(file, "utf8")).toBe(before);
   });
 
   it("collectClaudeFable reports an error when the plan carries no Fable limits", async () => {

@@ -115,9 +115,14 @@ function FeedRow({ feed, spec }: { feed: DeviceFeed; spec: ThemeSpec }) {
           {feedName(feed)}
         </span>
         <span className="font-[family-name:var(--font-share)] text-[12px] leading-none" style={{ color }}>
-          {feed.pd ?? `${feed.p}%`}
+          {feed.pd ?? (feed.w.length === 0 ? "--" : `${feed.p}%`)}
         </span>
       </div>
+      {feed.w.length === 0 && (
+        <div className="mt-[8px] text-[9px] leading-none" style={{ color: spec.dim }}>
+          WAITING FOR FIRST READING
+        </div>
+      )}
       <div className="mt-[6px] flex gap-[8px]">
         {pickWindows(feed).map((w) => {
           const winColor = muted ? spec.dim : levelColor(spec, w.lv);
@@ -154,6 +159,11 @@ function WideFeedRow({ feed, spec, y }: { feed: DeviceFeed; spec: ThemeSpec; y: 
       >
         {feedName(feed, 14)}
       </span>
+      {wins.length === 0 && (
+        <span className="absolute text-[9px] leading-none" style={{ left: 128, top: 7, color: spec.dim }}>
+          WAITING
+        </span>
+      )}
       {wins.map((w, j) => {
         const { left: cx, width: colW } = meterColumn(wins, j);
         const winColor = muted ? spec.dim : levelColor(spec, w.lv);
@@ -222,7 +232,7 @@ function DetailScreen({
         className="absolute text-[9px] leading-none"
         style={{ right: 4, top: 44, color: ghost ? spec.dim : levelColor(spec, feed.lv) }}
       >
-        {feed.pd ?? `${feed.p}% MAX`}
+        {feed.pd ?? (feed.w.length === 0 ? "-- MAX" : `${feed.p}% MAX`)}
       </span>}
       {feed.eta && feed.w.length !== 1 && (
         <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.warn }}>
@@ -230,7 +240,14 @@ function DetailScreen({
         </span>
       )}
 
-      {feed.w.length === 1 ? (() => {
+      {feed.w.length === 0 ? (
+        // Mirrors the firmware: a configured feed with no good reading yet.
+        <div className="absolute text-center" style={{ left: 0, width: w, top: landscape ? 116 : 156 }}>
+          <div className="text-[26px] leading-none" style={{ color: ghost ? spec.dim : spec.warn }}>WAITING</div>
+          <div className="mt-[10px] text-[12px] leading-none" style={{ color: spec.dim }}>for the first reading</div>
+          <div className="mt-[8px] text-[12px] leading-none" style={{ color: spec.dim }}>Check /config if this stays</div>
+        </div>
+      ) : feed.w.length === 1 ? (() => {
         const win = feed.w[0];
         const color = ghost ? spec.dim : levelColor(spec, win.lv);
         const top = landscape ? 82 : 104;

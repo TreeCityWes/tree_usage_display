@@ -56,9 +56,12 @@ describe("admin auth", () => {
     return `monitor_session=${match![1]}`;
   }
 
+  /** The one-time setup code the server prints to its terminal on first run. */
+  const setupCode = async () => (await importLib()).setupCode();
+
   async function claimPassword(password = "hunter2hunter2"): Promise<string> {
     const { POST } = await importSetup();
-    const res = await POST(jsonPost(SETUP_URL, { password }));
+    const res = await POST(jsonPost(SETUP_URL, { password, code: await setupCode() }));
     expect(res.status).toBe(200);
     return cookieOf(res);
   }
@@ -80,14 +83,17 @@ describe("admin auth", () => {
 
     // TOFU: exactly one claim. A second attempt is refused even with the right shape.
     const { POST } = await importSetup();
-    expect((await POST(jsonPost(SETUP_URL, { password: "another-pass" }))).status).toBe(403);
+    expect(
+      (await POST(jsonPost(SETUP_URL, { password: "another-pass", code: await setupCode() }))).status,
+    ).toBe(403);
   });
 
   it("setup rejects short or missing passwords", async () => {
     const { POST } = await importSetup();
-    expect((await POST(jsonPost(SETUP_URL, { password: "short" }))).status).toBe(400);
-    expect((await POST(jsonPost(SETUP_URL, {}))).status).toBe(400);
-    expect((await POST(jsonPost(SETUP_URL, { password: 12345678 }))).status).toBe(400);
+    const code = await setupCode();
+    expect((await POST(jsonPost(SETUP_URL, { password: "short", code }))).status).toBe(400);
+    expect((await POST(jsonPost(SETUP_URL, { code }))).status).toBe(400);
+    expect((await POST(jsonPost(SETUP_URL, { password: 12345678, code }))).status).toBe(400);
   });
 
   it("login exchanges the right password for a session; wrong password is 401", async () => {
@@ -121,7 +127,10 @@ describe("admin auth", () => {
   it("marks the cookie Secure when the request URL is https", async () => {
     const { POST } = await importSetup();
     const res = await POST(
-      jsonPost("https://localhost/api/auth/setup", { password: "hunter2hunter2" }),
+      jsonPost("https://localhost/api/auth/setup", {
+        password: "hunter2hunter2",
+        code: await setupCode(),
+      }),
     );
     expect(res.headers.get("set-cookie")).toContain("; Secure");
   });
@@ -129,7 +138,11 @@ describe("admin auth", () => {
   it("ignores forged x-forwarded-proto unless TRUST_PROXY is set", async () => {
     const { POST } = await importSetup();
     const forged = await POST(
-      jsonPost(SETUP_URL, { password: "hunter2hunter2" }, { "x-forwarded-proto": "https" }),
+      jsonPost(
+        SETUP_URL,
+        { password: "hunter2hunter2", code: await setupCode() },
+        { "x-forwarded-proto": "https" },
+      ),
     );
     expect(forged.headers.get("set-cookie")).not.toContain("Secure");
   });
@@ -138,7 +151,11 @@ describe("admin auth", () => {
     process.env.TRUST_PROXY = "1";
     const { POST } = await importSetup();
     const res = await POST(
-      jsonPost(SETUP_URL, { password: "hunter2hunter2" }, { "x-forwarded-proto": "https" }),
+      jsonPost(
+        SETUP_URL,
+        { password: "hunter2hunter2", code: await setupCode() },
+        { "x-forwarded-proto": "https" },
+      ),
     );
     expect(res.headers.get("set-cookie")).toContain("; Secure");
   });
@@ -253,6 +270,65 @@ describe("admin auth", () => {
     const { verifyPassword } = await importLib();
     expect(await verifyPassword("legacy-password-9")).toBe(true);
     expect(await verifyPassword("wrong-password-99")).toBe(false);
+  });
+
+  it("setup needs the server's one-time code; a wrong or missing code is 401", async () => {
+    const { POST } = await importSetup();
+    const missing = await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2" }));
+    expect(missing.status).toBe(401);
+    expect(((await missing.json()) as { setupCode?: boolean }).setupCode).toBe(true);
+    expect(
+      (await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2", code: "AAAA-AAAA" }))).status,
+    ).toBe(401);
+
+    // Case and the dash are forgiven, so a hand-typed code still works.
+    const typed = (await setupCode()).toLowerCase().replace("-", " ");
+    expect((await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2", code: typed }))).status).toBe(200);
+  });
+
+  it("wrong setup codes share the login lockout, so the code cannot be brute-forced", async () => {
+    const { POST } = await importSetup();
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      statuses.push((await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2", code: "WRONG-CODE" }))).status);
+    }
+    expect(statuses).toContain(429);
+    // Even the right code is refused while the bucket is locked.
+    const right = await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2", code: await setupCode() }));
+    expect(right.status).toBe(429);
+  });
+
+  it("a parallel burst of wrong passwords cannot get past the lockout", async () => {
+    await claimPassword();
+    const { POST: login } = await importLogin();
+    // All requests start before any scrypt finishes; each is charged up front.
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => login(jsonPost(LOGIN_URL, { password: "wrong-password" }))),
+    );
+    const checked = results.filter((res) => res.status === 401).length;
+    expect(checked).toBeLessThanOrEqual(6);
+    expect(results.filter((res) => res.status === 429).length).toBeGreaterThanOrEqual(14);
+  });
+
+  it("a damaged auth.json keeps setup closed and says how to recover", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(path.join(storeDir, "auth.json"), "{ not json");
+
+    const { GET: status } = await importStatus();
+    const res = await status(new Request(STATUS_URL));
+    expect(res.status).toBe(500);
+    expect(((await res.json()) as { error: string }).error).toContain("auth.json");
+
+    // Setup must not reopen: that would let anyone on the LAN claim the monitor.
+    const { POST } = await importSetup();
+    const claim = await POST(jsonPost(SETUP_URL, { password: "hunter2hunter2", code: await setupCode() }));
+    expect(claim.status).toBe(500);
+
+    const { POST: login } = await importLogin();
+    expect((await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" }))).status).toBe(500);
+
+    const { adminGuard } = await importLib();
+    expect((await adminGuard(new Request("http://localhost/api/config", { method: "PATCH" })))?.status).toBe(500);
   });
 
   describe("adminGuard", () => {

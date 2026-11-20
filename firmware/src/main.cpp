@@ -25,6 +25,21 @@ using NetworkClientSecure = WiFiClientSecure;
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <ArduinoOTA.h>
+#include <Update.h>
+#include <esp_ota_ops.h>
+#include <mbedtls/md.h>
+
+// Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
+// FW_VERSION when you ship a build; the board and version label show there.
+#ifndef FW_VERSION
+#define FW_VERSION "0.2.0"
+#endif
+#define FW_BOARD "cyd-2432s029"
+// The server refuses any upload without this marker (or for another board),
+// so a random .bin can never be offered to the display. Printed at boot so
+// the linker keeps it.
+__attribute__((used)) const char FW_MARKER[] =
+    "USAGE-MONITOR-FW|" FW_BOARD "|" FW_VERSION "|" __DATE__ " " __TIME__;
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -194,6 +209,8 @@ void writePwm(uint8_t pin, uint32_t duty) {
 #define LONG_PRESS_MS 900
 #define RESET_WARN_MS 3000   // BOOT held this long: factory-reset countdown appears
 #define RESET_HOLD_MS 10000  // ...and this long: NVS wiped, reboot into the portal
+#define PORTAL_RETRY_MS 60000  // after a failed join, retry the saved Wi-Fi this often...
+#define PORTAL_TRY_MS 15000    // ...giving each attempt this long to connect
 
 struct WinData {
   char k[4];      // "H", "5H", "W", "M", "BAL", ...
@@ -213,7 +230,7 @@ struct FeedData {
   uint8_t lv;
   uint8_t ghost;  // tracked but not comparable; render dim
   uint8_t stale;  // collector has been failing; numbers are old — render dim + "!"
-  uint8_t nWins;  // 1..3 — only the windows the provider actually meters
+  uint8_t nWins;  // 0..3 — only the windows the provider actually meters; 0 = no reading yet
   char group;     // 'S' SUBSCRIPTION page, 'A' API page, 0 = unpaged (old server)
   char worstDisp[10];  // dollar text for the WORST column; empty = draw worst%
   char eta[18];   // soonest-full projection ("FULL ~3:40PM"); empty = none
@@ -243,6 +260,7 @@ uint64_t clockTickMs = 0;
 // can rebrand from the config page without reflashing.
 char hdrTitle[16] = "USAGE MONITOR";
 bool linkUp = false;
+char linkDownMsg[24] = "connecting";  // last LINK DOWN reason, for honest repaints
 
 uint32_t pollMs = 8000;
 uint32_t lastPoll = 0;
@@ -287,6 +305,14 @@ char otaHost[24] = "usage-monitor";  // ArduinoOTA / mDNS hostname
 // ---- Captive portal + OTA state --------------------------------------------
 bool portalMode = false;
 char portalNote[32] = "";  // extra line on the setup screen ("wifi join failed")
+char apPass[9] = "";       // per-session WPA2 password for the setup network, shown on the LCD
+// A join failure (router slower than the board after a power cut, a brief
+// outage) must not strand the board in setup mode: while nobody is using the
+// portal, keep retrying the saved network in the background.
+bool portalRetry = false;
+uint32_t portalRetryAt = 0;
+uint32_t portalTryStart = 0;
+bool portalTrying = false;
 WebServer portalServer(80);
 DNSServer portalDns;
 String scanOptions;        // cached <option> list from the last Wi-Fi scan
@@ -298,6 +324,29 @@ bool otaActive = false;    // an OTA transfer owns the panel and the loop
 bool resetCountdown = false;
 int resetSecsShown = -1;
 bool longWasToggle = false;  // the 900ms action was the auto-rotate toggle
+
+// Web updater state. See runWebUpdate().
+#define FW_VERIFY_MS 600000UL       // a new build must reach the server within 10 min
+#define FW_RETRY_MS (30UL * 60000)  // after a failed download, wait before retrying that image
+struct FwOffer {
+  bool pending;
+  char sha[65];     // SHA-256 of the whole .bin file
+  char digest[65];  // the image's own appended SHA-256 (what we report when running it)
+  char tag[65];     // HMAC-SHA256(otaPassword, "usage-monitor-fw|<sha>|<size>")
+  char ver[33];
+  uint32_t size;
+};
+FwOffer fwOffer = {};
+char fwDigest[65] = "";      // running image's digest, hex
+char fwResult[49] = "";      // outcome to report on the next poll (X-Fw-Result)
+char fwFailedSha[65] = "";   // last image that failed to download/verify...
+uint32_t fwFailedAt = 0;     // ...and when
+char fwBadSha[65] = "";      // an image that booted and rolled back: never retried
+bool fwPendingVerify = false;  // running a fresh update that has not proven itself yet
+
+// Arduino core hook: keep a freshly flashed build in PENDING_VERIFY so the
+// bootloader can roll it back if it never reaches the server.
+extern "C" bool verifyRollbackLater() { return true; }
 
 void dropSprite() {
   if (!sprOk) return;
@@ -566,7 +615,12 @@ template <typename D>
 void drawWindowBars(D &dev, int y, const FeedData &f) {
   int idx[2];
   int n = pickWindows(f, idx);
-  if (n == 0) return;
+  if (n == 0) {
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("WAITING FOR FIRST READING", 4, y + 2, 1);
+    return;
+  }
   const int gap = 8;
   int colW = (scrW - 8 - gap * (n - 1)) / n;
   bool dimmed = f.ghost || f.stale;
@@ -647,7 +701,8 @@ void drawRosterScreen(D &dev, char group) {
     bool dimRow = f.ghost || f.stale;
     char nm[24];
     char pct[12];
-    snprintf(pct, sizeof(pct), "%d%%", f.worst);
+    if (f.nWins == 0) snprintf(pct, sizeof(pct), "--");
+    else snprintf(pct, sizeof(pct), "%d%%", f.worst);
     if (!landscape) {
       // Portrait: 42px rows — name + worst on top, per-window mini-bars below.
       int y = 40 + i * 42;
@@ -673,6 +728,11 @@ void drawRosterScreen(D &dev, char group) {
       dev.drawString(nm, 4, y + 3, 2);
       const int clX = 128, clW = 188, gap = 8;
       int colW = nw == 2 ? 90 : clW;
+      if (nw == 0) {
+        dev.setTextDatum(TL_DATUM);
+        dev.setTextColor(COL_DIM, COL_BG);
+        dev.drawString("WAITING", clX, y + 7, 1);
+      }
       for (int j = 0; j < nw; j++) {
         const WinData &w = f.w[idx[j]];
         int cx = clX + j * (colW + gap);
@@ -731,6 +791,7 @@ void drawDetailScreen(D &dev, int idx) {
   dev.setTextColor(muted ? COL_DIM : levelColor(f.lv), COL_BG);
   char worst[16];
   if (f.worstDisp[0]) snprintf(worst, sizeof(worst), "%s", f.worstDisp);
+  else if (f.nWins == 0) snprintf(worst, sizeof(worst), "-- MAX");
   else snprintf(worst, sizeof(worst), "%d%% MAX", f.worst);
   if (f.nWins != 1) dev.drawString(worst, scrW - 4, 44, 1);
   if (f.eta[0] && f.nWins != 1) {  // avoid crowding the freshness label
@@ -739,6 +800,18 @@ void drawDetailScreen(D &dev, int idx) {
   }
 
   bool usd = strcmp(f.unit, "usd") == 0;
+  if (f.nWins == 0) {
+    // Configured, but the collector has not had a good reading yet.
+    int mid = landscape ? 130 : 170;
+    dev.setTextDatum(MC_DATUM);
+    dev.setTextColor(muted ? COL_DIM : COL_WARN, COL_BG);
+    dev.drawString("WAITING", scrW / 2, mid - 14, 4);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("for the first reading", scrW / 2, mid + 14, 2);
+    dev.drawString("Check /config if this stays", scrW / 2, mid + 34, 2);
+    drawFooter(dev);
+    return;
+  }
   if (f.nWins == 1) {
     const WinData &w = f.w[0];
     int top = landscape ? 82 : 104;
@@ -859,6 +932,7 @@ void renderCurrent() {
 
 void showLinkDown(const char *msg) {
   linkUp = false;
+  if (msg != linkDownMsg) strlcpy(linkDownMsg, msg, sizeof(linkDownMsg));
   applyStatusLed();
   lastFrameSig = "";
   lastClock[0] = 0;
@@ -874,6 +948,13 @@ void showHttpDown() {
   char msg[16];
   snprintf(msg, sizeof(msg), "http %d", lastHttp);
   showLinkDown(msg);
+}
+
+// Every local repaint (buttons, touch, reset cancel) goes through here: with
+// the link down, redrawing the cached frame would show old numbers as if live.
+void repaint() {
+  if (linkUp) renderCurrent();
+  else showLinkDown(linkDownMsg);
 }
 
 void paintClock() {
@@ -1017,19 +1098,26 @@ void handlePortalRoot() {
   page += htmlEscape(cfgPath);
   page += F(
       "\"></div></div>"
-      "<label>Device token <small>(optional; sent as X-Quota-Token)</small></label>"
-      "<input type=password name=token value=\"");
-  page += htmlEscape(cfgToken);
-  page += F("\"><label><input type=checkbox name=tls value=1");
+      "<label>Device token <small>(optional; must match DEVICE_TOKEN on the server)</small></label>"
+      "<input type=password name=token autocomplete=off placeholder=\"");
+  // Saved secrets are never sent back to the browser: blank keeps them.
+  page += cfgToken[0] ? F("saved - leave blank to keep") : F("not set");
+  page += F("\">");
+  if (cfgToken[0]) page += F("<label><input type=checkbox name=cleartok value=1> Clear saved token</label>");
+  page += F("<label><input type=checkbox name=tls value=1");
   if (cfgTls) page += F(" checked");
   page += F(
       "> Poll over HTTPS (TLS)</label>"
-      "<label>OTA update password <small>(optional; defaults to the device token."
-      " Without either, over-the-air updates stay disabled)</small></label>"
-      "<input type=password name=otap value=\"");
-  page += htmlEscape(cfgOtaPass);
+      "<small>The stock firmware encrypts but does not verify the server's certificate"
+      " unless you build it with QUOTA_TLS_CA.</small>"
+      "<label>OTA update password <small>(optional, 8-32 characters, different from the"
+      " token. Without it, over-the-air updates stay disabled)</small></label>"
+      "<input type=password name=otap autocomplete=off placeholder=\"");
+  page += cfgOtaPass[0] ? F("saved - leave blank to keep") : F("not set");
+  page += F("\">");
+  if (cfgOtaPass[0]) page += F("<label><input type=checkbox name=clearota value=1> Clear saved OTA password</label>");
   page += F(
-      "\"><button>Save &amp; reboot</button></form>"
+      "<button>Save &amp; reboot</button></form>"
       "<p><small>Held BOOT for 10s at any time = factory reset back to this page.</small></p>"
       "</body></html>");
   portalServer.send(200, "text/html", page);
@@ -1050,8 +1138,10 @@ void handlePortalSave() {
   long port = portalServer.arg("port").toInt();
   String token = portalServer.arg("token");
   token.trim();
+  if (!token.length() && !portalServer.hasArg("cleartok")) token = cfgToken;  // blank = keep
   String otap = portalServer.arg("otap");
   otap.trim();
+  if (!otap.length() && !portalServer.hasArg("clearota")) otap = cfgOtaPass;  // blank = keep
   bool tls = portalServer.hasArg("tls");
 
   if (!ssid.length() || ssid.length() > 32 || !host.length() || port < 1 || port > 65535) {
@@ -1059,6 +1149,14 @@ void handlePortalSave() {
                       F("<html><body style=\"font-family:monospace;background:#040a12;color:#ff4d5e\">"
                         "<p>Need a Wi-Fi network, a server host, and a port between 1 and 65535."
                         " Go back and try again.</p></body></html>"));
+    return;
+  }
+  if (token.length() >= sizeof(cfgToken) ||
+      (otap.length() && (otap.length() < 8 || otap.length() >= sizeof(cfgOtaPass) || otap == token))) {
+    portalServer.send(400, "text/html",
+                      F("<html><body style=\"font-family:monospace;background:#040a12;color:#ff4d5e\">"
+                        "<p>The OTA password must be 8-32 characters and different from the device"
+                        " token (the token is at most 64). Go back and try again.</p></body></html>"));
     return;
   }
 
@@ -1105,27 +1203,42 @@ void drawPortalScreen() {
   tft.setTextColor(COL_GREEN, COL_BG);
   tft.drawString("SETUP MODE", 120, 62, 4);
   tft.setTextColor(COL_TEXT, COL_BG);
-  tft.drawString("1. Join this Wi-Fi:", 120, 112, 2);
+  tft.drawString("1. Join this Wi-Fi:", 120, 100, 2);
   tft.setTextColor(COL_BLUE, COL_BG);
-  tft.drawString(apName, 120, 136, 2);
+  tft.drawString(apName, 120, 122, 2);
   tft.setTextColor(COL_TEXT, COL_BG);
-  tft.drawString("2. If no page pops up,", 120, 172, 2);
-  tft.drawString("open http://192.168.4.1", 120, 192, 2);
+  tft.drawString("password:", 120, 146, 2);
+  tft.setTextColor(COL_WARN, COL_BG);
+  tft.drawString(apPass, 120, 172, 4);
+  tft.setTextColor(COL_TEXT, COL_BG);
+  tft.drawString("2. If no page pops up,", 120, 208, 2);
+  tft.drawString("open http://192.168.4.1", 120, 228, 2);
   if (portalNote[0]) {
     tft.setTextColor(COL_WARN, COL_BG);
-    tft.drawString(portalNote, 120, 232, 2);
+    tft.drawString(portalNote, 120, 258, 2);
   }
   tft.setTextColor(COL_DIM, COL_BG);
   tft.drawString("HOLD BOOT 10s = FACTORY RESET", 120, 285, 1);
 }
 
-void startPortal(const char *note) {
+void newApPassword() {
+  // No 0/O/1/I/L: the password is read off the panel and typed on a phone.
+  static const char alphabet[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+  for (size_t i = 0; i < sizeof(apPass) - 1; i++) apPass[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  apPass[sizeof(apPass) - 1] = 0;
+}
+
+void startPortal(const char *note, bool retrySaved) {
   portalMode = true;
+  portalRetry = retrySaved;
+  portalRetryAt = millis() + PORTAL_RETRY_MS;
   strlcpy(portalNote, note ? note : "", sizeof(portalNote));
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP_STA);  // STA half lets the portal scan for networks
   refreshScan();
-  WiFi.softAP(apName);
+  // WPA2, not an open network: the form carries your home Wi-Fi password.
+  newApPassword();
+  WiFi.softAP(apName, apPass);
   delay(100);
   portalDns.start(53, "*", WiFi.softAPIP());
   portalServer.on("/", handlePortalRoot);
@@ -1146,11 +1259,13 @@ void startPortal(const char *note) {
 
 void setupOta() {
   ArduinoOTA.setHostname(otaHost);
-  const char *pw = cfgOtaPass[0] ? cfgOtaPass : cfgToken;
+  // The OTA password is its own secret: the device token travels in every
+  // poll, so reusing it would let anyone who sniffs one poll reflash the board.
+  const char *pw = cfgOtaPass;
   if (!pw[0]) {
-    // Never expose an unauthenticated updater. Provision a device token or an
-    // OTA password through the portal to turn this on.
-    Serial.println("ota disabled: no device token or OTA password set");
+    // Never expose an unauthenticated updater. Set an OTA password through
+    // the portal to turn this on.
+    Serial.println("ota disabled: no OTA password set");
     return;
   }
   ArduinoOTA.setPassword(pw);
@@ -1226,7 +1341,9 @@ void parseFeeds(JsonDocument &doc) {
       f.w[wi].disp[sizeof(f.w[wi].disp) - 1] = 0;
       wi++;
     }
-    f.nWins = wi > 0 ? wi : 1;
+    // Zero windows means the server has no good reading yet: draw WAITING,
+    // never a placeholder 0% that reads as "plenty left".
+    f.nWins = wi;
     feedCount++;
   }
   subCount = apiCount = 0;
@@ -1237,6 +1354,279 @@ void parseFeeds(JsonDocument &doc) {
   // Two roster pages only when both have members; an empty page is skipped.
   pageCount = (subCount > 0 && apiCount > 0) ? 2 : 1;
   if (screen >= pageCount + feedCount) screen = 0;
+}
+
+// ---- Web updater ------------------------------------------------------------
+// /config stages a server-checked .bin and "arms" it with the board's OTA
+// password, which the server turns into an HMAC tag and forgets. The poll
+// payload then carries `fw`; this board only installs it if the tag matches
+// its own OTA password, the download's SHA-256 matches, and the image passes
+// the ESP-IDF checks. The new build must reach the server within
+// FW_VERIFY_MS or the bootloader rolls back to the previous one.
+
+void toHex(const uint8_t *in, size_t n, char *out) {
+  static const char digits[] = "0123456789abcdef";
+  for (size_t i = 0; i < n; i++) {
+    out[i * 2] = digits[in[i] >> 4];
+    out[i * 2 + 1] = digits[in[i] & 15];
+  }
+  out[n * 2] = 0;
+}
+
+bool isHex64(const char *s) {
+  if (!s || strlen(s) != 64) return false;
+  for (int i = 0; i < 64; i++) {
+    if (!isdigit((unsigned char)s[i]) && !(s[i] >= 'a' && s[i] <= 'f')) return false;
+  }
+  return true;
+}
+
+// Boot: work out what we are running and how the last web update ended.
+void fwBootCheck() {
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  if (running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+      state == ESP_OTA_IMG_PENDING_VERIFY) {
+    fwPendingVerify = true;
+  }
+  uint8_t sha[32];
+  if (running && esp_partition_get_sha256(running, sha) == ESP_OK) toHex(sha, 32, fwDigest);
+
+  prefs.begin("quotacfg", false);
+  if (prefs.isKey("fwbad")) strlcpy(fwBadSha, prefs.getString("fwbad", "").c_str(), sizeof(fwBadSha));
+  if (prefs.isKey("fwpend")) {
+    String pend = prefs.getString("fwpend", "");
+    if (pend == fwDigest) {
+      // Booted into the new build. "ok" waits for the first good poll if the
+      // bootloader is still watching it (fwConfirmGood); otherwise it is final.
+      if (!fwPendingVerify) {
+        strlcpy(fwResult, "ok", sizeof(fwResult));
+        prefs.remove("fwpend");
+        prefs.remove("fwsha");
+      }
+    } else {
+      // We are back on the old build: the new one never confirmed itself.
+      String bad = prefs.getString("fwsha", "");
+      strlcpy(fwBadSha, bad.c_str(), sizeof(fwBadSha));
+      if (bad.length()) prefs.putString("fwbad", bad);
+      strlcpy(fwResult, "rolled-back", sizeof(fwResult));
+      prefs.remove("fwpend");
+      prefs.remove("fwsha");
+    }
+  }
+  prefs.end();
+  Serial.printf("fw %s digest=%.12s%s\n", FW_VERSION, fwDigest, fwPendingVerify ? " (pending verify)" : "");
+}
+
+void fwConfirmGood() {
+  if (!fwPendingVerify) return;
+  fwPendingVerify = false;
+  esp_ota_mark_app_valid_cancel_rollback();
+  prefs.begin("quotacfg", false);
+  if (prefs.isKey("fwpend") && prefs.getString("fwpend", "") == fwDigest) {
+    strlcpy(fwResult, "ok", sizeof(fwResult));
+    prefs.remove("fwpend");
+    prefs.remove("fwsha");
+    prefs.remove("fwbad");
+  }
+  prefs.end();
+  Serial.println("fw: new build confirmed, rollback cancelled");
+}
+
+// A build that cannot reach the server is rolled back, unless someone is in
+// the middle of the setup portal fixing the Wi-Fi.
+void fwRollbackDeadline() {
+  if (!fwPendingVerify || millis() < FW_VERIFY_MS) return;
+  if (portalMode && WiFi.softAPgetStationNum() > 0) return;
+  Serial.println("fw: no good poll since the update; rolling back");
+  esp_ota_mark_app_invalid_rollback_and_reboot();
+  fwPendingVerify = false;  // only reached if there is nothing to roll back to
+}
+
+void fwParseOffer(JsonDocument &doc) {
+  fwOffer.pending = false;
+  JsonObject fw = doc["fw"].as<JsonObject>();
+  if (fw.isNull()) return;
+  const char *s = fw["s"] | "";
+  const char *d = fw["d"] | "";
+  const char *t = fw["t"] | "";
+  const char *v = fw["v"] | "";
+  uint32_t n = fw["n"] | 0;
+  if (!isHex64(s) || !isHex64(d) || !isHex64(t) || n == 0) return;
+  if (!strcmp(d, fwDigest)) return;  // already running it
+  if (!strcmp(s, fwBadSha)) return;  // it booted once and rolled back
+  if (!strcmp(s, fwFailedSha) && millis() - fwFailedAt < FW_RETRY_MS) return;
+  strlcpy(fwOffer.sha, s, sizeof(fwOffer.sha));
+  strlcpy(fwOffer.digest, d, sizeof(fwOffer.digest));
+  strlcpy(fwOffer.tag, t, sizeof(fwOffer.tag));
+  strlcpy(fwOffer.ver, v, sizeof(fwOffer.ver));
+  fwOffer.size = n;
+  fwOffer.pending = true;
+}
+
+bool fwTagOk() {
+  char msg[160];
+  snprintf(msg, sizeof(msg), "usage-monitor-fw|%s|%lu", fwOffer.sha, (unsigned long)fwOffer.size);
+  uint8_t mac[32];
+  if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), (const uint8_t *)cfgOtaPass,
+                      strlen(cfgOtaPass), (const uint8_t *)msg, strlen(msg), mac) != 0) {
+    return false;
+  }
+  char hex[65];
+  toHex(mac, 32, hex);
+  uint8_t diff = 0;  // constant time
+  for (int i = 0; i < 64; i++) diff |= (uint8_t)(hex[i] ^ fwOffer.tag[i]);
+  return diff == 0;
+}
+
+void fwDrawStart() {
+  tft.fillScreen(COL_BG);
+  drawHeader(tft, "--:--:--");
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_GREEN, COL_BG);
+  tft.drawString("UPDATING", scrW / 2, scrH / 2 - 52, 4);
+  tft.setTextColor(COL_DIM, COL_BG);
+  char line[48];
+  snprintf(line, sizeof(line), "firmware v%s", fwOffer.ver[0] ? fwOffer.ver : "?");
+  tft.drawString(line, scrW / 2, scrH / 2 - 22, 2);
+  tft.drawRect(scrW / 2 - 100, scrH / 2, 200, 14, COL_LINE);
+  tft.drawString("keep the board powered", scrW / 2, scrH / 2 + 35, 2);
+}
+
+void fwDrawProgress(uint32_t got, uint32_t total) {
+  int fill = total ? (int)((uint64_t)got * 196 / total) : 0;
+  tft.fillRect(scrW / 2 - 98, scrH / 2 + 2, fill, 10, COL_GREEN);
+}
+
+// Download, hash and flash. Returns an "err:..." code, or restarts on success.
+const char *fwDownload(NetworkClient &client, bool tls) {
+  static char err[24];
+  // The image sits next to the device endpoint: /api/device -> /api/firmware/image.
+  String path = cfgPath;
+  int slash = path.lastIndexOf('/');
+  path = (slash >= 0 ? path.substring(0, slash) : String("")) + "/firmware/image";
+
+  HTTPClient http;
+  http.setConnectTimeout(5000);
+  http.setTimeout(15000);
+  if (!http.begin(client, cfgHost, cfgPort, path, tls)) return "err:http 0";
+  if (cfgToken[0]) http.addHeader("X-Quota-Token", cfgToken);
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    snprintf(err, sizeof(err), "err:http %d", code);
+    return err;
+  }
+  if (http.getSize() != (int)fwOffer.size) {
+    http.end();
+    return "err:size";
+  }
+  if (!Update.begin(fwOffer.size, U_FLASH)) {
+    http.end();
+    return "err:begin";
+  }
+  fwDrawStart();
+
+  mbedtls_md_context_t md;
+  mbedtls_md_init(&md);
+  mbedtls_md_setup(&md, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 0);
+  mbedtls_md_starts(&md);
+
+  NetworkClient &stream = http.getStream();
+  static uint8_t buf[2048];
+  uint32_t got = 0;
+  uint32_t lastData = millis();
+  int lastFill = -1;
+  const char *fail = nullptr;
+  while (got < fwOffer.size) {
+    size_t avail = stream.available();
+    if (!avail) {
+      if (!stream.connected() || millis() - lastData > 15000) break;
+      delay(2);
+      continue;
+    }
+    size_t want = min(min(avail, sizeof(buf)), (size_t)(fwOffer.size - got));
+    int n = stream.read(buf, want);
+    if (n <= 0) continue;
+    mbedtls_md_update(&md, buf, n);
+    if (Update.write(buf, n) != (size_t)n) {
+      fail = "err:write";
+      break;
+    }
+    got += n;
+    lastData = millis();
+    int fill = (int)((uint64_t)got * 100 / fwOffer.size);
+    if (fill != lastFill) {
+      lastFill = fill;
+      fwDrawProgress(got, fwOffer.size);
+    }
+  }
+  http.end();
+  uint8_t sha[32];
+  mbedtls_md_finish(&md, sha);
+  mbedtls_md_free(&md);
+  char hex[65];
+  toHex(sha, 32, hex);
+
+  if (!fail && got < fwOffer.size) fail = "err:short";
+  if (!fail && strcmp(hex, fwOffer.sha)) fail = "err:sha";
+  if (fail) {
+    Update.abort();
+    return fail;
+  }
+  // end(true) has ESP-IDF verify the whole image before it becomes bootable.
+  if (!Update.end(true)) return "err:verify";
+
+  prefs.begin("quotacfg", false);
+  prefs.putString("fwpend", fwOffer.digest);
+  prefs.putString("fwsha", fwOffer.sha);
+  prefs.end();
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(COL_DIM, COL_BG);
+  tft.fillRect(0, scrH / 2 + 25, scrW, 20, COL_BG);
+  tft.drawString("installed - restarting", scrW / 2, scrH / 2 + 35, 2);
+  Serial.printf("web update: installed v%s, restarting\n", fwOffer.ver);
+  delay(600);
+  ESP.restart();
+  return nullptr;
+}
+
+void runWebUpdate() {
+  fwOffer.pending = false;
+  const char *fail = nullptr;
+  const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+  if (!cfgOtaPass[0]) {
+    fail = "err:no-ota-password";
+  } else if (!fwTagOk()) {
+    fail = "err:auth";
+  } else if (!next || fwOffer.size > next->size) {
+    fail = "err:too-big";
+  } else {
+    Serial.printf("web update: v%s, %lu bytes\n", fwOffer.ver, (unsigned long)fwOffer.size);
+    otaActive = true;  // keeps ArduinoOTA and repaints out of the way
+    dropSprite();      // TLS + flash buffers need the heap
+    if (cfgTls) {
+      NetworkClientSecure client;
+#ifdef QUOTA_TLS_CA
+      client.setCACert(QUOTA_TLS_CA);
+#else
+      client.setInsecure();
+#endif
+      fail = fwDownload(client, true);
+    } else {
+      NetworkClient client;
+      fail = fwDownload(client, false);
+    }
+    otaActive = false;
+  }
+  if (!fail) return;
+  strlcpy(fwResult, fail, sizeof(fwResult));
+  strlcpy(fwFailedSha, fwOffer.sha, sizeof(fwFailedSha));
+  fwFailedAt = millis();
+  Serial.printf("web update refused/failed: %s\n", fail);
+  makeSprite();
+  lastFrameSig = "";  // full repaint on the next poll
+  repaint();
 }
 
 bool fetchWith(NetworkClient &client, bool tls) {
@@ -1252,12 +1642,19 @@ bool fetchWith(NetworkClient &client, bool tls) {
   if (cfgToken[0]) {
     http.addHeader("X-Quota-Token", cfgToken);  // matches DEVICE_TOKEN (or QUOTA_TOKEN) on the server
   }
+  // What we run, for the /config updater panel (and so it skips offering us
+  // the build we already have).
+  http.addHeader("X-Fw-Id", otaHost);
+  http.addHeader("X-Fw-Version", FW_VERSION);
+  if (fwDigest[0]) http.addHeader("X-Fw-Digest", fwDigest);
+  if (fwResult[0]) http.addHeader("X-Fw-Result", fwResult);
   lastHttp = http.GET();
   Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
   if (lastHttp != 200) {
     http.end();
     return false;
   }
+  fwResult[0] = 0;  // delivered; the server keeps it for the panel
   // A runaway body would need several live copies on ~300KB of heap — skip the
   // frame instead of reading it. (-1 = chunked/no Content-Length; those pass.)
   int bodySize = http.getSize();
@@ -1275,6 +1672,10 @@ bool fetchWith(NetworkClient &client, bool tls) {
     lastHttp = -99;
     return false;
   }
+  // A good frame from the server: a fresh update has proven itself.
+  fwConfirmGood();
+  fwParseOffer(doc);
+  doc.remove("fw");  // never part of the redraw signature
 
   pollMs = doc["i"] | 8000;
   pollMs = constrain((int)pollMs, 5000, 10000);
@@ -1335,7 +1736,7 @@ bool fetchDevice() {
 
 void nextScreen() {
   screen = (screen + 1) % (pageCount + feedCount);
-  renderCurrent();
+  repaint();
 }
 
 void handleTouch(uint32_t now) {
@@ -1348,8 +1749,7 @@ void handleTouch(uint32_t now) {
   if (displayAsleep()) {
     wakeUntil = now + 30000;
     applyBacklight();
-    if (linkUp) renderCurrent();
-    else showHttpDown();
+    repaint();
     Serial.println("touch: wake");
     return;
   }
@@ -1414,11 +1814,13 @@ void setup() {
   snprintf(otaHost, sizeof(otaHost), "usage-monitor-%04x", suffix);
 
   loadConfig();
+  Serial.println(FW_MARKER);
+  fwBootCheck();
 
   // "your-ssid" is the secrets.example.h placeholder — treat it as unset.
   bool unprovisioned = !cfgSsid[0] || !strcmp(cfgSsid, "your-ssid");
   if (forcePortal || unprovisioned) {
-    startPortal(forcePortal ? "(after factory reset)" : "");
+    startPortal(forcePortal ? "(after factory reset)" : "", false);
     return;  // loop() services the portal; a save reboots us into station mode
   }
 
@@ -1445,7 +1847,7 @@ void setup() {
   if (!joined) {
     // Bad password, renamed network, moved house — reopen the portal instead
     // of sulking on a LINK DOWN screen forever.
-    startPortal("wifi join failed");
+    startPortal("wifi join failed", true);
     return;
   }
 
@@ -1459,10 +1861,33 @@ void setup() {
 
 void loop() {
   uint32_t nowMs = millis();
+  fwRollbackDeadline();
 
   if (portalMode) {
     portalDns.processNextRequest();
     portalServer.handleClient();
+    if (portalRetry) {
+      if (portalTrying) {
+        if (WiFi.status() == WL_CONNECTED) {
+          Serial.println("portal: saved network is back, rebooting into station mode");
+          ESP.restart();
+        }
+        if (nowMs - portalTryStart >= PORTAL_TRY_MS) {
+          WiFi.disconnect(false);  // STA half only; the setup AP stays up
+          portalTrying = false;
+          portalRetryAt = nowMs + PORTAL_RETRY_MS;
+        }
+      } else if ((int32_t)(nowMs - portalRetryAt) >= 0) {
+        // Never yank the radio while someone is filling in the form.
+        if (WiFi.softAPgetStationNum() == 0) {
+          WiFi.begin(cfgSsid, cfgPass);
+          portalTrying = true;
+          portalTryStart = nowMs;
+        } else {
+          portalRetryAt = nowMs + PORTAL_RETRY_MS;
+        }
+      }
+    }
     // Only the factory-reset hold works here (with the same countdown), so a
     // portal wedged by bad state can always be wiped.
     int b = digitalRead(0);
@@ -1509,16 +1934,14 @@ void loop() {
         wakeUntil = nowMs + 30000;
         longFired = true;
         applyBacklight();
-        // With the link down, a repaint would show a stale frame as if it were live.
-        if (linkUp) renderCurrent();
-        else showHttpDown();
+        repaint();
       }
     } else if (!longFired && nowMs - bootDownMs >= LONG_PRESS_MS) {
       autoCycle = !autoCycle;
       longFired = true;
       longWasToggle = true;
       lastCycleMs = nowMs;
-      renderCurrent();
+      repaint();
     }
     if (nowMs - bootDownMs >= RESET_WARN_MS) {
       if (!resetCountdown) {
@@ -1537,7 +1960,7 @@ void loop() {
     if (lastBoot == LOW) {
       if (resetCountdown) {
         resetCountdown = false;  // released mid-countdown: cancel, repaint
-        renderCurrent();
+        repaint();
       } else if (!longFired && nowMs - bootDownMs >= 60) {
         nextScreen();
         // A manual flip parks auto-rotate for a while so the screen doesn't jump away.
@@ -1592,6 +2015,8 @@ void loop() {
       showLinkDown("wifi dropped");
     } else if (!fetchDevice()) {
       showHttpDown();
+    } else if (fwOffer.pending && !resetCountdown) {
+      runWebUpdate();
     }
   }
 }

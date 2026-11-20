@@ -53,6 +53,11 @@ function makeState(now: number, used = 0): FeedState {
   return { windows: makeWindows(now, used) };
 }
 
+/** A live feed's state after its first good collector reading. */
+function reportedState(now: number, used = 0): FeedState {
+  return { ...makeState(now, used), metered: [...WINDOW_KEYS] };
+}
+
 function makeStore(overrides: Partial<Store> = {}): Store {
   return {
     title: "USAGE MONITOR",
@@ -592,8 +597,8 @@ describe("toDevicePayload", () => {
       makeFeed({ id: "hand", source: "manual" }),
     ];
     const state: Record<string, FeedState> = {
-      claude: makeState(T0, 95),
-      openai: makeState(T0, 95),
+      claude: reportedState(T0, 95),
+      openai: reportedState(T0, 95),
       hand: makeState(T0, 10),
     };
     const store = makeStore({ simulate: false, feeds, state });
@@ -607,6 +612,28 @@ describe("toDevicePayload", () => {
 
     const demo = toDevicePayload({ ...store, demo: true }, T0, configured);
     expect(demo.f.map((f) => f.id).sort()).toEqual(["claude", "hand", "openai"]);
+  });
+
+  it("sends no windows for a live feed that has never reported, instead of a fake 0%", () => {
+    const feeds: FeedConfig[] = [makeFeed({ id: "claude", source: "claude", unit: "%" })];
+    const store = makeStore({ simulate: false, feeds, state: { claude: makeState(T0, 0) } });
+
+    const waiting = toDevicePayload(store, T0, new Set<FeedSource>(["claude"])).f[0];
+    // The device draws WAITING for an empty window list; 0% would read as "plenty left".
+    expect(waiting.w).toEqual([]);
+    expect(waiting.lv).toBe("ok");
+    expect(buildSnapshots(store, T0).feeds[0].windows.hour.metered).toBe(false);
+
+    // After the first reading the provider's own windows show up.
+    const reported = makeStore({
+      simulate: false,
+      feeds,
+      state: { claude: { ...makeState(T0, 40), metered: ["hour", "week"] } },
+    });
+    expect(toDevicePayload(reported, T0).f[0].w).toHaveLength(2);
+
+    // Demo recordings still synthesize every window for a feed that never reported.
+    expect(toDevicePayload({ ...store, demo: true }, T0).f[0].w).toHaveLength(3);
   });
 
   it("shows the true balance above the budget and pins overdraft at $0 left", () => {
@@ -666,7 +693,7 @@ describe("toSnapshot", () => {
     const store = makeStore({
       simulate: false,
       feeds,
-      state: { claude: makeState(T0, 95), openai: makeState(T0, 95) },
+      state: { claude: reportedState(T0, 95), openai: reportedState(T0, 95) },
     });
     const snapshot = toSnapshot(store, T0, new Set<FeedSource>(["claude"]));
     // Both feeds sit at crit, but only the configured one is on the device — the

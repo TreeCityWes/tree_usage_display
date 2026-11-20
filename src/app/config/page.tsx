@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthGate } from "@/components/auth-gate";
+import { FirmwareUpdater } from "@/components/firmware-updater";
 import { SiteNav } from "@/components/site-nav";
 import { deriveCustomTheme, phosphor, THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
 import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
@@ -9,7 +10,7 @@ import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/
 const TITLE_MAX = 14;
 
 /** On/off opt-ins rendered as toggles, not password fields; mirrors FLAG_SECRET_KEYS on the server. */
-const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE"];
+const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE"];
 
 /** Sources a restore can bring back; mirrors DEFAULT_FEEDS on the server. */
 const RESTORABLE_SOURCES = [
@@ -133,6 +134,8 @@ type ConfigPayload = {
   feeds: ConfigFeed[];
   secretFields: SecretField[];
   secrets: Record<string, SecretStatus>;
+  /** Feed sources whose credentials are complete, per the server's own check. */
+  configuredSources?: string[];
 };
 
 const panelStyle = {
@@ -669,11 +672,17 @@ function ConfigForm() {
       const data = (await res.json()) as {
         ok?: boolean;
         secrets?: Record<string, SecretStatus>;
+        configuredSources?: string[];
         error?: string;
       };
       if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
       if (data.secrets) {
-        setConfig((prev) => (prev ? { ...prev, secrets: data.secrets! } : prev));
+        const secrets = data.secrets;
+        setConfig((prev) =>
+          prev
+            ? { ...prev, secrets, configuredSources: data.configuredSources ?? prev.configuredSources }
+            : prev,
+        );
       }
       setDrafts((prev) => ({ ...prev, [name]: "" }));
       setError(null);
@@ -719,11 +728,15 @@ function ConfigForm() {
     const status = config?.secrets[field.key];
     const fromEnv = status?.source === "env";
     const draft = drafts[field.key] ?? "";
-    // CLAUDE_USAGE / CODEX_USAGE are on/off opt-ins, not credentials — a masked
-    // password field asking for a "1" is the wrong control.
+    // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE are on/off opt-ins, not
+    // credentials — a masked password field asking for a "1" is the wrong control.
     const isFlag = FLAG_SECRET_KEYS.includes(field.key);
     const flagLabel =
-      field.key === "CODEX_USAGE" ? "READING THE LOCAL CODEX LOGIN" : "READING THE LOCAL CLAUDE CODE LOGIN";
+      field.key === "CODEX_USAGE"
+        ? "READING THE LOCAL CODEX LOGIN"
+        : field.key === "GROK_USAGE"
+          ? "READING THE LOCAL GROK LOGIN"
+          : "READING THE LOCAL CLAUDE CODE LOGIN";
     return (
       <div key={field.key} className="rounded-sm p-2.5" style={wellStyle}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -791,7 +804,13 @@ function ConfigForm() {
       ? secretFields.filter((field) => field.provider === providerName)
       : [];
     const live = providerStatus(feed.source);
-    const configured = fields.length === 0 || fields.some((field) => config?.secrets[field.key]?.set);
+    // Prefer the server's check: some feeds need every field (Grok: key + team
+    // id), others accept one of several (Cursor's user id is optional).
+    const configured =
+      fields.length === 0 ||
+      (config?.configuredSources
+        ? config.configuredSources.includes(feed.source)
+        : fields.some((field) => config?.secrets[field.key]?.set));
 
     return (
       <div
@@ -842,7 +861,11 @@ function ConfigForm() {
           {manual ? "MANUAL" : feed.source.toUpperCase()} · {feed.unit}
           {!manual && (
             <span className="ml-2" style={{ color: configured ? phosphor.glow : phosphor.warn }}>
-              {configured ? "CONFIGURED" : "NO KEY"}
+              {configured
+                ? "CONFIGURED"
+                : fields.some((field) => config?.secrets[field.key]?.set)
+                  ? "INCOMPLETE"
+                  : "NO KEY"}
             </span>
           )}
         </p>
@@ -1405,6 +1428,8 @@ function ConfigForm() {
             </span>
           </div>
         </section>
+
+        <FirmwareUpdater />
       </div>
     </div>
   );

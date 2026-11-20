@@ -24,6 +24,12 @@ mkdirSync(bundleDir, { recursive: true });
 const target = path.join(bundleDir, factoryBinName);
 copyFileSync(built, target);
 
+// The app-only image is what /config -> FIRMWARE UPDATE takes (the factory
+// image also carries the bootloader and partition table, which OTA cannot write).
+const appBin = path.join(firmwareDir, ".pio", "build", "cyd", "firmware.bin");
+const appTarget = path.join(bundleDir, "usage-monitor-app.bin");
+copyFileSync(appBin, appTarget);
+
 const bytes = readFileSync(target);
 const manifest = {
   env: "cyd",
@@ -36,3 +42,4 @@ writeFileSync(path.join(bundleDir, "version.json"), JSON.stringify(manifest, nul
 
 console.log(`Bundled ${factoryBinName} (${(manifest.size / 1024 / 1024).toFixed(2)} MB) → public/firmware/`);
 console.log(`sha256 ${manifest.sha256}`);
+console.log(`App image for the web updater: public/firmware/usage-monitor-app.bin (${(statSync(appTarget).size / 1024).toFixed(0)} KB)`);

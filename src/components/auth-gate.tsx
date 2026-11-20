@@ -54,6 +54,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<GateState>("loading");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const errorId = useId();
@@ -61,7 +62,13 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const res = await fetch("/api/auth/status", { cache: "no-store" });
-      const body = (await res.json()) as { setup?: boolean; authed?: boolean };
+      const body = (await res.json()) as { setup?: boolean; authed?: boolean; error?: string };
+      if (!res.ok) {
+        // A damaged password file keeps setup closed; say how to recover.
+        setState("login");
+        setError(body.error || `Server error (${res.status}).`);
+        return;
+      }
       setState(body.authed ? "authed" : body.setup ? "login" : "setup");
     } catch {
       setState("login");
@@ -86,16 +93,21 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         setError("Passwords do not match.");
         return;
       }
+      if (mode === "setup" && !code.trim()) {
+        setError("Enter the setup code from the server's terminal.");
+        return;
+      }
       setBusy(true);
       try {
         const res = await fetch(`/api/auth/${mode}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ password }),
+          body: JSON.stringify(mode === "setup" ? { password, code } : { password }),
         });
         if (res.ok) {
           setPassword("");
           setConfirm("");
+          setCode("");
           await refresh();
         } else {
           const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -108,7 +120,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         setBusy(false);
       }
     },
-    [confirm, password, refresh],
+    [code, confirm, password, refresh],
   );
 
   if (state === "authed") return <>{children}</>;
@@ -132,7 +144,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       heading={isSetup ? "CREATE ADMIN PASSWORD" : "SIGN IN"}
       sub={
         isSetup
-          ? `First run: pick the admin password for this monitor (${PASSWORD_MIN}+ characters). It is stored hashed on this server only.`
+          ? `First run: enter the setup code printed in the server's terminal (Docker: docker compose logs), then pick the admin password for this monitor (${PASSWORD_MIN}+ characters). The code proves you started the server; the password is stored hashed on it.`
           : "Enter the admin password to open the dashboard."
       }
     >
@@ -143,6 +155,29 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           void submit(isSetup ? "setup" : "login");
         }}
       >
+        {isSetup && (
+          <div>
+            <label className="sr-only" htmlFor="auth-code">
+              Setup code
+            </label>
+            <input
+              id="auth-code"
+              type="text"
+              autoFocus
+              autoComplete="one-time-code"
+              autoCapitalize="characters"
+              spellCheck={false}
+              placeholder="SETUP CODE (ABCD-EFGH)"
+              aria-label="Setup code from the server terminal"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className="w-full rounded-sm px-3 py-2 font-mono text-sm tracking-widest outline-none focus:ring-1 focus:ring-[#36ff9a]"
+              style={fieldStyle()}
+            />
+          </div>
+        )}
         <div>
           <label className="sr-only" htmlFor="auth-password">
             {isSetup ? "New password" : "Password"}
@@ -150,7 +185,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <input
             id="auth-password"
             type="password"
-            autoFocus
+            autoFocus={!isSetup}
             autoComplete={isSetup ? "new-password" : "current-password"}
             placeholder="PASSWORD"
             aria-label={isSetup ? "New password" : "Password"}

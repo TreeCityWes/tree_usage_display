@@ -35,6 +35,8 @@ function FeedStatusRow({ feed, now }: { feed: FeedSnapshot; now: number }) {
   const LEVEL_COLOR = { ok: phosphor.glow, warn: phosphor.warn, crit: phosphor.crit };
   const muted = feed.ghost || feed.stale;
   const metered = WINDOW_KEYS.filter((key) => feed.windows[key].metered);
+  // No metered window yet means the collector has not had a good reading.
+  const waiting = metered.length === 0;
   return (
     <div
       className="rounded-sm px-3 py-2"
@@ -58,10 +60,15 @@ function FeedStatusRow({ feed, now }: { feed: FeedSnapshot; now: number }) {
           className="font-mono text-[12px]"
           style={{ color: muted ? phosphor.dim : LEVEL_COLOR[feed.level] }}
         >
-          {Math.round(feed.worstPct)}%
+          {waiting ? "--" : `${Math.round(feed.worstPct)}%`}
         </span>
       </div>
       <p className="mt-1 text-[10px]" style={{ color: phosphor.dim }}>{checkedLabel(feed.checkedAt === undefined ? undefined : Math.max(0, Math.floor((now - feed.checkedAt) / 60000)))}</p>
+      {waiting && (
+        <p className="mt-2 text-[10px] tracking-[0.1em]" style={{ color: phosphor.dim }}>
+          WAITING FOR FIRST READING
+        </p>
+      )}
       <div className="mt-2 flex gap-2">
         {metered.map((key) => {
           const w = feed.windows[key];

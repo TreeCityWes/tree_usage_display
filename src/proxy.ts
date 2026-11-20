@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { APP_SLOT_BYTES, FIRMWARE_UPLOAD_PATH } from "@/lib/firmware-limits";
 
 /**
  * Stateless perimeter checks on every request (Next's middleware-successor —
@@ -62,10 +63,20 @@ export function originMatchesHost(origin: string | null, hostHeader: string | nu
   return originHost.toLowerCase() === hostHeader.trim().toLowerCase();
 }
 
+/**
+ * The firmware upload is the one non-JSON write: a raw .bin body. It still
+ * needs a non-simple content type (octet-stream forces a CORS preflight, so a
+ * foreign page cannot send it), and the Origin check above still applies.
+ */
+function isFirmwareUpload(request: Request): boolean {
+  return request.method === "POST" && new URL(request.url).pathname === FIRMWARE_UPLOAD_PATH;
+}
+
 export function contentTypeOk(request: Request): boolean {
   if (!NEEDS_JSON.has(request.method)) return true;
-  const type = request.headers.get("content-type") ?? "";
-  return type.toLowerCase().includes("application/json");
+  const type = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (isFirmwareUpload(request)) return type.startsWith("application/octet-stream");
+  return type.includes("application/json");
 }
 
 /** Route handlers buffer request.json() whole, so cap what they can be fed. */
@@ -89,9 +100,10 @@ export function bodySizeCheck(request: Request): Response | null {
   if (!Number.isFinite(length) || length < 0) {
     return NextResponse.json({ error: "Invalid Content-Length." }, { status: 400 });
   }
-  if (length > MAX_BODY_BYTES) {
+  const limit = isFirmwareUpload(request) ? APP_SLOT_BYTES : MAX_BODY_BYTES;
+  if (length > limit) {
     return NextResponse.json(
-      { error: `Request body too large (limit ${MAX_BODY_BYTES} bytes).` },
+      { error: `Request body too large (limit ${limit} bytes).` },
       { status: 413 },
     );
   }
@@ -118,7 +130,11 @@ export function perimeterCheck(request: Request): Response | null {
       }
       if (!contentTypeOk(request)) {
         return NextResponse.json(
-          { error: "Mutations must send Content-Type: application/json." },
+          {
+            error: isFirmwareUpload(request)
+              ? "Firmware uploads must send Content-Type: application/octet-stream."
+              : "Mutations must send Content-Type: application/json.",
+          },
           { status: 415 },
         );
       }

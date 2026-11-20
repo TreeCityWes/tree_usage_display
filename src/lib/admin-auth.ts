@@ -1,6 +1,7 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { readGuard, tokenMatches } from "@/lib/auth";
 
@@ -46,17 +47,51 @@ function authFile(): string {
   return path.join(dataDir(), "auth.json");
 }
 
-async function readPasswordRecord(): Promise<PasswordRecord | null> {
-  try {
-    const raw = await readFile(authFile(), "utf8");
-    const parsed = JSON.parse(raw) as PasswordRecord;
-    if (parsed?.version !== 1 || typeof parsed.salt !== "string" || typeof parsed.hash !== "string") {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
+const scryptAsync = promisify(scrypt) as (
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: typeof SCRYPT & { maxmem: number },
+) => Promise<Buffer>;
+
+/**
+ * The password file exists but cannot be trusted (unreadable, truncated,
+ * hand-edited). This must never read as "no password yet": that would reopen
+ * first-run setup to whoever reaches the server next.
+ */
+export class AuthStoreError extends Error {
+  constructor() {
+    super(
+      "The admin password file (data/auth.json) is unreadable or damaged. Stop the server, " +
+        "restore or delete that file, then start it again to choose a new password.",
+    );
+    this.name = "AuthStoreError";
   }
+}
+
+async function readPasswordRecord(): Promise<PasswordRecord | null> {
+  let raw: string;
+  try {
+    raw = await readFile(authFile(), "utf8");
+  } catch (error) {
+    // Only a genuinely absent file means "first run".
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw new AuthStoreError();
+  }
+  let parsed: PasswordRecord;
+  try {
+    parsed = JSON.parse(raw) as PasswordRecord;
+  } catch {
+    throw new AuthStoreError();
+  }
+  if (parsed?.version !== 1 || typeof parsed.salt !== "string" || typeof parsed.hash !== "string") {
+    throw new AuthStoreError();
+  }
+  return parsed;
+}
+
+export function authStoreErrorResponse(): Response {
+  return NextResponse.json({ error: new AuthStoreError().message, authStore: true }, { status: 500 });
 }
 
 export async function hasPassword(): Promise<boolean> {
@@ -73,7 +108,9 @@ export function validPasswordShape(password: unknown): password is string {
 
 export async function setPassword(password: string): Promise<void> {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, SCRYPT.keylen, { ...SCRYPT, maxmem: SCRYPT_MAXMEM });
+  // Async scrypt: the sync form would freeze every other request (including
+  // the display's polls) for the whole key derivation.
+  const hash = await scryptAsync(password, salt, SCRYPT.keylen, { ...SCRYPT, maxmem: SCRYPT_MAXMEM });
   const record: PasswordRecord = {
     version: 1,
     scrypt: SCRYPT,
@@ -96,7 +133,7 @@ export async function verifyPassword(password: string): Promise<boolean> {
   // N=16384), so a work-factor bump never invalidates an existing password.
   const params = { ...(record.scrypt ?? SCRYPT), maxmem: SCRYPT_MAXMEM };
   const expected = Buffer.from(record.hash, "hex");
-  const actual = scryptSync(password, Buffer.from(record.salt, "hex"), expected.length, params);
+  const actual = await scryptAsync(password, Buffer.from(record.salt, "hex"), expected.length, params);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
@@ -125,6 +162,58 @@ export function claimPassword(password: string): Promise<boolean> {
     () => undefined,
   );
   return attempt;
+}
+
+// ---------------------------------------------------------------------------
+// First-run setup code. The server listens on the whole LAN, so "whoever opens
+// the page first" is not good enough: the claim also needs a one-time code that
+// only the person who started the server can see (it is printed to the server
+// log). Kept on globalThis because instrumentation.ts, which prints it at
+// startup, may be bundled apart from the route handlers that check it.
+
+const SETUP_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // no 0/O/1/I/L
+const SETUP_CODE_KEY = Symbol.for("usage-monitor.setup-code");
+type SetupCodeHolder = { code: string; announced: boolean };
+
+function setupCodeHolder(): SetupCodeHolder {
+  const g = globalThis as typeof globalThis & { [SETUP_CODE_KEY]?: SetupCodeHolder };
+  if (!g[SETUP_CODE_KEY]) {
+    let code = "";
+    for (let i = 0; i < 8; i++) code += SETUP_CODE_ALPHABET[randomInt(SETUP_CODE_ALPHABET.length)];
+    g[SETUP_CODE_KEY] = { code, announced: false };
+  }
+  return g[SETUP_CODE_KEY]!;
+}
+
+/** The current one-time code, formatted the way the log shows it (ABCD-EFGH). */
+export function setupCode(): string {
+  const { code } = setupCodeHolder();
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+/** Print the code once per server process, and only while setup is still open. */
+export async function announceSetupCode(): Promise<void> {
+  const holder = setupCodeHolder();
+  if (holder.announced) return;
+  try {
+    if (await hasPassword()) return;
+  } catch {
+    return; // a damaged auth file is reported by the routes, not the banner
+  }
+  holder.announced = true;
+  const line = "=".repeat(60);
+  console.log(
+    `\n${line}\n  FIRST-RUN SETUP CODE: ${setupCode()}\n` +
+      "  Enter it on the web page with your new admin password.\n" +
+      `  It is valid until the password is set or the server restarts.\n${line}\n`,
+  );
+}
+
+export function setupCodeMatches(input: unknown): boolean {
+  if (typeof input !== "string") return false;
+  const normalized = input.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(normalized), digest(setupCodeHolder().code));
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +336,18 @@ export function recordLoginFailure(ip: string): void {
   loginFailures.set(ip, entry);
 }
 
+/**
+ * Reserve one attempt synchronously, before any await. Counting only after the
+ * password check let a burst of parallel guesses all pass the lockout check;
+ * charging up front closes that window. A successful login clears the count.
+ */
+export function beginLoginAttempt(ip: string): number {
+  const blocked = loginBlockedMs(ip);
+  if (blocked > 0) return blocked;
+  recordLoginFailure(ip);
+  return 0;
+}
+
 export function clearLoginFailures(ip: string): void {
   loginFailures.delete(ip);
 }
@@ -277,7 +378,12 @@ export async function adminGuard(request: Request): Promise<Response | null> {
   if (sessionValid(request)) return null;
   const machine = process.env.QUOTA_TOKEN;
   if (machine) return tokenMatches(request, machine) ? null : unauthorized();
-  if (!(await hasPassword())) return setupRequired();
+  try {
+    if (!(await hasPassword())) return setupRequired();
+  } catch (error) {
+    if (error instanceof AuthStoreError) return authStoreErrorResponse();
+    throw error;
+  }
   return unauthorized();
 }
 

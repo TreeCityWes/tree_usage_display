@@ -222,9 +222,10 @@ function windowSnapshot(
   const raw = state.windows[key].used;
   const used = Math.max(0, raw);
   const pct = (used / limit) * 100;
-  // Live feeds that have reported once record which windows the provider
-  // actually meters; the rest would otherwise read as a fake 0%.
-  const metered = !isLiveFeed(feed) || !state.metered || state.metered.includes(key);
+  // Live feeds record which windows the provider actually meters. Until the
+  // first reading lands none are metered, so the feed shows "waiting" instead
+  // of a fake 0% that reads as "plenty left".
+  const metered = !isLiveFeed(feed) || (state.metered?.includes(key) ?? false);
   return {
     key,
     used,
@@ -374,7 +375,9 @@ export function demoStore(store: Store, now: number): Store {
         return { t, used: at(t) };
       });
     }
-    state[feed.id] = { ...prev, windows, samples };
+    // A feed that never reported has no metered list; the recording still
+    // shows every window so the screen is never empty.
+    state[feed.id] = { ...prev, windows, samples, metered: prev.metered ?? [...WINDOW_KEYS] };
   }
   // Synthetic feeds cannot be stale — dropping the run log keeps the "!" markers off a recording.
   return { ...store, state, collectors: undefined };

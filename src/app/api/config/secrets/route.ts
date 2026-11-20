@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminGuard } from "@/lib/admin-auth";
 import { isSecretName, secretStatuses, writeSecrets } from "@/lib/secrets";
+import { configuredSources } from "@/lib/collectors/configured";
 
 export const dynamic = "force-dynamic";
 
@@ -42,5 +43,9 @@ export async function PUT(request: Request) {
   }
 
   await writeSecrets(patch);
-  return NextResponse.json({ ok: true, secrets: await secretStatuses() });
+  return NextResponse.json({
+    ok: true,
+    secrets: await secretStatuses(),
+    configuredSources: [...(await configuredSources())],
+  });
 }

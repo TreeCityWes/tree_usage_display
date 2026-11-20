@@ -22,13 +22,14 @@
 // --- Optional: only needed when the server is reachable beyond your LAN ---
 
 // Sent as X-Quota-Token on every poll. Set this to the server's DEVICE_TOKEN
-// (or its QUOTA_TOKEN — both pass the read guard). Also doubles as the
-// over-the-air update password unless a separate one is set in the portal.
+// (or its QUOTA_TOKEN — both pass the read guard). It is never used as the
+// over-the-air update password: it travels on every poll.
 // #define QUOTA_TOKEN "change-me-long-random-string"
 
-// Password for over-the-air updates (pio run -e cyd-ota). Set this even on a
-// trusted LAN — without it (and without QUOTA_TOKEN) OTA stays disabled and
-// every update needs the USB cable. The portal's OTA field overrides it.
+// Password for over-the-air updates (pio run -e cyd-ota), 8-32 characters and
+// different from QUOTA_TOKEN. Set this even on a trusted LAN — without it OTA
+// stays disabled and every update needs the USB cable. The portal's OTA field
+// overrides it.
 // #define QUOTA_OTA_PASS "change-me-different-random-string"
 
 // Default the poll to HTTPS instead of plain HTTP (e.g. a VPS behind a

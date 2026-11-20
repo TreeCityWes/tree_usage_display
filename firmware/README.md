@@ -22,24 +22,56 @@ $env:PYTHONUTF8 = "1"
 
 No `secrets.h` needed. Flash the stock build and the device boots into **setup mode**:
 
-1. The screen shows a Wi-Fi network named **`USAGE-MONITOR-XXXX`** (XXXX comes from the MAC, so two boards never collide). Join it from a phone or laptop.
+1. The screen shows a Wi-Fi network named **`USAGE-MONITOR-XXXX`** (XXXX comes from the MAC, so two boards never collide) and its **password**, a fresh random 8-character code each time setup mode starts. Join it from a phone or laptop with that password.
 2. Most OSes auto-open the setup page ("sign in to network"). If not, browse to **http://192.168.4.1**.
-3. Pick your 2.4 GHz network from the scanned list (or type a hidden SSID), enter its password, and set the server **host / port / path** (LAN IP of the machine running `npm run dev`, port `43127`, path `/api/device`). Optionally add a **device token** (sent as `X-Quota-Token`), tick **HTTPS** for a TLS-fronted server, and set an **OTA password**.
+3. Pick your 2.4 GHz network from the scanned list (or type a hidden SSID), enter its password, and set the server **host / port / path** (LAN IP of the machine running `npm run dev`, port `43127`, path `/api/device`). Optionally add a **device token** (sent as `X-Quota-Token`), tick **HTTPS** for a TLS-fronted server, and set an **OTA password** (8–32 characters, different from the token). When you reopen setup later, saved token and OTA fields show as *saved* and are never sent back to the page; leave them blank to keep them, or tick their *Clear* box to remove them.
 4. Save — the device stores everything in flash (NVS) and reboots straight onto your network.
 
-The portal only ever runs when the device is un-provisioned: after first flash, after a factory reset, or if joining the saved network fails 3 times in a row (60 s total — the screen then says `wifi join failed` and setup mode reopens, so a bad password or a renamed network never bricks the display).
+The portal only ever runs when the device is un-provisioned: after first flash, after a factory reset, or if joining the saved network fails 3 times in a row (60 s total — the screen then says `wifi join failed` and setup mode reopens, so a bad password or a renamed network never bricks the display). After a failed join the board keeps retrying the saved network in the background every 60 s while nobody is connected to the setup network, so a router reboot or power cut does not strand it in setup mode.
 
-**Security notes**: the setup AP is open, so the one-time portal submission (Wi-Fi password, device token) travels unencrypted over the air — run setup somewhere you trust, not in a café. The saved settings sit in NVS flash unencrypted; anyone with physical access and a USB cable can dump them, so factory-reset (hold BOOT 10 s) before selling or gifting the board.
+**Security notes**: the setup network uses WPA2 with the password shown on the screen, so only someone who can see the display can join it, and the portal submission (Wi-Fi password, device token) is encrypted over the air. The portal page itself is plain HTTP inside that network. With **HTTPS** ticked but no `QUOTA_TLS_CA` pinned at build time, the link to the server is encrypted but the server's identity is not verified. The saved settings sit in NVS flash unencrypted; anyone with physical access and a USB cable can dump them, so factory-reset (hold BOOT 10 s) before selling or gifting the board.
 
 ### Factory reset
 
 **Hold BOOT for 10 seconds.** After 3 s the screen shows a countdown (`RESET IN 7... RELEASE TO CANCEL`); at zero the saved config is wiped and the device reboots into the portal. Short press (next screen) and ~1 s press (auto-rotate) still work as before.
 
+## Web firmware updates (from /config)
+
+Once a board runs a build with the web updater (this one or later) and has an **OTA password**, you can update it from the browser:
+
+1. Build the app image: `npm run firmware:bundle` writes `public/firmware/usage-monitor-app.bin` (or use `firmware/.pio/build/cyd/firmware.bin`). Bump `FW_VERSION` in `src/main.cpp` so you can tell builds apart.
+2. Open `/config` → **FIRMWARE UPDATE** → **CHOOSE .BIN FILE**. The server checks the file before it keeps it, and shows each check:
+   - fits the 1.9 MB update slot;
+   - is an ESP32 image for this chip (the factory image is refused with a pointer to the app image);
+   - is complete: segment checksum and the image's own SHA-256 both match;
+   - is an application image;
+   - carries this project's build marker for this board (`USAGE-MONITOR-FW|cyd-2432s029|…`).
+3. Enter the board's **OTA password** and press **SEND TO DEVICE**. The server does not store the password. It keeps only an HMAC of the file's SHA-256 and size keyed with that password, and forgets the password.
+4. On its next poll (within ~10 s) the board sees the offer and checks it again:
+   - the HMAC must match **its own** OTA password, or it refuses (`err:auth`);
+   - the download must be exactly the announced size, and its SHA-256 must match;
+   - ESP-IDF verifies the image before it becomes bootable.
+
+   The panel shows a progress bar, then the board restarts into the new build.
+5. **Automatic rollback:** a new build has 10 minutes to fetch a good frame from the server. If it cannot, the bootloader switches back to the previous build, and the BOARDS list on `/config` shows `rolled back`. That exact file is not offered to that board again; upload a fixed build. The timer pauses while someone is connected to the setup network.
+
+The BOARDS list shows each board's id (`usage-monitor-xxxx`), version, last poll, and the outcome of its last update. A board that refused or failed a download waits 30 minutes before trying that file again. **STOP OFFERING THIS UPDATE** withdraws it; boards that already installed it keep it.
+
+Limits worth knowing:
+
+- Boards running firmware older than the web updater don't report and can't take web updates. Flash this build once over USB or ArduinoOTA.
+- Every board that should take one upload needs the same OTA password. A board with a different password reports `err:auth` and keeps its firmware.
+- The OTA password travels from your browser to the server when you press SEND. On a plain-HTTP LAN setup, anyone sniffing that request could read it. Use the server over HTTPS or a tailnet if that matters.
+- The HMAC proves the admin approved *this file*, not that it is newer. Someone who captured an old armed offer and can impersonate the server could offer that older, legitimate build again.
+- ArduinoOTA uploads go through the same rollback check: the new build must reach the server within 10 minutes.
+
 ## OTA updates (after provisioning)
 
-Once provisioned, the firmware listens for password-protected ArduinoOTA uploads as **`usage-monitor-xxxx`** — same suffix as the setup AP. The password is the **device token**, or the dedicated **OTA password** from the portal if you set one. With neither configured, OTA stays **disabled** (never unauthenticated); serial says so at boot.
+Once provisioned, the firmware listens for password-protected ArduinoOTA uploads as **`usage-monitor-xxxx`** — same suffix as the setup AP. The password is the dedicated **OTA password** from the portal (or `QUOTA_OTA_PASS` at build time). Without one, OTA stays **disabled** (never unauthenticated); serial says so at boot. The device token is **not** used as a fallback: it is sent on every poll, so reusing it would let anyone who sees one poll reflash the board.
 
-The OTA password is separate from the server's web admin password. The web `/config` page currently cannot view or change it. Save it when provisioning the device. Updating the firmware preserves the saved password; changing compile-time defaults does not override NVS settings.
+> **Upgrading from an older build:** earlier firmware accepted the device token as the OTA password. After this update, a board without a separate OTA password has OTA turned off until you set one: factory-reset (hold BOOT 10 s) and fill in the OTA password during setup, or flash once over USB with `QUOTA_OTA_PASS` defined.
+
+The OTA password is separate from the server's web admin password. The web `/config` page cannot view or change it; its FIRMWARE UPDATE panel asks you to type it each time. Save it when provisioning the device. Updating the firmware preserves the saved password; changing compile-time defaults does not override NVS settings.
 
 From the repository root:
 
@@ -71,8 +103,8 @@ Never commit `secrets.h`.
 | `QUOTA_HOST` | LAN IPv4 of the machine running `npm run dev` (`ipconfig` / `ip addr`) |
 | `QUOTA_PORT` | `43127` (or your TLS proxy's port, usually `443`, with `QUOTA_TLS`) |
 | `QUOTA_PATH` | `/api/device` |
-| `QUOTA_TOKEN` *(optional)* | Sent as `X-Quota-Token`; set to the server's `DEVICE_TOKEN` when reads are gated. Doubles as the OTA password |
-| `QUOTA_OTA_PASS` *(optional)* | Seeds the over-the-air update password — set it even on a trusted LAN, or OTA stays disabled without `QUOTA_TOKEN`/a portal-set password |
+| `QUOTA_TOKEN` *(optional)* | Sent as `X-Quota-Token`; set to the server's `DEVICE_TOKEN` when reads are gated. Not used for OTA |
+| `QUOTA_OTA_PASS` *(optional)* | Seeds the over-the-air update password (8–32 characters, different from the token) — set it even on a trusted LAN, or OTA stays disabled until one is set in the portal |
 | `QUOTA_TLS` *(optional)* | `1` to default the poll to HTTPS (VPS behind Caddy/nginx — see the root README) |
 | `QUOTA_TLS_CA` *(optional)* | PEM root CA to pin the server; without it TLS encrypts but doesn't verify identity |
 | `STATUS_LED` *(optional)* | Rear RGB status LED, default `1`; set `0` to disable |
@@ -149,7 +181,10 @@ Stale feeds (`st: 1` — a collector has been failing) render dim with a `!` aft
 
 - **`wifi join failed` + setup mode**: wrong SSID/pass, or 5 GHz-only AP. The portal reopens with your previous server settings pre-filled — just re-enter the Wi-Fi details.
 - **Setup mode after a factory-image flash**: the merged image may have cleared saved settings. Provision Wi-Fi and the server address again. Use OTA for later updates that preserve settings.
-- **OTA upload refused (auth failed)**: the `--auth` password must match the device token, or the OTA password if one was set in the portal.
+- **Web update says `refused: OTA password does not match`**: the password typed into `/config` differs from the one saved in that board's setup portal. Press STOP OFFERING, upload again, and send with the right password.
+- **Web update shows `rolled back`**: the new build booted but never got a good frame from the server within 10 minutes (Wi-Fi settings, server address, or a bug in the build). The board is back on its previous firmware. Fix the build and upload it; the same file is not retried.
+- **No boards listed under FIRMWARE UPDATE**: the board runs firmware older than the web updater. Flash once over USB (`npm run flash`) or ArduinoOTA.
+- **OTA upload refused (auth failed)**: the `--auth` password must match the OTA password set in the portal (or `QUOTA_OTA_PASS`). The device token no longer works for OTA.
 - **`http N`**: Wi-Fi is up; the GET failed. `-1` is connection refused (companion down, stale `QUOTA_HOST`, firewall, or VPN). `-99` is JSON parse. `401` from the companion itself means the server sets `DEVICE_TOKEN` and the device's token doesn't match — re-enter it in the portal. `403` (or a `401` with `DEVICE_TOKEN` unset) points at something in front of the server: a reverse proxy or VPN gateway demanding auth, or the companion's host allowlist rejecting the name. Allow inbound TCP **43127**; Windows “Public” Ethernet and Twingate commonly block LAN clients.
 - **Wrong boot mode `0x13`**: not holding BOOT during connect.
 - **White / inverted colors**: this firmware already sends `TFT_INVERSION_ON`. Dual-USB ST7789 boards need a different driver.
