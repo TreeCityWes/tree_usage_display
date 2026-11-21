@@ -11,6 +11,19 @@ export const WINDOW_MS: Record<WindowKey, number> = {
   week: 7 * 24 * 60 * 60 * 1000,
 };
 
+/**
+ * A window's real length. Collectors carry a 5-hour meter in the hour slot, a
+ * monthly one in the week slot and (OpenCode) a weekly one in the day slot
+ * (code "5H" / "M" / "W"), so the slot's own length would put the window start
+ * hours or weeks off and discard the burn history. A month is taken as 30 days.
+ */
+export function windowMs(key: WindowKey, code?: string): number {
+  if (code === "5H") return 5 * 60 * 60 * 1000;
+  if (code === "M") return 30 * 24 * 60 * 60 * 1000;
+  if (code === "W") return WINDOW_MS.week;
+  return WINDOW_MS[key];
+}
+
 export const WINDOW_CODE: Record<WindowKey, "H" | "D" | "W"> = {
   hour: "H",
   day: "D",
@@ -234,7 +247,7 @@ function windowSnapshot(
     limit,
     pct,
     remaining: Math.max(0, limit - raw),
-    resetAt: state.windows[key].resetAt ?? state.windows[key].startedAt + WINDOW_MS[key],
+    resetAt: state.windows[key].resetAt ?? state.windows[key].startedAt + windowMs(key, state.windows[key].code),
     // Levels come from the whole percent the screens print, so "70%" is never
     // drawn in the ok colour beside a 70% warn tick.
     level: alertLevel(Math.round(pct), thresholds.warnAt, thresholds.critAt),
@@ -572,7 +585,7 @@ export function applyCollectorWindows(
     metered.push(key);
     // BAL windows may report negative "used" — a balance above the budget line.
     const used = patch.code === "BAL" ? patch.used : Math.max(0, patch.used);
-    const startedAt = patch.resetAt ? patch.resetAt - WINDOW_MS[key] : prev.windows[key].startedAt;
+    const startedAt = patch.resetAt ? patch.resetAt - windowMs(key, patch.code) : prev.windows[key].startedAt;
     nextWindows[key] = { used, startedAt, resetAt: patch.resetAt, code: patch.code };
     nextSamples[key] = appendSample(prev.samples?.[key], { t: now, used }, startedAt);
   }

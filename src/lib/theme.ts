@@ -241,6 +241,8 @@ export const FEED_COLORS = {
   zai: "#9ab8ff",
   grok: "#bfe8ff",
   grokSub: "#c8d4ff",
+  antigravity: "#8ff0e0",
+  antigravity3p: "#d6c8ff",
   xApi: "#40b4ff",
   github: "#36ff9a",
   vercel: "#9ae6c9",

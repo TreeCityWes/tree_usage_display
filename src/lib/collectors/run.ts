@@ -1,5 +1,6 @@
 import { notifyAlerts } from "@/lib/alerts";
 import { collectAnthropic } from "@/lib/collectors/anthropic";
+import { collectAntigravity, collectAntigravityPartner } from "@/lib/collectors/antigravity";
 import { collectClaude, collectClaudeFable } from "@/lib/collectors/claude";
 import { collectCodex } from "@/lib/collectors/codex";
 import { collectCursor } from "@/lib/collectors/cursor";
@@ -30,6 +31,8 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "cursor", label: "Cursor", run: collectCursor },
   { id: "grok", label: "Grok", run: collectGrok },
   { id: "grok-sub", label: "SuperGrok", run: collectGrokSub },
+  { id: "antigravity", label: "Antigravity Gemini", run: collectAntigravity },
+  { id: "antigravity-3p", label: "Antigravity partner models", run: collectAntigravityPartner },
 ];
 
 let lastStatus: CollectorStatus = {

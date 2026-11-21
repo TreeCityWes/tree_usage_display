@@ -22,6 +22,7 @@ const KEY_ENVS = [
   "ZAI_API_KEY",
   "CLAUDE_USAGE",
   "CODEX_USAGE",
+  "ANTIGRAVITY_USAGE",
 ];
 
 type FetchCall = { url: string; init: RequestInit | undefined };

@@ -16,7 +16,9 @@ export type FeedSource =
   | "zai"
   | "grok"
   | "grok-sub"
-  | "cursor";
+  | "cursor"
+  | "antigravity"
+  | "antigravity-3p";
 
 /** Which device page a feed renders on: metered subscriptions vs pay-per-use API spend. */
 export type FeedGroup = "api" | "sub";

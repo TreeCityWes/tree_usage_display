@@ -10,7 +10,7 @@ import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/
 const TITLE_MAX = 14;
 
 /** On/off opt-ins rendered as toggles, not password fields; mirrors FLAG_SECRET_KEYS on the server. */
-const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE"];
+const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE", "ANTIGRAVITY_USAGE"];
 
 /** Sources a restore can bring back; mirrors DEFAULT_FEEDS on the server. */
 const RESTORABLE_SOURCES = [
@@ -26,6 +26,8 @@ const RESTORABLE_SOURCES = [
   "grok",
   "grok-sub",
   "cursor",
+  "antigravity",
+  "antigravity-3p",
 ] as const;
 
 /** feed.source → the `provider` string used by SECRET_FIELDS, so keys render inside their feed. */
@@ -42,6 +44,8 @@ const SOURCE_PROVIDER: Record<string, string> = {
   grok: "Grok",
   "grok-sub": "SuperGrok",
   cursor: "Cursor",
+  antigravity: "Antigravity",
+  "antigravity-3p": "Antigravity",
 };
 
 /** "How this feed gets data" per collector — shown on each provider card. */
@@ -69,6 +73,10 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Reads the Grok CLI login already on this machine (opt-in via GROK_USAGE=1; run `grok login`) and reports the SuperGrok/X Premium shared weekly usage pool from cli-chat-proxy.grok.com/v1/billing.",
   cursor:
     "Polls cursor.com/api/usage-summary with your session cookie for the plan's included-usage percent.",
+  antigravity:
+    "Runs the official agy CLI's /usage command on the server host (opt-in via ANTIGRAVITY_USAGE=1; agy must be installed and signed in there, tested with 1.5.13) and reports the Gemini models pool's 5-hour and weekly limits and when they reset. Never reads agy's login or calls Google directly; the JSON shape is undocumented. Pauses itself if a run is not a clean zero-cost /usage result.",
+  "antigravity-3p":
+    "The partner-models pool (Antigravity's Claude and GPT models) from the same agy /usage run (same ANTIGRAVITY_USAGE=1 opt-in): 5-hour and weekly limits and their resets.",
 };
 
 type ConfigFeed = {
@@ -739,7 +747,7 @@ function ConfigForm() {
     const status = config?.secrets[field.key];
     const fromEnv = status?.source === "env";
     const draft = drafts[field.key] ?? "";
-    // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE are on/off opt-ins, not
+    // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE / ANTIGRAVITY_USAGE are on/off opt-ins, not
     // credentials — a masked password field asking for a "1" is the wrong control.
     const isFlag = FLAG_SECRET_KEYS.includes(field.key);
     const flagLabel =
@@ -747,7 +755,9 @@ function ConfigForm() {
         ? "READING THE LOCAL CODEX LOGIN"
         : field.key === "GROK_USAGE"
           ? "READING THE LOCAL GROK LOGIN"
-          : "READING THE LOCAL CLAUDE CODE LOGIN";
+          : field.key === "ANTIGRAVITY_USAGE"
+            ? "RUNNING THE LOCAL AGY /USAGE"
+            : "READING THE LOCAL CLAUDE CODE LOGIN";
     return (
       <div key={field.key} className="rounded-sm p-2.5" style={wellStyle}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">

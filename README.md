@@ -134,6 +134,8 @@ Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the q
 | Codex | SUB | ChatGPT plan's Codex 5-hour and weekly % used (Pro reports weekly only) | Your local `codex` CLI login (`~/.codex/auth.json`, signed in with ChatGPT); opt-in via `CODEX_USAGE=1`. Never refreshes the token — run `codex` once if it expires |
 | Kimi Code | SUB | Code plan 5-hour/weekly % | `sk-kimi-` membership key from `kimi.com/code/console` (`MOONSHOT_API_KEY`) |
 | Z.AI | SUB | GLM coding-plan 5-hour/weekly % | API key from your Z.ai coding-plan console |
+| Antigravity Gemini | SUB | Google AI plan's Gemini models pool: 5-hour and weekly % used, with reset times | The official `agy` CLI's own `/usage` command (tested with agy 1.5.13), run on the server host, so agy must be installed and signed in there; opt-in via `ANTIGRAVITY_USAGE=1`, and `AGY_BIN` (an absolute path to `agy`, or `agy.exe` on Windows; a `.cmd` shim cannot be started) if it is not found. Never reads agy's login or calls Google directly. On a host without agy (a Termux phone, usually) the feeds stay off the roster. Single-model caps such as Gemini 4 Argon's weekly limit are not shown |
+| Antigravity partner models | SUB | The same plan's partner-models pool (Antigravity's Claude and GPT models): 5-hour and weekly % used, with reset times | Same `agy /usage` run and `ANTIGRAVITY_USAGE=1` opt-in as the Gemini feed: one run, two feeds |
 | Cursor | SUB | Included-usage % for the current billing month | Your own `WorkosCursorSessionToken` browser cookie, copied while logged into `cursor.com` |
 | OpenAI | API | API org spend (day/month $) | Admin API key — `platform.openai.com/settings/organization/admin-keys` (not a `sk-` inference key) |
 | Claude API | API | Anthropic org cost report (day/month $) | Admin API key (`sk-ant-admin-…`) from the Claude Console — `ANTHROPIC_ADMIN_KEY` |
@@ -146,6 +148,7 @@ Only four collectors use published APIs: **OpenAI** (organization costs), **Clau
 
 - **Claude subscription, Codex, SuperGrok** reuse the login that the vendor's own CLI saved on your computer.
 - **Cursor** reuses your browser session cookie.
+- **Antigravity** runs the official `agy` CLI's `/usage` command; the command is official but its JSON output is not a documented API. It runs agy with no shell, no stdin, an empty working folder and none of the server's other keys. A run is trusted only if it is a clean `/usage` result reporting zero turns and zero tokens; anything else (a timeout, an error, unfamiliar output) pauses the collector until you switch `ANTIGRAVITY_USAGE` off and on or restart the server, so a misbehaving agy build can cost at most one turn per server start. Don't test it from Git Bash, which rewrites `/usage` into a file path.
 - **Kimi Code, Z.AI, OpenCode Go** use your API key, but on a usage endpoint the vendor doesn't document.
 
 All of these are opt-in. They:

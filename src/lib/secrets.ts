@@ -88,10 +88,15 @@ export const SECRET_FIELDS: SecretMeta[] = [
     provider: "SuperGrok",
     hint: "Set to 1 to opt in to reading the Grok CLI login already on this machine (run `grok login`; no key to paste). Shows the SuperGrok/X Premium weekly usage pool.",
   },
+  {
+    key: "ANTIGRAVITY_USAGE",
+    provider: "Antigravity",
+    hint: "Set to 1 to opt in to running the agy CLI's /usage command on the server host (agy must be installed and signed in there; no key to paste). Shows the Gemini and partner-model pools' 5-hour and weekly limits. Set AGY_BIN in the environment to the absolute path of agy (agy.exe on Windows) if it is not found.",
+  },
 ];
 
 /** On/off opt-ins rather than credentials: only the literal "1" turns their collector on. */
-export const FLAG_SECRET_KEYS: readonly string[] = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE"];
+export const FLAG_SECRET_KEYS: readonly string[] = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE", "ANTIGRAVITY_USAGE"];
 
 export function isFlagSecret(key: string): boolean {
   return FLAG_SECRET_KEYS.includes(key);
