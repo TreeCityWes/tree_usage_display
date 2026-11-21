@@ -2,6 +2,7 @@
 #include <esp_timer.h>
 #include "display_clock.h"
 #include "touch_navigation.h"
+#include "cyd_layout.h"  // §3 layout arithmetic (and segments.h), host-tested
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
 #include <WiFi.h>
@@ -32,7 +33,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.4.0"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -203,7 +204,6 @@ void writePwm(uint8_t pin, uint32_t duty) {
 
 // Keep in lockstep with DEVICE_FEEDS_MAX in src/lib/display.ts.
 #define MAX_FEEDS 8
-#define MAX_ROWS 6      // feed rows that fit on the VIEW ALL screen
 #define CYCLE_MS 7000   // auto-rotate cadence
 #define MANUAL_HOLD_MS 30000
 #define LONG_PRESS_MS 900
@@ -218,7 +218,7 @@ struct WinData {
   long limit;
   int pct;
   uint8_t lv;     // 0 ok, 1 warn, 2 crit
-  long resetMin;  // minutes until the window resets
+  long resetMin;  // minutes until the window resets; -1 = none sent
   char disp[8];   // dollar text ("$9.60" left for BAL, "$2.10" spent); empty = draw pct
 };
 
@@ -229,9 +229,10 @@ struct FeedData {
   int worst;
   uint8_t lv;
   uint8_t ghost;  // tracked but not comparable; render dim
-  uint8_t stale;  // collector has been failing; numbers are old — render dim + "!"
+  uint8_t stale;  // collector has been failing; numbers are old — render dim
+  int16_t wa;     // warn threshold tick, percent
+  int16_t ca;     // crit threshold tick, percent
   uint8_t nWins;  // 0..3 — only the windows the provider actually meters; 0 = no reading yet
-  char group;     // 'S' SUBSCRIPTION page, 'A' API page, 0 = unpaged (old server)
   char worstDisp[10];  // dollar text for the WORST column; empty = draw worst%
   char eta[18];   // soonest-full projection ("FULL ~3:40PM"); empty = none
   WinData w[3];
@@ -249,9 +250,8 @@ bool landscape = false;
 
 FeedData feeds[MAX_FEEDS];
 int feedCount = 0;
-int subCount = 0;   // feeds tagged pg:"S"
-int apiCount = 0;   // feeds tagged pg:"A"
-int pageCount = 1;  // 2 when both pages have feeds; 1 collapses to a single roster
+// One roster page holds every feed (spec §3); the server's sort keeps the subscription tier first.
+int pageCount = 1;
 int alerts = 0;
 char clockStr[12] = "--:--:--";
 DisplayClock displayClock;
@@ -261,6 +261,7 @@ uint64_t clockTickMs = 0;
 char hdrTitle[16] = "USAGE MONITOR";
 bool linkUp = false;
 char linkDownMsg[24] = "connecting";  // last LINK DOWN reason, for honest repaints
+char lastGoodHhmm[6] = "--:--";       // server clock of the last good poll, for the footer's LINK LOST hh:mm
 
 uint32_t pollMs = 8000;
 uint32_t lastPoll = 0;
@@ -283,7 +284,7 @@ int clockSampleNext = 0;
 // Showreel origin epoch ms (`do`), or 0 when the showreel is not playing (`do` is never 0 on the wire).
 int64_t demoOriginMs = 0;
 
-int screen = 0;  // 0..pageCount-1 = roster pages, then one detail per feed
+int screen = 0;  // 0 = the roster (pageCount is 1), then one detail per feed
 bool autoCycle = false;  // BOOT flips screens; long-press enables auto-rotate
 uint32_t lastCycleMs = 0;
 uint32_t manualHoldUntil = 0;
@@ -551,230 +552,377 @@ void updateBlTier(int bright) {
 }
 #endif
 
+// ---- §3 glyphs -------------------------------------------------------------
+// Shapes come from segments.h and positions from cyd_layout.h; both are checked on the host.
+
+// A reading's group width at height h (digits plus the suffix cell), or 0 for a height with no metrics.
+int digitGroupW(int h, int value, bool waiting) {
+  const SegDigitSize *s = segDigitSize(h);
+  if (!s) return 0;
+  SegDigitLayout lay;
+  segDigitLayout(s, value, waiting, 0, &lay);
+  return lay.w;
+}
+
+// Seven-segment reading, right-aligned to `right` with its top at `top`. Unlit segments are `line` (the
+// CYD's ghost), the suffix is `dim`; waiting draws a plain `dim` `--` with no ghosts (ghost eights behind
+// it would read as a number; phone glyphInk). Returns the group's left edge.
 template <typename D>
-void drawHeader(D &dev, const char *clock) {
-  dev.fillRect(0, 0, scrW, 22, COL_BG);
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_GREEN, COL_BG);
-  dev.drawString(hdrTitle, 4, 4, 2);
-  dev.setTextDatum(TR_DATUM);
-  dev.setTextColor(COL_TEXT, COL_BG);
-  dev.drawString(clock, scrW - 4, 4, 2);
-  dev.drawFastHLine(0, 22, scrW, COL_LINE);
-}
-
-template <typename D>
-void drawFooter(D &dev) {
-  dev.drawFastHLine(0, scrH - 24, scrW, COL_LINE);
-  dev.setTextDatum(TL_DATUM);
-  if (demoMode) {
-    dev.setTextColor(COL_WARN, COL_BG);
-    dev.drawString("DEMO", 4, scrH - 16, 1);
-  } else if (autoCycle) {
-    dev.setTextColor(COL_GREEN, COL_BG);
-    dev.drawString("AUTO", 4, scrH - 16, 1);
-  } else {
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("MANUAL", 4, scrH - 16, 1);
+int drawDigits(D &dev, int right, int top, int h, int value, bool waiting, uint16_t col) {
+  const SegDigitSize *s = segDigitSize(h);
+  if (!s) {  // a height missing from segments.h: skip the glyph rather than dereference null
+    Serial.printf("no digit metrics for h%d\n", h);
+    return right;
   }
-
-  // Screen pips: one per roster page (blue), then one per feed (green).
-  int total = pageCount + feedCount;
-  int w = total * 10 - 4;
-  int x0 = scrW / 2 - w / 2;
-  for (int i = 0; i < total; i++) {
-    int x = x0 + i * 10;
-    if (i == screen) dev.fillRect(x, scrH - 15, 6, 5, i < pageCount ? COL_BLUE : COL_GREEN);
-    else dev.drawRect(x, scrH - 15, 6, 5, COL_LINE);
-  }
-
-  dev.setTextDatum(TR_DATUM);
-  char buf[16];
-  if (alerts > 0) {
-    dev.setTextColor(COL_WARN, COL_BG);
-    snprintf(buf, sizeof(buf), "ALERT %d", alerts);
-  } else {
-    dev.setTextColor(COL_DIM, COL_BG);
-    snprintf(buf, sizeof(buf), "NOMINAL");
-  }
-  dev.drawString(buf, scrW - 4, scrH - 16, 1);
-}
-
-// Roster rows show at most two windows: the shortest and longest the provider
-// meters (payload order is shortest-first), so a 5H/W split reads as burn-rate
-// vs plan budget. A worst middle window (e.g. a crit D) swaps in over the
-// calmer end so an alerting window is never hidden. Keep in lockstep with
-// pickWindows() in src/components/lcd-screen.tsx.
-int pickWindows(const FeedData &f, int idx[2]) {
-  if (f.nWins == 0) return 0;
-  if (f.nWins == 1) {
-    idx[0] = 0;
-    return 1;
-  }
-  int a = 0, b = f.nWins - 1;
-  int wi = 0;
-  for (int j = 1; j < f.nWins; j++) {
-    if (f.w[j].pct > f.w[wi].pct) wi = j;
-  }
-  if (wi != a && wi != b) {
-    if (f.w[a].pct <= f.w[b].pct) a = wi;
-    else b = wi;
-  }
-  idx[0] = a;
-  idx[1] = b;
-  return 2;
-}
-
-// Labeled mini-bars — one per picked window, each filled and colored by its own level.
-template <typename D>
-void drawWindowBars(D &dev, int y, const FeedData &f) {
-  int idx[2];
-  int n = pickWindows(f, idx);
-  if (n == 0) {
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("WAITING FOR FIRST READING", 4, y + 2, 1);
-    return;
-  }
-  const int gap = 8;
-  int colW = (scrW - 8 - gap * (n - 1)) / n;
-  bool dimmed = f.ghost || f.stale;
-  for (int i = 0; i < n; i++) {
-    const WinData &w = f.w[idx[i]];
-    int x = 4 + i * (colW + gap);
-    uint16_t col = dimmed ? COL_DIM : levelColor(w.lv);
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(dimmed ? COL_DIM : COL_BLUE, COL_BG);
-    dev.drawString(w.k, x, y, 1);
-    char pct[8];
-    snprintf(pct, sizeof(pct), "%d", w.pct);
-    dev.setTextColor(col, COL_BG);
-    dev.drawString(w.disp[0] ? w.disp : pct, x + 6 * strlen(w.k) + 4, y, 1);
-    dev.fillRect(x, y + 10, colW, 5, COL_PANEL);
-    int fill = constrain(w.pct, 0, 100) * colW / 100;
-    dev.fillRect(x, y + 10, fill, 5, col);
-  }
-}
-
-// Which roster does a given screen index show? 'S'/'A' with two pages, the
-// only-populated group with one, and 0 (= VIEW ALL) for unpaged old servers.
-char pageGroupFor(int s) {
-  if (pageCount == 2) return s == 0 ? 'S' : 'A';
-  if (subCount > 0 && apiCount == 0) return 'S';
-  if (apiCount > 0 && subCount == 0) return 'A';
-  return 0;
-}
-
-const char *pageTitle(char group) {
-  if (group == 'S') return "SUBSCRIPTION";
-  if (group == 'A') return "API";
-  return "VIEW ALL";
-}
-
-// A feed lands on the SUBSCRIPTION page when untagged — same default as the server.
-bool onPage(const FeedData &f, char group) {
-  if (group == 0) return true;
-  return f.group == group || (group == 'S' && f.group == 0);
-}
-
-template <typename D>
-void drawRosterScreen(D &dev, char group) {
-  dev.fillScreen(COL_BG);
-  drawHeader(dev, clockStr);
-
-  int idxs[MAX_FEEDS];
-  int n = 0;
-  for (int i = 0; i < feedCount; i++) {
-    if (onPage(feeds[i], group)) idxs[n++] = i;
-  }
-
-  if (n == 0) {
-    dev.setTextDatum(MC_DATUM);
-    dev.setTextColor(COL_WARN, COL_BG);
-    dev.drawString("NO FEEDS", scrW / 2, scrH / 2 - 20, 4);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("Open /config on your server", scrW / 2, scrH / 2 + 10, 2);
-    dev.drawString("Add a feed or turn on demo mode", scrW / 2, scrH / 2 + 30, 2);
-    drawFooter(dev);
-    return;
-  }
-
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_BLUE, COL_BG);
-  dev.drawString(pageTitle(group), 4, 27, 1);
-  if (!landscape) {
-    // Landscape rows label every window inline, so the column header only
-    // applies to the portrait worst-value column.
-    dev.setTextDatum(TR_DATUM);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("WORST", scrW - 4, 27, 1);
-  }
-
-  int rows = min(n, MAX_ROWS);
-  for (int i = 0; i < rows; i++) {
-    FeedData &f = feeds[idxs[i]];
-    bool dimRow = f.ghost || f.stale;
-    char nm[24];
-    char pct[12];
-    if (f.nWins == 0) snprintf(pct, sizeof(pct), "--");
-    else snprintf(pct, sizeof(pct), "%d%%", f.worst);
-    if (!landscape) {
-      // Portrait: 42px rows — name + worst on top, per-window mini-bars below.
-      int y = 40 + i * 42;
-      dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(dimRow ? COL_DIM : COL_TEXT, COL_BG);
-      if (f.stale) snprintf(nm, sizeof(nm), "%s!", f.name);  // collector failing
-      else snprintf(nm, sizeof(nm), "%s", f.name);
-      dev.drawString(nm, 4, y, 2);
-      dev.setTextDatum(TR_DATUM);
-      dev.setTextColor(dimRow ? COL_DIM : levelColor(f.lv), COL_BG);
-      dev.drawString(f.worstDisp[0] ? f.worstDisp : pct, scrW - 4, y, 2);
-      drawWindowBars(dev, y + 18, f);
-    } else {
-      // Landscape: 28px rows — name, then up to two labeled window clusters
-      // (code + value over a bar) so the 5H vs W/M split reads inline.
-      int y = 40 + i * 28;
-      int idx[2];
-      int nw = pickWindows(f, idx);
-      dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(dimRow ? COL_DIM : COL_TEXT, COL_BG);
-      if (f.stale) snprintf(nm, sizeof(nm), "%.14s!", f.name);
-      else snprintf(nm, sizeof(nm), "%.14s", f.name);
-      dev.drawString(nm, 4, y + 3, 2);
-      const int clX = 128, clW = 188, gap = 8;
-      int colW = nw == 2 ? 90 : clW;
-      if (nw == 0) {
-        dev.setTextDatum(TL_DATUM);
-        dev.setTextColor(COL_DIM, COL_BG);
-        dev.drawString("WAITING", clX, y + 7, 1);
-      }
-      for (int j = 0; j < nw; j++) {
-        const WinData &w = f.w[idx[j]];
-        int cx = clX + j * (colW + gap);
-        uint16_t col = dimRow ? COL_DIM : levelColor(w.lv);
-        dev.setTextDatum(TL_DATUM);
-        dev.setTextColor(dimRow ? COL_DIM : COL_BLUE, COL_BG);
-        dev.drawString(w.k, cx, y + 7, 1);
-        char wp[8];
-        snprintf(wp, sizeof(wp), "%d%%", w.pct);
-        dev.setTextDatum(TR_DATUM);
-        dev.setTextColor(col, COL_BG);
-        dev.drawString(w.disp[0] ? w.disp : wp, cx + colW, y + 3, 2);
-        dev.fillRect(cx, y + 20, colW, 5, COL_PANEL);
-        int fill = constrain(w.pct, 0, 100) * colW / 100;
-        dev.fillRect(cx, y + 20, fill, 5, col);
-      }
+  SegDigitLayout lay;
+  segDigitLayout(s, value, waiting, 0, &lay);
+  const int x0 = right - lay.w;
+  const uint16_t on = waiting ? COL_DIM : col;
+  const uint16_t ghost = waiting ? COL_BG : COL_LINE;  // painted, not skipped, so a repaint clears old ink
+  for (int c = 0; c < lay.cells; c++) {
+    const int cx = x0 + lay.cellX[c];
+    for (int k = 0; k < 7; k++) {
+      const SegRect &r = s->seg[k];
+      dev.fillRect(cx + r.x, top + r.y, r.w, r.h, ((lay.mask[c] >> k) & 1) ? on : ghost);
     }
   }
-
-  if (n > rows) {
-    dev.setTextDatum(TR_DATUM);
-    dev.setTextColor(COL_DIM, COL_BG);
-    char more[12];
-    snprintf(more, sizeof(more), "+%d MORE", n - rows);
-    dev.drawString(more, scrW - 4, landscape ? 209 : 286, 1);
+  const int sx = x0 + lay.suffixX;
+  const int sy = top + lay.suffixY;
+  if (lay.suffix == SEG_SUFFIX_PCT) {
+    for (int k = 0; k < 2; k++) {
+      const SegRect &d = s->pctDot[k];
+      dev.fillRect(sx + d.x, sy + d.y, d.w, d.h, COL_DIM);
+    }
+    // The slash as clipped spans (cydSlashSpan): no anti-aliased ink outside the suffix cell.
+    for (int y = 0; y < s->pctH; y++) {
+      int a, b;
+      if (cydSlashSpan(s->pctSlash, s->pctW, s->pctH, y, &a, &b)) dev.drawFastHLine(sx + a, sy + y, b - a, COL_DIM);
+    }
+  } else if (lay.suffix == SEG_SUFFIX_PLUS) {
+    for (int k = 0; k < 2; k++) {
+      const SegRect &p = s->plus[k];
+      dev.fillRect(sx + p.x, sy + p.y, p.w, p.h, COL_DIM);
+    }
   }
+  return x0;
+}
 
+// A 20-cell bar at (x, y), at most w px wide (trimmed on the right), with the warn and crit ticks. Lit
+// cells take the level colour and the last lit cell (the needle) is `text`; muted (stale, tracked) draws
+// every lit mark and both ticks in `dim`. Waiting is an empty track with `dim` ticks (no reading, no level
+// colour; phone glyphInk). The needle is repainted over the ticks, so a high threshold on a short bar
+// cannot hide it; the ticks keep their 2 px overhangs.
+template <typename D>
+void drawBar(D &dev, int x, int y, int w, int h, int pct, bool waiting, uint16_t col, bool muted, int wa, int ca) {
+  const int cell = segBarCell(w);
+  const int trim = segBarTrim(w);
+  const int lit = waiting ? 0 : segLitCount(pct, SEG_BAR_CELLS);
+  const bool quiet = muted || waiting;
+  const uint16_t litCol = quiet ? COL_DIM : col;
+  const uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+  for (int i = 0; i < SEG_BAR_CELLS; i++) {
+    const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
+    dev.fillRect(x + i * (cell + SEG_BAR_GAP), y, cell, h, c);
+  }
+  const int tickY = y - SEG_TICK_BAR_OVERHANG;
+  const int tickH = h + 2 * SEG_TICK_BAR_OVERHANG;
+  dev.fillRect(x + segBarTickX(wa, trim), tickY, SEG_TICK_W, tickH, quiet ? COL_DIM : COL_WARN);
+  dev.fillRect(x + segBarTickX(ca, trim), tickY, SEG_TICK_W, tickH, quiet ? COL_DIM : COL_CRIT);
+  if (lit > 0) dev.fillRect(x + (lit - 1) * (cell + SEG_BAR_GAP), y, cell, h, needle);
+}
+
+// ---- §3 chrome ---------------------------------------------------------------
+
+// The clock, right-aligned in the 92x24 patch at the header's right end.
+template <typename D>
+void drawClockText(D &dev, const char *clock, int right) {
+  dev.setTextDatum(MR_DATUM);
+  dev.setTextColor(COL_TEXT, COL_BG);
+  dev.drawString(clock, right, CYD_HEADER_H / 2, 2);
+}
+
+// Header [0,24): the title in FONT2 (the phone's 75% `text`), cut at a character with `.` to the space
+// before the clock patch minus 4 px; the clock; the rule at y 24.
+template <typename D>
+void drawHeader(D &dev, const char *clock) {
+  dev.fillRect(0, 0, scrW, CYD_HEADER_H, COL_BG);
+  char title[sizeof(hdrTitle)];
+  cydFitText(hdrTitle, cydTitleRight(scrW) - CYD_EDGE, [&dev](const char *s) { return (int)dev.textWidth(s, 2); },
+             title, sizeof(title));
+  dev.setTextDatum(ML_DATUM);
+  dev.setTextColor(dev.alphaBlend(191, COL_TEXT, COL_BG), COL_BG);
+  dev.drawString(title, CYD_EDGE, CYD_HEADER_H / 2, 2);
+  drawClockText(dev, clock, scrW - CYD_EDGE);
+  dev.drawFastHLine(0, CYD_HEADER_H, scrW, COL_LINE);
+}
+
+// 8 px L-arms in `line` at the four content corners (y 26 and H-27).
+template <typename D>
+void drawBrackets(D &dev, uint16_t col) {
+  const int a = CYD_BRACKET_ARM;
+  const int t = CYD_CONTENT_TOP;
+  const int b = cydContentBottom(scrH) - 1;
+  const int r = scrW - 1;
+  dev.drawFastHLine(0, t, a, col);
+  dev.drawFastVLine(0, t, a, col);
+  dev.drawFastHLine(r - a + 1, t, a, col);
+  dev.drawFastVLine(r, t, a, col);
+  dev.drawFastHLine(0, b, a, col);
+  dev.drawFastVLine(0, b - a + 1, a, col);
+  dev.drawFastHLine(r - a + 1, b, a, col);
+  dev.drawFastVLine(r, b - a + 1, a, col);
+}
+
+// Footer: rule at H-25; `DEMO` on the left; one pip per screen in the centre (none for a single feed);
+// on the right LINK LOST hh:mm, NO FRESH DATA (both also take the centre), N ALERTS or NOMINAL. On cold
+// start the right is empty.
+template <typename D>
+void drawFooter(D &dev, bool coldStart = false) {
+  const int mid = cydFooterTop(scrH) + 12;
+  dev.drawFastHLine(0, cydFooterRule(scrH), scrW, COL_LINE);
+  if (demoMode) {
+    dev.setTextDatum(ML_DATUM);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("DEMO", CYD_EDGE, mid, 2);
+  }
+  // Only fresh, metered, non-ghost feeds speak for the footer (and set the alert colour).
+  int eligible = 0;
+  uint8_t worst = 0;
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    if (cydFeedState(f.nWins, f.stale, f.ghost) != CYD_STATE_NONE) continue;
+    eligible++;
+    if (f.lv > worst) worst = f.lv;
+  }
+  const uint8_t kind = cydFooterKind(coldStart, !linkUp, eligible, alerts);
+  const bool takesCentre = kind == CYD_FOOT_LINK_LOST || kind == CYD_FOOT_NO_FRESH || kind == CYD_FOOT_EMPTY;
+  const int pips = takesCentre ? 0 : cydPipCount(pageCount + feedCount, feedCount);
+  for (int i = 0; i < pips; i++) {
+    dev.fillRect(cydPipX(scrW, pips, i), mid - CYD_PIP_H / 2, CYD_PIP_W, CYD_PIP_H, i == screen ? COL_TEXT : COL_LINE);
+  }
+  char right[24] = "";
+  uint16_t col = COL_DIM;
+  if (kind == CYD_FOOT_LINK_LOST) {
+    snprintf(right, sizeof(right), "LINK LOST %s", lastGoodHhmm);
+    col = COL_WARN;
+  } else if (kind == CYD_FOOT_NO_FRESH) {
+    snprintf(right, sizeof(right), "NO FRESH DATA");
+  } else if (kind == CYD_FOOT_ALERTS) {
+    // Room from the pips' right edge (+6) to the right margin; only the number shows if the words miss it.
+    const int left = pips ? cydPipX(scrW, pips, 0) + cydPipsWidth(pips) + 6 : scrW / 2;
+    cydAlertText(right, sizeof(right), alerts, true);
+    if ((int)dev.textWidth(right, 2) > scrW - CYD_EDGE - left) cydAlertText(right, sizeof(right), alerts, false);
+    col = levelColor(worst < 1 ? 1 : worst);
+  } else if (kind == CYD_FOOT_NOMINAL) {
+    snprintf(right, sizeof(right), "NOMINAL");
+  }
+  if (right[0]) {
+    dev.setTextDatum(MR_DATUM);
+    dev.setTextColor(col, COL_BG);
+    dev.drawString(right, scrW - CYD_EDGE, mid, 2);
+  }
+}
+
+// ---- §3 roster ------------------------------------------------------------------
+
+uint8_t feedState(const FeedData &f) { return cydFeedState(f.nWins, f.stale, f.ghost); }
+bool feedMuted(uint8_t state) { return state == CYD_STATE_STALE || state == CYD_STATE_TRACKED; }
+
+int windowPcts(const FeedData &f, int *out) {
+  for (int i = 0; i < f.nWins; i++) out[i] = f.w[i].pct;
+  return f.nWins;
+}
+
+// The dial window (highest percent), or nullptr for a waiting feed.
+const WinData *dialWin(const FeedData &f) {
+  int pcts[3];
+  const int i = cydDialWindow(pcts, windowPcts(f, pcts));
+  return i < 0 ? nullptr : &f.w[i];
+}
+
+template <typename D>
+void drawFitted(D &dev, const char *text, int x, int y, int maxW, int font) {
+  char out[24];
+  cydFitText(text, maxW, [&dev, font](const char *s) { return (int)dev.textWidth(s, font); }, out, sizeof(out));
+  dev.drawString(out, x, y, font);
+}
+
+// The code/state column: a state word in `dim`, else the dial window's code in `accent` (`dim` if muted).
+template <typename D>
+void drawCodeOrState(D &dev, const FeedData &f, int x, int y, int maxW) {
+  const uint8_t state = feedState(f);
+  const WinData *dw = dialWin(f);
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(state != CYD_STATE_NONE ? COL_DIM : COL_BLUE, COL_BG);
+  drawFitted(dev, state != CYD_STATE_NONE ? cydStateWord(state) : (dw ? dw->k : ""), x, y, maxW, 2);
+}
+
+// Portrait, 2-4 feeds: big digits right-aligned to x 232, the name beside them, then bar lines.
+template <typename D>
+void drawRosterPortrait(D &dev) {
+  const CydRosterP L = cydRosterPortrait(feedCount);
+  int h[MAX_FEEDS], slotRight[MAX_FEEDS];
+  bool font4 = true;  // one name that misses its slot in FONT4 drops the whole page to FONT2
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    const bool waiting = f.nWins == 0;
+    h[i] = cydDigitH(L.h2, L.h3, f.worst, waiting);
+    slotRight[i] = CYD_P_DIGIT_RIGHT - digitGroupW(h[i], f.worst, waiting) - 8;
+    if ((int)dev.textWidth(f.name, 4) > slotRight[i] - CYD_EDGE) font4 = false;
+  }
+  const int font = font4 ? 4 : 2;
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    const int row = CYD_CONTENT_TOP + i * L.stride;
+    const uint8_t state = feedState(f);
+    const bool muted = feedMuted(state);
+    const bool waiting = state == CYD_STATE_WAITING;
+    drawDigits(dev, CYD_P_DIGIT_RIGHT, row + 4, h[i], f.worst, waiting, muted ? COL_DIM : levelColor(f.lv));
+    dev.setTextDatum(ML_DATUM);
+    dev.setTextColor(COL_TEXT, COL_BG);
+    drawFitted(dev, f.name, CYD_EDGE, row + 4 + h[i] / 2, slotRight[i] - CYD_EDGE, font);
+
+    dev.setTextDatum(TR_DATUM);
+    if (waiting) {
+      // No windows yet: one synthetic line, an empty track and WAITING.
+      const int y = row + L.lineTop;
+      drawBar(dev, CYD_P_BAR_X, y + 3, CYD_P_BAR_RIGHT_STATE - CYD_P_BAR_X, CYD_P_BAR_H, 0, true, COL_LINE, false,
+              f.wa, f.ca);
+      dev.setTextColor(COL_DIM, COL_BG);
+      dev.drawString(cydStateWord(state), CYD_P_DIGIT_RIGHT, y, 2);
+      continue;
+    }
+    int pcts[3], lines[3], worstLine;
+    const int nl = cydRosterLines(pcts, windowPcts(f, pcts), L.lines, lines, &worstLine);
+    for (int j = 0; j < nl; j++) {
+      const WinData &w = f.w[lines[j]];
+      const int y = row + L.lineTop + j * L.linePitch;
+      dev.setTextDatum(TL_DATUM);
+      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
+      dev.drawString(w.k, CYD_EDGE, y, 2);
+      // Right text: the worst line carries the state word, else its reset (none for BAL or a missing
+      // reset); other lines carry their value.
+      char text[12];
+      uint16_t textCol = COL_DIM;
+      if (j == worstLine && state != CYD_STATE_NONE) {
+        snprintf(text, sizeof(text), "%s", cydStateWord(state));
+      } else if (j == worstLine && strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) {
+        fmtDur(text, sizeof(text), w.resetMin);
+      } else {
+        cydPctText(text, sizeof(text), w.pct);
+        textCol = muted ? COL_DIM : levelColor(w.lv);
+      }
+      dev.setTextDatum(TR_DATUM);
+      dev.setTextColor(textCol, COL_BG);
+      dev.drawString(text, CYD_P_DIGIT_RIGHT, y, 2);
+      const int barRight = cydPortraitBarRight((int)dev.textWidth(text, 2), state != CYD_STATE_NONE);
+      drawBar(dev, CYD_P_BAR_X, y + 3, barRight - CYD_P_BAR_X, CYD_P_BAR_H, w.pct, false, levelColor(w.lv), muted,
+              f.wa, f.ca);
+    }
+  }
+}
+
+// Portrait, 5-8 feeds (stride 33): name, code or state, value; an 8 px bar below.
+template <typename D>
+void drawRosterPortraitDense(D &dev) {
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    const int row = CYD_CONTENT_TOP + i * CYD_P_DENSE_STRIDE;
+    const uint8_t state = feedState(f);
+    const bool muted = feedMuted(state);
+    const bool waiting = state == CYD_STATE_WAITING;
+    const WinData *dw = dialWin(f);
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(COL_TEXT, COL_BG);
+    drawFitted(dev, f.name, CYD_EDGE, row + 2, CYD_P_DENSE_NAME_RIGHT - CYD_EDGE, 2);
+    drawCodeOrState(dev, f, CYD_P_DENSE_CODE_X, row + 2, CYD_P_DENSE_CODE_W);
+    char value[8];
+    if (waiting) snprintf(value, sizeof(value), "--");
+    else cydPctText(value, sizeof(value), f.worst);
+    dev.setTextDatum(TR_DATUM);
+    dev.setTextColor(waiting || muted ? COL_DIM : levelColor(f.lv), COL_BG);
+    dev.drawString(value, CYD_P_DIGIT_RIGHT, row + 2, 2);
+    drawBar(dev, CYD_P_DENSE_BAR_X, row + 22, CYD_P_DENSE_BAR_RIGHT - CYD_P_DENSE_BAR_X, CYD_P_DENSE_BAR_H,
+            dw ? dw->pct : 0, waiting, dw ? levelColor(dw->lv) : COL_LINE, muted, f.wa, f.ca);
+  }
+}
+
+// Landscape, 2-4 feeds: one centred column; name, code or state over a bar, digits right-aligned to x 312.
+template <typename D>
+void drawRosterLandscape(D &dev) {
+  bool font4 = true;
+  for (int i = 0; i < feedCount; i++) {
+    if ((int)dev.textWidth(feeds[i].name, 4) > CYD_L_NAME_RIGHT - CYD_EDGE) font4 = false;
+  }
+  const int font = font4 ? 4 : 2;
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    const int row = cydRosterLandscapeRow(feedCount, i);
+    const uint8_t state = feedState(f);
+    const bool muted = feedMuted(state);
+    const bool waiting = state == CYD_STATE_WAITING;
+    const WinData *dw = dialWin(f);
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(COL_TEXT, COL_BG);
+    drawFitted(dev, f.name, CYD_EDGE, row + 4, CYD_L_NAME_RIGHT - CYD_EDGE, font);
+    // The code column runs to the digits' widest possible left edge (312 - 60), less a gap.
+    drawCodeOrState(dev, f, CYD_L_CODE_X, row + 4, CYD_L_DIGIT_RIGHT - 60 - 4 - CYD_L_CODE_X);
+    drawBar(dev, CYD_L_BAR_X, row + 24, CYD_L_BAR_RIGHT - CYD_L_BAR_X, CYD_L_BAR_H, dw ? dw->pct : 0, waiting,
+            dw ? levelColor(dw->lv) : COL_LINE, muted, f.wa, f.ca);
+    const int dh = cydDigitH(CYD_L_H2, CYD_L_H3, f.worst, waiting);
+    drawDigits(dev, CYD_L_DIGIT_RIGHT, row + 4, dh, f.worst, waiting, muted ? COL_DIM : levelColor(f.lv));
+  }
+}
+
+// Landscape, 5-8 feeds: 148x47 cells in two columns, in reading order.
+template <typename D>
+void drawRosterLandscapeDense(D &dev) {
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    const int x = cydLandscapeCellX(i);
+    const int row = cydLandscapeCellY(i);
+    const uint8_t state = feedState(f);
+    const bool muted = feedMuted(state);
+    const bool waiting = state == CYD_STATE_WAITING;
+    const WinData *dw = dialWin(f);
+    char value[8];
+    if (waiting) snprintf(value, sizeof(value), "--");
+    else cydPctText(value, sizeof(value), f.worst);
+    const int valueW = dev.textWidth(value, 2);
+    dev.setTextDatum(TR_DATUM);
+    dev.setTextColor(waiting || muted ? COL_DIM : levelColor(f.lv), COL_BG);
+    dev.drawString(value, x + CYD_L_CELL_W, row + 4, 2);
+    dev.setTextDatum(TL_DATUM);
+    dev.setTextColor(COL_TEXT, COL_BG);
+    drawFitted(dev, f.name, x, row + 4, CYD_L_CELL_W - valueW - 6, 2);
+    drawCodeOrState(dev, f, x, row + 26, 56);
+    drawBar(dev, x + 60, row + 30, 79, CYD_L_BAR_H, dw ? dw->pct : 0, waiting, dw ? levelColor(dw->lv) : COL_LINE,
+            muted, f.wa, f.ca);
+  }
+}
+
+// The roster: every feed on one page (the server's sort puts the subscription tier first). Up to 4 feeds
+// get big digits; 5-8 go dense.
+template <typename D>
+void drawRosterScreen(D &dev) {
+  dev.fillScreen(COL_BG);
+  drawHeader(dev, clockStr);
+  drawBrackets(dev, COL_LINE);
+  if (feedCount == 0) {
+    const int mid = (CYD_CONTENT_TOP + cydContentBottom(scrH)) / 2;
+    dev.setTextDatum(MC_DATUM);
+    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.drawString("NO FEEDS", scrW / 2, mid - 20, 4);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString("Open /config on your server", scrW / 2, mid + 10, 2);
+    dev.drawString("Add a feed or turn on demo mode", scrW / 2, mid + 30, 2);
+  } else if (landscape) {
+    if (feedCount <= 4) drawRosterLandscape(dev);
+    else drawRosterLandscapeDense(dev);
+  } else {
+    if (feedCount <= 4) drawRosterPortrait(dev);
+    else drawRosterPortraitDense(dev);
+  }
   drawFooter(dev);
 }
 
@@ -842,7 +990,7 @@ void drawDetailScreen(D &dev, int idx) {
     dev.drawString(!strcmp(w.k, "BAL") ? "PREPAID LEFT" : usd ? "SPENT" : "USED", 12, top + 54, 1);
     dev.fillRect(12, top + 72, scrW - 24, 10, COL_PANEL);
     dev.fillRect(12, top + 72, constrain(w.pct, 0, 100) * (scrW - 24) / 100, 10, col);
-    if (strcmp(w.k, "BAL")) {
+    if (strcmp(w.k, "BAL") && w.resetMin >= 0) {
       char dur[16], reset[32];
       if (w.resetMin >= 1440) snprintf(dur, sizeof(dur), "%ldD %ldH", w.resetMin / 1440, w.resetMin % 1440 / 60);
       else if (w.resetMin >= 60) snprintf(dur, sizeof(dur), "%ldH %ldM", w.resetMin / 60, w.resetMin % 60);
@@ -864,7 +1012,7 @@ void drawDetailScreen(D &dev, int idx) {
     fmtQty(limit, sizeof(limit), w.limit);
     snprintf(frac, sizeof(frac), usd ? "$%s/$%s" : "%s/%s", used, limit);
     char reset[16] = "";
-    if (strcmp(w.k, "BAL") != 0) {  // a balance has no reset
+    if (strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) {  // a balance has no reset
       char dur[8];
       fmtDur(dur, sizeof(dur), w.resetMin);
       snprintf(reset, sizeof(reset), "RESET %s", dur);
@@ -927,7 +1075,7 @@ void drawLinkDown(D &dev, const char *msg) {
 template <typename D>
 void renderScreen(D &dev) {
   if (screen < pageCount || screen >= pageCount + feedCount) {
-    drawRosterScreen(dev, pageGroupFor(screen < pageCount ? screen : 0));
+    drawRosterScreen(dev);
   } else {
     drawDetailScreen(dev, screen - pageCount);
   }
@@ -976,20 +1124,17 @@ void paintClock() {
   if (!strcmp(clockStr, lastClock)) return;
   strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
-  // Repaint only the clock strip once per second, without blinking the display.
+  // Repaint only the 92x24 clock patch once per second, without blinking the display. The patch ends
+  // above the header rule at y 24.
   TFT_eSprite cs = TFT_eSprite(&tft);
-  if (cs.createSprite(92, 22)) {
+  if (cs.createSprite(CYD_CLOCK_PATCH_W, CYD_HEADER_H)) {
     cs.fillSprite(COL_BG);
-    cs.setTextDatum(TR_DATUM);
-    cs.setTextColor(COL_TEXT, COL_BG);
-    cs.drawString(clockStr, 88, 4, 2);
-    cs.pushSprite(scrW - 92, 0);
+    drawClockText(cs, clockStr, CYD_CLOCK_PATCH_W - CYD_EDGE);
+    cs.pushSprite(scrW - CYD_CLOCK_PATCH_W, 0);
     cs.deleteSprite();
   } else {
-    tft.fillRect(scrW - 92, 0, 92, 22, COL_BG);
-    tft.setTextDatum(TR_DATUM);
-    tft.setTextColor(COL_TEXT, COL_BG);
-    tft.drawString(clockStr, scrW - 4, 4, 2);
+    tft.fillRect(scrW - CYD_CLOCK_PATCH_W, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
+    drawClockText(tft, clockStr, scrW - CYD_EDGE);
   }
 }
 
@@ -1323,17 +1468,16 @@ void parseFeeds(JsonDocument &doc) {
     if (feedCount >= MAX_FEEDS) break;
     FeedData &f = feeds[feedCount];
     f.checkedAge = item["age"] | -1L;
-    strncpy(f.name, item["n"] | "FEED", sizeof(f.name) - 1);
-    f.name[sizeof(f.name) - 1] = 0;
+    cydAsciiFold(item["n"] | "FEED", f.name, sizeof(f.name));  // ASCII for FONT2/4, cut at a character
     strncpy(f.unit, item["u"] | "units", sizeof(f.unit) - 1);
     f.unit[sizeof(f.unit) - 1] = 0;
     f.worst = item["p"] | 0;
     f.lv = parseLevel(item["lv"] | "ok");
     f.ghost = (item["g"] | 0) ? 1 : 0;
     f.stale = (item["st"] | 0) ? 1 : 0;
-    // pg: "S" (subscription) / "A" (api); absent on pre-paging servers.
-    const char *pg = item["pg"] | "";
-    f.group = pg[0];
+    // Threshold ticks, whole percents (spec §6 defaults 70/90).
+    f.wa = item["wa"] | 70;
+    f.ca = item["ca"] | 90;
     strncpy(f.worstDisp, item["pd"] | "", sizeof(f.worstDisp) - 1);
     f.worstDisp[sizeof(f.worstDisp) - 1] = 0;
     strncpy(f.eta, item["eta"] | "", sizeof(f.eta) - 1);
@@ -1351,7 +1495,7 @@ void parseFeeds(JsonDocument &doc) {
       f.w[wi].limit = w["l"] | 1;
       f.w[wi].pct = w["p"] | 0;
       f.w[wi].lv = parseLevel(w["lv"] | "ok");
-      f.w[wi].resetMin = w["r"] | 0;
+      f.w[wi].resetMin = w["r"] | -1L;  // absent or null: no reset to show (the phone's isFinite check)
       strncpy(f.w[wi].disp, w["d"] | "", sizeof(f.w[wi].disp) - 1);
       f.w[wi].disp[sizeof(f.w[wi].disp) - 1] = 0;
       wi++;
@@ -1361,13 +1505,6 @@ void parseFeeds(JsonDocument &doc) {
     f.nWins = wi;
     feedCount++;
   }
-  subCount = apiCount = 0;
-  for (int i = 0; i < feedCount; i++) {
-    if (feeds[i].group == 'S') subCount++;
-    else if (feeds[i].group == 'A') apiCount++;
-  }
-  // Two roster pages only when both have members; an empty page is skipped.
-  pageCount = (subCount > 0 && apiCount > 0) ? 2 : 1;
   if (screen >= pageCount + feedCount) screen = 0;
 }
 
@@ -1717,10 +1854,16 @@ bool fetchWith(NetworkClient &client, bool tls) {
 
   const uint64_t clockNow = esp_timer_get_time() / 1000;
   displayClock.sync(doc["t"] | "--:--:--", clockNow);
+  {
+    const char *t = doc["t"] | "";
+    if (strlen(t) >= 5 && t[2] == ':') {
+      memcpy(lastGoodHhmm, t, 5);
+      lastGoodHhmm[5] = 0;
+    }
+  }
   displayClock.format(clockStr, sizeof(clockStr), clockNow);
   // hdr stays in the signature so a config-page rebrand triggers a redraw.
-  strncpy(hdrTitle, doc["hdr"] | "USAGE MONITOR", sizeof(hdrTitle) - 1);
-  hdrTitle[sizeof(hdrTitle) - 1] = 0;
+  cydAsciiFold(doc["hdr"] | "USAGE MONITOR", hdrTitle, sizeof(hdrTitle));  // ASCII, cut at a character
   // dim/demo/o stay in the signature (only `t`, `e` and `do` are stripped), so a flip repaints.
   quietHours = (doc["dim"] | 0) != 0;
   demoMode = (doc["demo"] | 0) != 0;

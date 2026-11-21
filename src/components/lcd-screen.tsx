@@ -7,9 +7,11 @@ import { checkedLabel, meterColumn, resetDuration } from "@/lib/display";
 import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
 
 /**
- * Pixel-locked twin of the firmware renderer. Coordinates mirror
- * firmware/src/main.cpp: portrait 240×320, landscape 320×240, roster pages
- * (SUBSCRIPTION / API / VIEW ALL) then one detail screen per feed.
+ * Twin of the firmware 0.3.0 renderer: portrait 240×320, landscape 320×240,
+ * roster pages (SUBSCRIPTION / API / VIEW ALL) then one detail screen per feed.
+ * Firmware 0.4.0 (spec-final §3, Day 5–6) draws one roster page with segment
+ * glyphs; this preview is rebuilt to match on Day 9 (§7). Until then it shows
+ * the older layout.
  *
  * Colors follow the payload's `th` wire theme when present (parsed back into a
  * ThemeSpec), so the preview matches a themed device; absence falls back to the
