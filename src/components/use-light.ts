@@ -9,7 +9,10 @@ const RESYNC_MS = 60_000;
 /** The part of an element `startLight` touches (a fake one in tests). */
 export type LightTarget = {
   style: { opacity: string };
-  animate?: (frames: Keyframe[], options: KeyframeAnimationOptions) => { currentTime: CSSNumberish | null; cancel(): void };
+  animate?: (
+    frames: Keyframe[],
+    options: KeyframeAnimationOptions,
+  ) => { currentTime: CSSNumberish | null; cancel(): void; ready?: Promise<unknown> };
 };
 
 /** The opacity a plan holds when it cannot run: a static plan's value, a loop's midpoint, or 0. */
@@ -40,7 +43,21 @@ export function startLight(el: LightTarget, plan: LightPlan, now: () => number =
     anim.currentTime = phaseAt(now(), plan.period);
   };
   sync();
-  return { sync, stop: () => anim.cancel() };
+  // A new animation is play-pending for about a frame; seek again once it really starts, so it is not a frame late.
+  let live = true;
+  anim.ready?.then(
+    () => {
+      if (live) sync();
+    },
+    () => undefined,
+  );
+  return {
+    sync,
+    stop: () => {
+      live = false;
+      anim.cancel();
+    },
+  };
 }
 
 /**

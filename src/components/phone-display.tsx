@@ -2,13 +2,25 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Aura, PhoneFooter, PhoneHeader, QuietLayer, toneColor, type Hairline } from "@/components/phone-chrome";
+import { Aura, PhoneFooter, PhoneHeader, QuietLayer, toneColor, useFontsLoaded, type Hairline } from "@/components/phone-chrome";
 import { levelColor, PhoneTile } from "@/components/phone-tile";
+import type { MotionOptions } from "@/components/use-motion";
 import { BURN_IN_STEP_MS, burnInOffset } from "@/lib/display";
+import {
+  addSkewSample,
+  clockSkew,
+  DEMO_MAX_WAIT_MS,
+  demoTweenStart,
+  nextPollAt,
+  SELF_TEST_HOLD_MS,
+  TWEEN_MS,
+  tweenCommitAt,
+  type SkewSample,
+} from "@/lib/motion";
 import { chromeState, hhmm, linkLabel, OFFLINE_FALLBACK_MS, POLL_TIMEOUT_MS, type LinkState } from "@/lib/phone-chrome";
 import { themeFromWire, type ThemeSpec } from "@/lib/theme";
 import { feedState, tileLayout } from "@/lib/tile-layout";
-import type { DevicePayload } from "@/lib/types";
+import type { DeviceFeed, DevicePayload } from "@/lib/types";
 
 /**
  * Full-screen display for an old phone (/display), spec §2.
@@ -35,6 +47,10 @@ const DEFAULT_POLL_MS = 8000;
 const MIN_POLL_MS = 3000;
 const CONTROLS_MS = 6000;
 const DEFAULT_TITLE = "USAGE MONITOR";
+/** Tiles that mount this soon after the first payload run the self-test (cold load only). */
+const COLD_LOAD_MS = SELF_TEST_HOLD_MS + TWEEN_MS + 300;
+/** A clock-skew sample from a slower round trip than this is too loose to keep (the first one is kept anyway). */
+const SKEW_MAX_RTT_MS = 2000;
 
 /**
  * Loads the device payload. /api/device is open on the LAN unless DEVICE_TOKEN
@@ -84,28 +100,22 @@ function useElementSize<T extends HTMLElement>(): [(el: T | null) => void, { w: 
   return [setEl, size];
 }
 
-/** The viewport's orientation, live (the header clock is HH:MM in portrait, HH:MM:SS in landscape). */
-function useLandscape(): boolean {
-  return useSyncExternalStore(
+/**
+ * The viewport, live, as `WxH` ("" on the server and in the hydrating render).
+ * It gives the orientation (the header clock is HH:MM in portrait, HH:MM:SS in
+ * landscape), the title's `5.2vw`, and the viewport `tileLayout` reads.
+ */
+function useViewport(): { key: string; w: number; h: number } {
+  const key = useSyncExternalStore(
     (onChange) => {
       window.addEventListener("resize", onChange);
       return () => window.removeEventListener("resize", onChange);
     },
-    () => window.innerWidth > window.innerHeight,
-    () => false,
+    () => `${window.innerWidth}x${window.innerHeight}`,
+    () => "",
   );
-}
-
-/** The viewport width, live (the title's `5.2vw`); 0 on the server and in the hydrating render. */
-function useViewportWidth(): number {
-  return useSyncExternalStore(
-    (onChange) => {
-      window.addEventListener("resize", onChange);
-      return () => window.removeEventListener("resize", onChange);
-    },
-    () => window.innerWidth,
-    () => 0,
-  );
+  const [w, h] = key ? key.split("x").map(Number) : [0, 0];
+  return { key, w, h };
 }
 
 /** `prefers-reduced-motion: reduce`, live. */
@@ -164,6 +174,11 @@ function useWakeLock(): { state: WakeState; request: () => void } {
   return { state, request };
 }
 
+/** The tiles' motion options as one stable object, so a tap or a drift step re-renders no tile. */
+function useMotionOptions(snap: boolean, selfTest: boolean, startAt: number | null): MotionOptions {
+  return useMemo(() => ({ snap, selfTest, startAt }), [snap, selfTest, startAt]);
+}
+
 function CenterNote({ spec, title, color, children }: { spec: ThemeSpec; title: string; color: string; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-8 text-center">
@@ -190,17 +205,37 @@ export function PhoneDisplay() {
   const [now, setNow] = useState<number | null>(null);
   const [driftSettled, setDriftSettled] = useState(false);
   const [controls, setControls] = useState(false);
+  // Demo: when this payload's tween may start (local epoch ms), so both screens flash on the same frame.
+  const [tweenAt, setTweenAt] = useState<number | null>(null);
+  // Cold load: tiles that mount before this clears run the self-test.
+  const [coldLoad, setColdLoad] = useState(true);
+  // How the hairline drains: from the last good poll to the next scheduled one.
+  const [pollSpan, setPollSpan] = useState({ since: 0, ms: DEFAULT_POLL_MS });
+  // The roster as the tiles last committed it: the aura changes level when the tweens land (§4).
+  const [auraRoster, setAuraRoster] = useState<readonly DeviceFeed[]>([]);
   const [contentRef, contentSize] = useElementSize<HTMLDivElement>();
   const reduced = useReducedMotion();
-  const landscape = useLandscape();
-  const vw = useViewportWidth();
+  const viewport = useViewport();
+  const landscape = viewport.w > viewport.h;
+  const fontEpoch = useFontsLoaded();
   const wake = useWakeLock();
 
   const source = useRef<Source>("device");
   const inFlight = useRef(false);
+  // When the last poll went out (local epoch ms), so a changed interval does not poll again at once.
+  const lastAttempt = useRef(0);
+  // The server clock minus this one (ms), from the payload's `e` on the tightest recent round trip;
+  // demo polls are scheduled in server time.
+  const skew = useRef(0);
+  const skewSamples = useRef<SkewSample[]>([]);
+  // The demo slot (server ms) last polled, so an early wake never polls one step twice.
+  const lastSlot = useRef<number | null>(null);
+  // Failed polls in a row, for the back-off.
+  const failures = useRef(0);
   const controlsTimer = useRef<number | null>(null);
 
   const interval = Math.max(MIN_POLL_MS, payload?.i ?? DEFAULT_POLL_MS);
+  const demoOrigin = typeof payload?.do === "number" && payload.do > 0 ? payload.do : null;
 
   const refresh = useCallback(async (signal: AbortSignal) => {
     if (inFlight.current || signal.aborted) return;
@@ -211,8 +246,12 @@ export function PhoneDisplay() {
     const onStop = () => attempt.abort();
     signal.addEventListener("abort", onStop);
     const deadline = window.setTimeout(() => attempt.abort(), POLL_TIMEOUT_MS);
+    const t0 = Date.now();
+    lastAttempt.current = t0;
     try {
       const result = await loadPayload(source.current, attempt.signal);
+      const t1 = Date.now();
+      failures.current = 0;
       if (result === "locked") {
         // Locked shows no readings: the old payload must not keep the lights, alerts or quiet layer going.
         setLink("locked");
@@ -222,13 +261,28 @@ export function PhoneDisplay() {
         return;
       }
       source.current = result.source;
+      const { e, do: origin } = result.payload;
+      const rtt = t1 - t0;
+      if (typeof e === "number" && (rtt <= SKEW_MAX_RTT_MS || skewSamples.current.length === 0)) {
+        const next = addSkewSample(skewSamples.current, { rtt, skew: clockSkew(e, t0, t1) });
+        skewSamples.current = next.samples;
+        skew.current = next.skew;
+      }
+      // Demo tweens wait for the step's boundary + 1 s (server time), or start at once if that has passed;
+      // never longer than that wait could be, whatever the skew estimate says.
+      setTweenAt(
+        typeof origin === "number" && origin > 0
+          ? Math.min(t1 + DEMO_MAX_WAIT_MS, demoTweenStart(typeof e === "number" ? e : t1 + skew.current, origin) - skew.current)
+          : null,
+      );
       setPayload(result.payload);
       setLink("live");
       setLostAt(null);
       setLostExpired(false);
-      setLastPoll(Date.now());
+      setLastPoll(t1);
     } catch {
       if (signal.aborted) return; // unmounted or the interval changed: not a link failure
+      failures.current += 1;
       setLink("error");
       setLostAt((prev) => prev ?? Date.now());
     } finally {
@@ -238,16 +292,46 @@ export function PhoneDisplay() {
     }
   }, []);
 
+  // The poll schedule (`nextPollAt`). Outside demo: every `interval` from the last poll (so the first payload
+  // changing the interval does not poll again at once). In demo: at `do + 8000·k + 150` ms, server time (§4),
+  // so the phone and the CYD read each step together. Failures back off. After each poll the hairline is
+  // told how long it has until the next one.
   useEffect(() => {
     const controller = new AbortController();
-    const kick = window.setTimeout(() => void refresh(controller.signal), 0);
-    const id = window.setInterval(() => void refresh(controller.signal), interval);
+    let timer = 0;
+    const schedule = (afterPoll: boolean) => {
+      const now = Date.now();
+      const next = nextPollAt({
+        now,
+        skew: skew.current,
+        origin: demoOrigin,
+        lastSlot: demoOrigin === null ? null : lastSlot.current,
+        lastAttempt: lastAttempt.current,
+        interval,
+        failures: failures.current,
+      });
+      if (afterPoll) setPollSpan({ since: now, ms: Math.max(1, next.at - now) });
+      timer = window.setTimeout(() => {
+        lastSlot.current = next.slot;
+        void refresh(controller.signal).then(() => {
+          if (!controller.signal.aborted) schedule(true);
+        });
+      }, Math.max(0, next.at - now));
+    };
+    schedule(false);
     return () => {
       controller.abort();
-      window.clearTimeout(kick);
-      window.clearInterval(id);
+      window.clearTimeout(timer);
     };
-  }, [interval, refresh]);
+  }, [interval, demoOrigin, refresh]);
+
+  // The self-test window: open from mount until shortly after the first payload.
+  const hasPayload = payload !== null;
+  useEffect(() => {
+    if (!coldLoad || !hasPayload) return;
+    const id = window.setTimeout(() => setColdLoad(false), COLD_LOAD_MS);
+    return () => window.clearTimeout(id);
+  }, [coldLoad, hasPayload]);
 
   // Link lost for 10 minutes: the cached tiles give way to the centre note.
   useEffect(() => {
@@ -296,11 +380,11 @@ export function PhoneDisplay() {
   const theme = payload?.th;
   const spec = useMemo(() => themeFromWire(theme), [theme]);
   const roster = useMemo(() => (payload?.f ?? []).slice(0, 8), [payload]);
-  // The geometry depends only on the box and each feed's window count and state.
-  const layoutKey = `${contentSize.w}x${contentSize.h}|${roster.map((f) => `${f.w.length}${feedState(f) ?? ""}`).join(",")}`;
+  // The geometry depends only on the box, the viewport, and each feed's window count and state.
+  const layoutKey = `${contentSize.w}x${contentSize.h}|${viewport.key}|${roster.map((f) => `${f.w.length}${feedState(f) ?? ""}`).join(",")}`;
   const tiles = useMemo(() => {
-    const viewport = typeof window === "undefined" ? undefined : { w: window.innerWidth, h: window.innerHeight };
-    return tileLayout(roster.length, contentSize.w, contentSize.h, roster, { viewport });
+    const vp = viewport.w > 0 ? { w: viewport.w, h: viewport.h } : undefined;
+    return tileLayout(roster.length, contentSize.w, contentSize.h, roster, { viewport: vp });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what the geometry reads; see layoutKey
   }, [layoutKey]);
   // A box too small for any fit gets a scrolling grid (tileLayout's last resort); size the scroller to it.
@@ -317,10 +401,28 @@ export function PhoneDisplay() {
     demo: payload?.demo === 1,
     reduced,
     lostExpired,
+    auraFeeds: auraRoster,
   });
   const { offline, ambient } = chrome;
+  // Motion (§4): values snap under reduced motion, in quiet hours ("motion stops") and with the link lost
+  // (which also cancels a running flash); the self-test runs on cold load only.
+  const snap = reduced || chrome.quiet || offline;
+  const selfTest = coldLoad && !snap;
+  const motion = useMotionOptions(snap, selfTest, tweenAt);
   const hairline: Hairline =
-    chrome.hairline === "drain" ? { kind: "drain", ms: interval, since: lastPoll } : { kind: chrome.hairline };
+    chrome.hairline === "drain" ? { kind: "drain", ms: pollSpan.ms, since: pollSpan.since } : { kind: chrome.hairline };
+
+  // The aura takes the new roster's level when the tweens land (the demo boundary + 1 s, + 450 ms), so it
+  // changes with the tiles, not ahead of them (a demo poll that lands after its start tweens from when it
+  // landed); when values snap, at once. The first roster lands after the cold-load lamp test (hold + fall,
+  // from the landing: the test does not wait for the demo clock), so the aura stays dark through it, as the
+  // halo does.
+  const firstCommit = auraRoster.length === 0;
+  const commitAt = tweenCommitAt({ snap, tweenAt, landed: lastPoll, lampTest: firstCommit && selfTest });
+  useEffect(() => {
+    const id = window.setTimeout(() => setAuraRoster(roster), Math.max(0, commitAt - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [roster, commitAt]);
 
   const drift = now === null ? { x: 0, y: 0 } : burnInOffset(now);
   // Only a refused lock asks for a tap: a tap cannot help where the API is missing (not a secure context).
@@ -353,7 +455,7 @@ export function PhoneDisplay() {
           link={linkLabel(link, payload?.t)}
           time={payload?.t}
           landscape={landscape}
-          vw={vw}
+          vw={viewport.w}
           hairline={hairline}
         />
 
@@ -402,6 +504,8 @@ export function PhoneDisplay() {
                       spec={spec}
                       offline={offline}
                       ambient={ambient}
+                      motion={motion}
+                      fontEpoch={fontEpoch}
                     />
                   ))}
                 </div>
@@ -421,7 +525,7 @@ export function PhoneDisplay() {
         {chrome.quiet && <QuietLayer spec={spec} />}
       </div>
 
-      <Aura color={chrome.worst ? levelColor(spec, chrome.worst) : spec.glow} plan={chrome.aura} />
+      <Aura color={chrome.auraLevel ? levelColor(spec, chrome.auraLevel) : spec.glow} plan={chrome.aura} />
 
       {controls && (
         <div

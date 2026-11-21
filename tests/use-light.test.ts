@@ -31,6 +31,32 @@ describe("startLight", () => {
     expect(anim.cancel).toHaveBeenCalledTimes(1);
   });
 
+  it("seeks again once the animation is ready, unless it was stopped first", async () => {
+    let resolve = () => {};
+    const ready = new Promise<void>((r) => (resolve = r));
+    const anim = { currentTime: null as CSSNumberish | null, cancel: vi.fn(), ready };
+    const el: LightTarget = { style: { opacity: "" }, animate: vi.fn(() => anim) };
+    let now = 100;
+    startLight(el, auraPlan("crit", "live", false), () => now);
+    expect(anim.currentTime).toBe(100);
+    now = 117; // a frame later, when the play-pending animation starts
+    resolve();
+    await ready;
+    await Promise.resolve();
+    expect(anim.currentTime).toBe(117);
+
+    let resolve2 = () => {};
+    const ready2 = new Promise<void>((r) => (resolve2 = r));
+    const anim2 = { currentTime: null as CSSNumberish | null, cancel: vi.fn(), ready: ready2 };
+    const light = startLight({ style: { opacity: "" }, animate: vi.fn(() => anim2) }, auraPlan("crit", "live", false), () => now);
+    light.stop();
+    now = 500;
+    resolve2();
+    await ready2;
+    await Promise.resolve();
+    expect(anim2.currentTime).toBe(117);
+  });
+
   it("holds static and off plans without animating", () => {
     const { el, animate } = fake();
     startLight(el, auraPlan("warn", "static", false));

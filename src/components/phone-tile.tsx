@@ -7,17 +7,18 @@
 "use client";
 
 import { memo } from "react";
-import { Bar, Dial, Digits, type GlyphInk } from "@/components/glyphs";
+import { Bar, Dial, Digits, ringPaths, type GlyphInk } from "@/components/glyphs";
 import { heldOpacity, useLight } from "@/components/use-light";
+import { useMotion, type MotionEntry, type MotionOptions } from "@/components/use-motion";
 import { readableOn } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
 import { displayTextWidth } from "@/lib/measure";
+import { beatsNeedle, LEVELS, needleBeatPlan, type Sample } from "@/lib/motion";
 import { haloPlan, haloRings, type Ambient } from "@/lib/phone-chrome";
-import { TICK_DIAL_OUT } from "@/lib/segments";
+import { BAR_CELLS, barCell, barCellX, DIAL_SEGMENTS, TICK_DIAL_OUT } from "@/lib/segments";
 import type { ThemeSpec } from "@/lib/theme";
 import {
   dialWindow,
-  digitHeight,
   feedState,
   fitText,
   rowLabelText,
@@ -86,8 +87,8 @@ function fitName(text: string, maxW: number, px: number): string {
  * field stays clear; the glow peaks at the ring's outer edge and fades out past
  * the ticks. Quiet hours, link lost and stale data turn it off (`haloPlan`).
  */
-function Halo({ geom, color, feed, ambient }: { geom: TileGeom; color: string; feed: DeviceFeed; ambient: Ambient }) {
-  const plan = haloPlan(feed, ambient);
+function Halo({ geom, color, feed, level, ambient }: { geom: TileGeom; color: string; feed: DeviceFeed; level: AlertLevel | null; ambient: Ambient }) {
+  const plan = haloPlan(feed, ambient, level);
   const ref = useLight<HTMLDivElement>(plan);
   if (plan.kind === "off") return null;
   const { tile, dial } = geom;
@@ -108,6 +109,52 @@ function Halo({ geom, color, feed, ambient }: { geom: TileGeom; color: string; f
         background: `radial-gradient(circle closest-side, transparent ${ring.clear}px, ${color} ${ring.peak}px, transparent ${ring.outer}px)`,
       }}
     />
+  );
+}
+
+/**
+ * A glyph's ink for a motion sample: the self-test hold and the flash's `text`
+ * phases light every lit mark in `text`; the flash's `off` phase draws them unlit.
+ */
+export function motionInk(ink: GlyphInk, sample: Pick<Sample, "ink">, spec: ThemeSpec): GlyphInk {
+  if (sample.ink === "text") return { ...ink, level: spec.text, needle: spec.text };
+  if (sample.ink === "off") return { ...ink, level: ink.unlit, needle: ink.unlit };
+  return ink;
+}
+
+/** The brackets' colour: chrome `line`, except during a dial's flash (text, off, text, level colour). */
+export function bracketColor(sample: Pick<Sample, "brackets">, spec: ThemeSpec, level: string): string {
+  if (sample.brackets === "text") return spec.text;
+  if (sample.brackets === "off") return "transparent";
+  if (sample.brackets === "level") return level;
+  return spec.line;
+}
+
+/** A needle that beats: the dial's last segment, or a full bar's last cell. */
+type BeatMark = { kind: "dial"; cx: number; cy: number; r: number; ir: number } | { kind: "bar"; x: number; y: number; w: number; h: number };
+
+/**
+ * The 100%+ needles' `crit` copies, beating over the `text` needles (§1 edge
+ * glyphs). Every beating needle in a tile is drawn in one overlay SVG inside
+ * one HTML layer, and only that layer's opacity animates: one compositor
+ * animation per tile, on the halo's phase, instead of one SVG repaint per mark.
+ */
+function NeedleBeat({ geom, marks, color, plan }: { geom: TileGeom; marks: BeatMark[]; color: string; plan: ReturnType<typeof needleBeatPlan> }) {
+  const ref = useLight<HTMLDivElement>(plan);
+  if (plan.kind === "off" || marks.length === 0) return null;
+  const { tile } = geom;
+  return (
+    <div ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ opacity: 0, willChange: "opacity" }}>
+      <svg viewBox={`${tile.x} ${tile.y} ${tile.w} ${tile.h}`} width={tile.w} height={tile.h} className="absolute inset-0 block overflow-visible">
+        {marks.map((m, i) => {
+          if (m.kind === "dial") {
+            return <path key={i} d={ringPaths(m.r, m.ir)[DIAL_SEGMENTS - 1]} transform={`translate(${m.cx} ${m.cy})`} fill={color} />;
+          }
+          const cell = barCell(m.w);
+          return <rect key={i} x={m.x + barCellX(BAR_CELLS - 1, cell)} y={m.y} width={cell} height={m.h} fill={color} />;
+        })}
+      </svg>
+    </div>
   );
 }
 
@@ -140,25 +187,85 @@ type PhoneTileProps = {
   spec: ThemeSpec;
   /** Link lost with a cached payload: every mark muted. */
   offline?: boolean;
-  /** Whether ambient light (the crit halo) runs, holds its midpoint, or is off. */
+  /** Whether ambient light (the crit halo, the 100%+ needle beat) runs, holds its midpoint, or is off. */
   ambient?: Ambient;
+  /** Tween, flash and self-test options (§4); omitted, every value is drawn at rest. */
+  motion?: MotionOptions;
+  /** Bumps when web fonts load, so the name is fitted again against the real face. */
+  fontEpoch?: number;
 };
 
-function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: PhoneTileProps) {
+const AT_REST: MotionOptions = { snap: true, selfTest: false, startAt: null };
+
+/** The animation entries for a tile: the dial's window and each row's, keyed so a change of window, thresholds or state snaps. */
+export function motionEntries(feed: DeviceFeed, rowCount: number): MotionEntry[] {
+  const state = feedState(feed);
+  if (state === "waiting") return [];
+  const wa = feed.wa ?? DEFAULT_WA;
+  const ca = feed.ca ?? DEFAULT_CA;
+  const base = `${feed.id}|${wa}|${ca}|${state ?? ""}`;
+  const dw = dialWindow(feed);
+  const entries: MotionEntry[] = dw ? [{ key: `dial|${dw.k}|${base}`, kind: "dial", target: dw.p, wa, ca }] : [];
+  for (const w of rowWindows(feed, rowCount)) entries.push({ key: `row|${w.k}|${base}`, kind: "bar", target: w.p, wa, ca });
+  // Stale and tracked feeds draw in dim: they tween, but neither flash nor run the self-test.
+  if (state !== null) for (const e of entries) e.muted = true;
+  return entries;
+}
+
+/** The level a sample draws in, or the window's own when there is no sample (waiting). */
+function sampleLevel(sample: Sample | null, lv: AlertLevel): AlertLevel {
+  return sample ? LEVELS[sample.level] : lv;
+}
+
+function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", motion = AT_REST }: PhoneTileProps) {
   const { tile, dial, digits, word, status, name } = geom;
   const state = feedState(feed);
   const waiting = state === "waiting";
   const dw = dialWindow(feed);
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
-  const value = waiting || !dw ? null : dw.p;
-  const dialInk = glyphInk(spec, dw?.lv ?? feed.lv, state, offline);
   const muted = offline || state !== null;
   const status1 = statusItem(feed);
   const rows = rowWindows(feed, geom.rows.length);
+  const entries = motionEntries(feed, geom.rows.length);
+  const sampleOf = useMotion(entries, motion);
+  const dialEntry = entries.find((e) => e.kind === "dial");
+  const dialSample = dialEntry ? sampleOf(dialEntry) : null;
+  const value = waiting || !dw || !dialSample ? null : dialSample.value;
+  // Colour follows the value on screen (§4: marks, needle and digits all follow `shown`), so it changes as the
+  // needle passes the tick, and a demo tween waiting for its boundary keeps the old reading's colour.
+  const dialLevel = sampleLevel(dialSample, dw?.lv ?? feed.lv);
+  const baseInk = glyphInk(spec, dialLevel, state, offline);
+  const dialInk = dialSample ? motionInk(baseInk, dialSample, spec) : baseInk;
+  // Digits light in text for the self-test hold only; the flash is on the marks.
+  const digitInk = dialSample?.hold ? dialInk : baseInk;
+  const digitH = (dialSample?.minCells ?? 2) >= 3 ? geom.digits.h3 : geom.digits.h2;
   const lcd = { fontFamily: "var(--font-lcd)" } as const;
   const quiet = dimText(spec);
   const wordText = dw && !waiting ? windowWord(dw.k, word.w, geom.wordSize) : "";
+  const lightMode: Ambient = offline ? "off" : ambient;
+  // The halo follows the dial's drawn level too, and stays off through the self-test (a clean lamp test).
+  const haloLevel = dialSample ? (dialSample.test ? null : dialLevel) : feed.lv;
+
+  const rowViews = geom.rows.map((row, i) => {
+    const w = rows[i];
+    if (!w) return null;
+    const entry = entries.find((e) => e.kind === "bar" && e.key.startsWith(`row|${w.k}|`));
+    const sample = entry ? sampleOf(entry) : null;
+    const rowInk = glyphInk(spec, sampleLevel(sample, w.lv), state, offline);
+    return { row, w, sample, rowInk, ink: sample ? motionInk(rowInk, sample, spec) : rowInk };
+  });
+
+  // One bracket cue per tile: the dial's flash, else the first flashing row's.
+  const bracketCue =
+    (dialSample?.brackets ? { sample: dialSample, level: baseInk.level } : null) ??
+    rowViews.map((v) => (v?.sample?.brackets ? { sample: v.sample, level: v.rowInk.level } : null)).find((c) => c !== null) ??
+    null;
+
+  const beatMarks: BeatMark[] = [];
+  if (dialSample && dw && !waiting && beatsNeedle(dialSample)) beatMarks.push({ kind: "dial", cx: dial.cx, cy: dial.cy, r: dial.r, ir: dial.ir });
+  for (const v of rowViews) if (v?.sample && beatsNeedle(v.sample)) beatMarks.push({ kind: "bar", ...v.row.bar });
+  const beat = needleBeatPlan({ beating: beatMarks.length > 0, muted, ambient: lightMode });
 
   return (
     // A group, not a region: eight tiles would otherwise be eight landmarks.
@@ -174,7 +281,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
         background: `linear-gradient(160deg, ${spec.panel}e6 0%, ${spec.bg} 70%)`,
       }}
     >
-      <Halo geom={geom} color={spec.crit} feed={feed} ambient={offline ? "off" : ambient} />
+      <Halo geom={geom} color={spec.crit} feed={feed} level={haloLevel} ambient={lightMode} />
       <svg
         viewBox={`${tile.x} ${tile.y} ${tile.w} ${tile.h}`}
         width={tile.w}
@@ -182,7 +289,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
         className="absolute inset-0 block overflow-visible"
         aria-hidden="true"
       >
-        <Brackets geom={geom} color={spec.line} />
+        <Brackets geom={geom} color={bracketCue ? bracketColor(bracketCue.sample, spec, bracketCue.level) : spec.line} />
         <text
           x={name.x + 6}
           y={name.y + name.h / 2}
@@ -195,8 +302,8 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
           {fitName(feed.n, name.w - 12, geom.nameSize)}
         </text>
 
-        <Dial cx={dial.cx} cy={dial.cy} r={dial.r} ir={dial.ir} pct={value ?? 0} wa={wa} ca={ca} ink={dialInk} waiting={waiting} />
-        <Digits cx={dial.cx} cy={digits.cy} h={digitHeight(geom, value)} value={value} ink={dialInk} />
+        <Dial cx={dial.cx} cy={dial.cy} r={dial.r} ir={dial.ir} pct={dialSample?.shown ?? 0} wa={wa} ca={ca} ink={dialInk} waiting={waiting} />
+        <Digits cx={dial.cx} cy={digits.cy} h={digitH} value={value} minCells={dialSample?.minCells} ink={digitInk} />
         {wordText && (
           <text
             x={word.x + word.w / 2}
@@ -226,11 +333,13 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
           </text>
         )}
 
-        {geom.rows.map((row, i) => {
-          const w = rows[i];
-          if (!w) return null;
-          const ink = glyphInk(spec, w.lv, state, offline);
-          const label = rowLabelText(w, row.label.w, geom.rowLabelSize, geom.shortCodes);
+        {rowViews.map((view, i) => {
+          if (!view) return null;
+          const { row, w, sample, rowInk, ink } = view;
+          const shown = sample?.shown ?? w.p;
+          // The window word is chosen for the widest value the track draws, so it does not flip mid-tween.
+          const code = rowLabelText({ ...w, p: sample?.wide ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).code;
+          const label = { code, value: rowLabelText({ ...w, p: sample?.value ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).value };
           return (
             <g key={`${w.k}-${i}`}>
               <text
@@ -249,13 +358,13 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
                 y={row.label.y + row.label.h / 2}
                 textAnchor="end"
                 dominantBaseline="central"
-                fill={muted ? quiet : ink.level}
+                fill={sample?.hold ? spec.text : muted ? quiet : rowInk.level}
                 fontSize={geom.rowLabelSize}
                 style={{ ...lcd, fontVariantNumeric: "tabular-nums" }}
               >
                 {label.value}
               </text>
-              <Bar x={row.bar.x} y={row.bar.y} w={row.bar.w} h={row.bar.h} pct={w.p} wa={wa} ca={ca} ink={ink} waiting={false} />
+              <Bar x={row.bar.x} y={row.bar.y} w={row.bar.w} h={row.bar.h} pct={shown} wa={wa} ca={ca} ink={ink} waiting={false} />
               {row.reset && (
                 <text
                   x={row.reset.x}
@@ -273,9 +382,32 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: P
           );
         })}
       </svg>
+      <NeedleBeat geom={geom} marks={beatMarks} color={spec.crit} plan={beat} />
     </div>
   );
 }
 
-/** Tiles re-render only when their geometry, feed or theme object changes. */
-export const PhoneTile = memo(PhoneTileImpl);
+/**
+ * Tiles re-render only when something they draw changes. Every poll parses
+ * fresh feed objects, so the feed is compared by content: a poll that moves one
+ * reading re-renders one tile, and a tap or a drift step re-renders none.
+ */
+export function sameTileProps(a: PhoneTileProps, b: PhoneTileProps): boolean {
+  // Every prop PhoneTileImpl reads must be compared here.
+  const sameFeed = a.feed === b.feed || JSON.stringify(a.feed) === JSON.stringify(b.feed);
+  const ma = a.motion ?? AT_REST;
+  const mb = b.motion ?? AT_REST;
+  // A demo poll moves the tween start for every tile; only a tile whose reading changed needs it.
+  const sameMotion = ma === mb || (ma.snap === mb.snap && ma.selfTest === mb.selfTest && (ma.startAt === mb.startAt || sameFeed));
+  return (
+    a.geom === b.geom &&
+    a.spec === b.spec &&
+    a.offline === b.offline &&
+    a.ambient === b.ambient &&
+    sameMotion &&
+    a.fontEpoch === b.fontEpoch &&
+    sameFeed
+  );
+}
+
+export const PhoneTile = memo(PhoneTileImpl, sameTileProps);

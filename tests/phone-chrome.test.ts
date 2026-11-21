@@ -240,6 +240,15 @@ describe("crit halo", () => {
     expect(haloPlan(crit, "off")).toEqual({ kind: "off" });
     expect(haloPlan(crit, "static")).toEqual({ kind: "static", opacity: HALO_PEAK / 2 });
   });
+
+  it("follows the level the dial draws, not the feed's, and is off for no level (the self-test)", () => {
+    // Mid-tween a crit feed's needle may still be in warn; a falling feed may still draw crit.
+    expect(haloPlan(crit, "live", "warn")).toEqual({ kind: "off" });
+    expect(haloPlan(warn, "live", "crit").kind).toBe("loop");
+    expect(haloPlan(crit, "live", null)).toEqual({ kind: "off" });
+    // A muted feed never beats, whatever it draws.
+    expect(haloPlan(staleCrit, "live", "crit")).toEqual({ kind: "off" });
+  });
 });
 
 describe("halo shape", () => {
@@ -316,6 +325,15 @@ describe("chrome state", () => {
     expect(c).toMatchObject({ worst: null, ambient: "off" });
     expect(c.footerRight.text).toBe("NO FRESH DATA");
     expect(chromeState({ ...live, feeds: [] }).centre).toBe("no-feeds");
+  });
+
+  it("colours the aura from the committed roster, so it changes when the tweens land", () => {
+    // The new poll is crit, but the tiles are still tweening from an ok roster.
+    const c = chromeState({ ...live, auraFeeds: [ok] });
+    expect(c).toMatchObject({ worst: "crit", auraLevel: "ok" });
+    expect(Math.max(...loop(c.aura).frames.map((f) => f.opacity))).toBeLessThan(0.35);
+    expect(chromeState(live).auraLevel).toBe("crit");
+    expect(chromeState({ ...live, link: "locked", auraFeeds: [crit] }).auraLevel).toBeNull();
   });
 
   it("follows demo on and off", () => {

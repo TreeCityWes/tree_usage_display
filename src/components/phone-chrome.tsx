@@ -61,7 +61,7 @@ function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
 }
 
 /** Bumps once the page's web fonts have loaded, so text fitted against a fallback face is fitted again. */
-function useFontsLoaded(): number {
+export function useFontsLoaded(): number {
   const [n, setN] = useState(0);
   useEffect(() => {
     const fonts = typeof document === "undefined" ? undefined : document.fonts;

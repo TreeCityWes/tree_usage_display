@@ -191,10 +191,14 @@ export function auraPlan(level: AlertLevel | null, mode: Ambient, demo: boolean)
   return { kind: "loop", period: a.period, frames: a.beat ? beatFrames(lo, hi) : sineFrames(lo, hi) };
 }
 
-/** The crit halo behind a dial: at most 0.35, on the crit beat, for a fresh crit feed only. */
+/**
+ * The crit halo behind a dial: at most 0.35, on the crit beat, for a fresh crit
+ * feed only. `level` is the level the dial draws now (it follows the tween, and
+ * is null through the self-test); it defaults to the feed's.
+ */
 export const HALO_PEAK = 0.35;
-export function haloPlan(feed: DeviceFeed, mode: Ambient): LightPlan {
-  if (mode === "off" || feedState(feed) !== null || feed.lv !== "crit") return { kind: "off" };
+export function haloPlan(feed: DeviceFeed, mode: Ambient, level: AlertLevel | null = feed.lv): LightPlan {
+  if (mode === "off" || feedState(feed) !== null || level !== "crit") return { kind: "off" };
   if (mode === "static") return { kind: "static", opacity: HALO_PEAK / 2 };
   return { kind: "loop", period: CRIT_BEAT_MS, frames: beatFrames(0, HALO_PEAK) };
 }
@@ -228,6 +232,11 @@ export type ChromeInput = {
   reduced: boolean;
   /** Link lost with a cached payload for `OFFLINE_FALLBACK_MS`. */
   lostExpired: boolean;
+  /**
+   * The roster as the tiles last committed it (§4): the aura switches level when
+   * the tweens land, not when the poll does. Defaults to `feeds`.
+   */
+  auraFeeds?: readonly DeviceFeed[];
 };
 
 export type ChromeState = {
@@ -236,6 +245,8 @@ export type ChromeState = {
   /** The quiet layer is drawn. */
   quiet: boolean;
   worst: AlertLevel | null;
+  /** The aura's level: the worst over the committed roster. */
+  auraLevel: AlertLevel | null;
   ambient: Ambient;
   aura: LightPlan;
   hairline: HairlineKind;
@@ -258,6 +269,7 @@ export function chromeState(i: ChromeInput): ChromeState {
   const feeds = shows ? i.feeds : [];
   const quiet = shows && i.quiet;
   const worst = worstLevel(feeds);
+  const auraLevel = shows ? worstLevel(i.auraFeeds ?? feeds) : null;
   const ambient = ambientMode({ quiet, offline, noFresh: worst === null, reduced: i.reduced });
   const hairline: HairlineKind =
     !shows || offline ? "empty" : quiet || i.reduced ? "full" : i.link === "live" ? "drain" : "empty";
@@ -277,8 +289,9 @@ export function chromeState(i: ChromeInput): ChromeState {
     offline,
     quiet,
     worst,
+    auraLevel,
     ambient,
-    aura: auraPlan(worst, ambient, shows && i.demo),
+    aura: auraPlan(auraLevel, ambient, shows && i.demo),
     hairline,
     centre,
     footerLeft: shows ? footerLeft(i.demo, feeds.length) : "",
