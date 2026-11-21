@@ -192,12 +192,24 @@ export function migrateStore(store: Store, now = Date.now()): Store {
   const theme =
     typeof store.theme === "string" && isValidThemeKey(store.theme) ? store.theme : undefined;
   const needsTheme = theme !== store.theme;
-  if (missing.length === 0 && !feedsMigrated && !needsTitle && !needsTheme) return store;
+  // A store saved in demo mode before the showreel existed has no origin; give it
+  // one so the story starts at step 0 instead of an arbitrary epoch phase.
+  const needsOrigin =
+    Boolean(store.demo) &&
+    !(typeof store.demoOrigin === "number" && Number.isFinite(store.demoOrigin) && store.demoOrigin > 0);
+  if (missing.length === 0 && !feedsMigrated && !needsTitle && !needsTheme && !needsOrigin) return store;
   const nextFeeds = missing.length ? [...feeds, ...missing] : feeds;
 
   const state = { ...store.state };
   for (const feed of missing) {
     state[feed.id] ??= { windows: emptyWindows(now) };
   }
-  return { ...store, title, feeds: nextFeeds, state, theme };
+  return {
+    ...store,
+    title,
+    feeds: nextFeeds,
+    state,
+    theme,
+    ...(needsOrigin ? { demoOrigin: now } : {}),
+  };
 }

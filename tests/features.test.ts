@@ -239,8 +239,8 @@ describe("demo mode", () => {
     });
   });
 
-  it("keeps the real names, units, ghosting, and dollar rendering", () => {
-    const payload = toDevicePayload({ ...real, demo: true }, T0);
+  it("keeps the real names, units, ghosting, and dollar rendering in the full-roster demo", () => {
+    const payload = toDevicePayload({ ...real, demo: true, demoMode: "full" }, T0);
     const byId = new Map(payload.f.map((f) => [f.id, f]));
     expect([...byId.keys()].sort()).toEqual(["claude", "openai"]);
     expect(byId.get("claude")?.n).toBe("CLAUDE");
@@ -251,8 +251,8 @@ describe("demo mode", () => {
     expect(payload.f[payload.f.length - 1].id).toBe("openai");
   });
 
-  it("is deterministic for a given instant but wanders over time", () => {
-    const demo = { ...real, demo: true };
+  it("is deterministic for a given instant but wanders over time in the full-roster demo", () => {
+    const demo = { ...real, demo: true, demoMode: "full" as const };
     expect(toDevicePayload(demo, T0)).toEqual(toDevicePayload(demo, T0));
 
     const walk = Array.from(

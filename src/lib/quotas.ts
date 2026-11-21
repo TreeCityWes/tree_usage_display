@@ -1,7 +1,8 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
 import { DEFAULT_TITLE } from "@/lib/seed";
+import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
 import { resolveTheme, themeWireHex } from "@/lib/theme";
-import { WINDOW_KEYS, type AlertLevel, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
+import { WINDOW_KEYS, type AlertLevel, type DeviceFeed, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
 import { clamp } from "@/lib/utils";
 
 export const WINDOW_MS: Record<WindowKey, number> = {
@@ -33,9 +34,10 @@ export function alertLevel(pct: number, warnAt = DEFAULT_WARN_AT, critAt = DEFAU
   return "ok";
 }
 
+/** Thresholds are whole percents: the screens draw them as ticks and compare them with rounded readings. */
 function threshold(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100
-    ? value
+    ? Math.round(value)
     : fallback;
 }
 
@@ -233,7 +235,9 @@ function windowSnapshot(
     pct,
     remaining: Math.max(0, limit - raw),
     resetAt: state.windows[key].resetAt ?? state.windows[key].startedAt + WINDOW_MS[key],
-    level: alertLevel(pct, thresholds.warnAt, thresholds.critAt),
+    // Levels come from the whole percent the screens print, so "70%" is never
+    // drawn in the ok colour beside a 70% warn tick.
+    level: alertLevel(Math.round(pct), thresholds.warnAt, thresholds.critAt),
     metered,
     code: state.windows[key].code ?? WINDOW_CODE[key],
   };
@@ -265,7 +269,7 @@ export function feedSnapshot(
     color: feed.color,
     windows,
     worstPct,
-    level: alertLevel(worstPct, thresholds.warnAt, thresholds.critAt),
+    level: alertLevel(Math.round(worstPct), thresholds.warnAt, thresholds.critAt),
     ghost: feed.ghost ?? false,
     group: feed.group ?? "sub",
     configured,
@@ -383,12 +387,63 @@ export function demoStore(store: Store, now: number): Store {
   return { ...store, state, collectors: undefined };
 }
 
+/**
+ * The alert count both screens show: displayed feeds that are fresh, metered,
+ * non-ghost and at warn or crit. A stale or unmetered feed never raises an
+ * alert it cannot back with a fresh reading.
+ */
+export function countAlerts(feeds: DeviceFeed[]): number {
+  return feeds.filter((f) => f.g !== 1 && f.st !== 1 && f.w.length > 0 && f.lv !== "ok").length;
+}
+
 export function toDevicePayload(
   store: Store,
   now: number,
   configured?: Set<FeedSource>,
 ): DevicePayload {
+  const showreel = Boolean(store.demo) && (store.demoMode ?? "showreel") === "showreel";
+  const roster = showreel
+    ? showreelFeeds(now, showreelOrigin(store, now), formatEta)
+    : realRoster(store, now, configured);
+
+  return {
+    i: store.pollIntervalMs,
+    t: formatClock(now),
+    // Server epoch for the phone's clock and demo sync. It changes on every poll,
+    // so a screen must drop `e` and `do` from its frame signature. HOLD: the CYD
+    // firmware strips only `t` until its Day 5-8 update (fetchWith in
+    // firmware/src/main.cpp); do not deploy this server to a live board before
+    // then, or the board re-renders on every poll.
+    e: now,
+    // Present only for the showreel: it tells the screens to poll on the story's
+    // 8 s grid and pin the climbing feed. The full-roster QA demo never sends it.
+    ...(showreel ? { do: showreelOrigin(store, now) } : {}),
+    // 14 chars is what fits beside the clock in the firmware's 240px header.
+    hdr: (store.title || DEFAULT_TITLE).slice(0, 14).toUpperCase(),
+    a: countAlerts(roster),
+    f: roster,
+    o: store.orientation === "landscape" ? 1 : 0,
+    dim: isQuietHour(store.quiet, now) ? 1 : 0,
+    demo: store.demo ? 1 : 0,
+    th: themeWireHex(resolveTheme(store)),
+  };
+}
+
+/**
+ * The stored demo origin. A store that predates the field (and has not been
+ * migrated yet) falls back to the start of the current 64 s cycle, so every
+ * screen still sees the same phase and the origin is never 0.
+ */
+function showreelOrigin(store: Store, now: number): number {
+  const origin = store.demoOrigin;
+  if (typeof origin === "number" && Number.isFinite(origin) && origin > 0) return origin;
+  return Math.floor(now / SHOWREEL_PERIOD_MS) * SHOWREEL_PERIOD_MS;
+}
+
+/** The displayed roster (at most DEVICE_FEEDS_MAX feeds) from real state, or from the full-roster QA demo. */
+function realRoster(store: Store, now: number, configured?: Set<FeedSource>): DeviceFeed[] {
   const source = store.demo ? demoStore(store, now) : store;
+  const configs = new Map(store.feeds.map((feed) => [feed.id, feed]));
   // Disabled feeds never reach the device: not the roster, not the alert badge.
   // Collector feeds without a credential are dropped too (no ghost rows for
   // keyless providers) — except in demo mode, where numbers are synthesized
@@ -396,65 +451,60 @@ export function toDevicePayload(
   const feeds = buildSnapshots(source, now, configured).feeds.filter(
     (f) => f.enabled && (store.demo || f.configured),
   );
-  const alerts = feeds.filter((f) => !f.ghost && f.level !== "ok").length;
   // Page order: SUBSCRIPTION feeds then API feeds. Within a page: short-window
   // plan meters first, week/month-only plans below them, then dollar feeds and
   // finally ghosts. This keeps plans such as Cursor and Codex Pro (which expose
   // no 5H meter) at the bottom of the subscription roster without pinning the
   // order to provider names; Codex plans that do expose 5H stay in the top tier.
+  // Within a tier, config order holds (Array.prototype.sort is stable): feeds
+  // never re-sort by usage, so a threshold crossing happens where the viewer is
+  // already looking.
   const longWindowOnly = (f: FeedSnapshot) =>
     !f.windows.hour.metered && !f.windows.day.metered && f.windows.week.metered;
   const rosterGroup = (f: FeedSnapshot) =>
     (f.group === "api" ? 8 : 0) +
     (f.ghost ? 6 : f.unit === "usd" ? 4 : longWindowOnly(f) ? 2 : 0);
-  const roster = feeds
-    .slice()
-    .sort((a, b) => rosterGroup(a) - rosterGroup(b) || b.worstPct - a.worstPct);
+  const sorted = feeds.slice().sort((a, b) => rosterGroup(a) - rosterGroup(b));
 
-  return {
-    i: store.pollIntervalMs,
-    t: formatClock(now),
-    // 14 chars is what fits beside the clock in the firmware's 240px header.
-    hdr: (store.title || DEFAULT_TITLE).slice(0, 14).toUpperCase(),
-    a: alerts,
-    f: roster.slice(0, DEVICE_FEEDS_MAX).map((f) => {
-      const usd = f.unit === "usd";
-      // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
-      const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";
-      const metered = WINDOW_KEYS.filter((key) => f.windows[key].metered);
-      const worstKey = metered.slice().sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
-      return {
-        id: f.id,
-        ...(f.checkedAt !== undefined
-          ? { age: Math.max(0, Math.floor((now - f.checkedAt) / 60_000)) } : {}),
-        n: f.short.slice(0, 18).toUpperCase(),
-        u: f.unit.slice(0, 8),
-        p: Math.round(f.worstPct),
-        lv: f.level,
-        g: f.ghost ? (1 as const) : (0 as const),
-        pg: f.group === "api" ? ("A" as const) : ("S" as const),
-        ...(worstKey && dollar(f.windows[worstKey]) ? { pd: usdDisplay(f.windows[worstKey]) } : {}),
-        ...(f.stale ? { st: 1 as const } : {}),
-        ...(f.eta ? { eta: f.eta.slice(0, 16) } : {}),
-        w: metered.map((key) => {
-          const w = f.windows[key];
-          return {
-            k: w.code,
-            u: Math.round(w.used),
-            l: w.limit,
-            p: Math.round(w.pct),
-            lv: w.level,
-            r: Math.max(0, Math.round((w.resetAt - now) / 60_000)),
-            ...(dollar(w) ? { d: usdDisplay(w) } : {}),
-          };
-        }),
-      };
-    }),
-    o: store.orientation === "landscape" ? 1 : 0,
-    dim: isQuietHour(store.quiet, now) ? 1 : 0,
-    demo: store.demo ? 1 : 0,
-    th: themeWireHex(resolveTheme(store)),
-  };
+  return sorted.slice(0, DEVICE_FEEDS_MAX).map((f): DeviceFeed => {
+    const usd = f.unit === "usd";
+    // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
+    const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";
+    const metered = WINDOW_KEYS.filter((key) => f.windows[key].metered);
+    const worstKey = metered.slice().sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
+    const config = configs.get(f.id);
+    const { warnAt, critAt } = config
+      ? feedThresholds(config)
+      : { warnAt: DEFAULT_WARN_AT, critAt: DEFAULT_CRIT_AT };
+    return {
+      id: f.id,
+      ...(f.checkedAt !== undefined
+        ? { age: Math.max(0, Math.floor((now - f.checkedAt) / 60_000)) } : {}),
+      n: f.short.slice(0, 18).toUpperCase(),
+      u: f.unit.slice(0, 8),
+      p: Math.round(f.worstPct),
+      lv: f.level,
+      g: f.ghost ? 1 : 0,
+      pg: f.group === "api" ? "A" : "S",
+      wa: warnAt,
+      ca: critAt,
+      ...(worstKey && dollar(f.windows[worstKey]) ? { pd: usdDisplay(f.windows[worstKey]) } : {}),
+      ...(f.stale ? { st: 1 as const } : {}),
+      ...(f.eta ? { eta: f.eta.slice(0, 16) } : {}),
+      w: metered.map((key) => {
+        const w = f.windows[key];
+        return {
+          k: w.code,
+          u: Math.round(w.used),
+          l: w.limit,
+          p: Math.round(w.pct),
+          lv: w.level,
+          r: Math.max(0, Math.round((w.resetAt - now) / 60_000)),
+          ...(dollar(w) ? { d: usdDisplay(w) } : {}),
+        };
+      }),
+    };
+  });
 }
 
 /** The snapshot's own `feeds` stay real even in demo mode; only the embedded device payload is faked. */

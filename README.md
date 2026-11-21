@@ -44,7 +44,7 @@ npm run dev                # binds 0.0.0.0:43127
 
 **2. Claim it.** Open `http://127.0.0.1:43127` — the first visit asks for the one-time **setup code** the server printed in its terminal (Docker: `docker compose logs`) and a new admin password (see [Security model](#security-model)), then shows the same layout the hardware renders, live in your browser. Visit `/config` to set the display title and paste in provider credentials (stored server-side in `data/secrets.json`, never in git).
 
-For a first check without provider credentials, turn on **demo mode** in `/config` and return to the dashboard. The preview shows sample usage bars and a **DEMO** label. After the board joins the server, it shows the same demo. Turn demo mode off when you want live readings.
+For a first check without provider credentials, turn on **demo mode** in `/config` and return to the dashboard. The preview plays a 64-second showreel with a **DEMO** label: one API budget climbs through warn and crit, resets, and loops, while three others drift. After the board joins the server, it shows the same showreel. Turn demo mode off when you want live readings.
 
 **3. Flash the display** (skip if you're staying browser-only). To build from a fresh checkout, run these commands on the computer you will use to flash the board:
 
@@ -111,7 +111,7 @@ Display preferences and provider credentials can be managed from the browser at 
 - Set the display title shown on the header.
 - Pick the **orientation** — portrait 240×320 (the default) or landscape 320×240. The device rotates on its next poll; no reflash.
 - Rename/relabel individual feeds, and set each one's warn/crit alert percentages (70/90 by default). Feed cards are grouped under the same SUBSCRIPTION/API headings as the device's roster pages; manual feeds can be moved between pages.
-- Flip on **demo mode** for a screen recording: the device and the preview show plausible animated fake usage while your real numbers keep being collected in the background, untouched.
+- Flip on **demo mode** for a screen recording: the device and the preview play the showreel (four published-API dollar feeds, one climbing to crit and resetting every 64 s) while your real numbers keep being collected in the background, untouched. Turning demo on restarts the story from the top. Tick **FULL ROSTER (QA)** to see every configured feed with fake values instead, for checking layouts.
 - Set **quiet hours** — the device dims between two local times (a start after the end wraps past midnight).
 - Paste in provider credentials — stored in a gitignored local file, never committed, never sent anywhere except the provider's own API.
 - **Update the display's firmware over Wi-Fi** (FIRMWARE UPDATE): pick the app `.bin`, see the server's checks, then send it with the board's OTA password. No USB cable, no PlatformIO on this machine. See [web firmware updates](firmware/README.md#web-firmware-updates-from-config).

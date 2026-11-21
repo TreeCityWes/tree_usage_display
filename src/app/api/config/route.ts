@@ -78,8 +78,9 @@ function publicFeed(feed: FeedConfig) {
 function parseThresholds(patch: FeedPatch, prev: FeedConfig): { warnAt: number; critAt: number } | "invalid" | null {
   if (patch.warnAt === undefined && patch.critAt === undefined) return null;
   const stored = feedThresholds(prev);
-  const warnAt = patch.warnAt === undefined ? stored.warnAt : Number(patch.warnAt);
-  const critAt = patch.critAt === undefined ? stored.critAt : Number(patch.critAt);
+  // Whole percents only: the screens draw thresholds as ticks beside rounded readings.
+  const warnAt = patch.warnAt === undefined ? stored.warnAt : Math.round(Number(patch.warnAt));
+  const critAt = patch.critAt === undefined ? stored.critAt : Math.round(Number(patch.critAt));
   const sane = (n: number) => Number.isFinite(n) && n >= 1 && n <= 100;
   if (!sane(warnAt) || !sane(critAt) || warnAt >= critAt) return "invalid";
   return { warnAt, critAt };
@@ -107,6 +108,7 @@ async function configPayload(store: Store) {
   return {
     title: store.title,
     demo: Boolean(store.demo),
+    demoMode: store.demoMode ?? "showreel",
     quiet: store.quiet ?? null,
     orientation: store.orientation ?? "portrait",
     pollIntervalMs: store.pollIntervalMs,
@@ -140,6 +142,7 @@ export async function PATCH(request: Request) {
     title?: unknown;
     feeds?: unknown;
     demo?: unknown;
+    demoMode?: unknown;
     quiet?: unknown;
     orientation?: unknown;
     pollIntervalMs?: unknown;
@@ -211,7 +214,16 @@ export async function PATCH(request: Request) {
         if (title) next.title = title;
       }
 
+      const wasDemo = Boolean(current.demo);
+      const priorMode = current.demoMode ?? "showreel";
       if (typeof body.demo === "boolean") next.demo = body.demo;
+      if (body.demoMode === "showreel" || body.demoMode === "full") next.demoMode = body.demoMode;
+      // The showreel story is a pure function of (now - demoOrigin), so switching
+      // it on (or back to showreel) restarts it at step 0 on both screens.
+      const hasOrigin = typeof next.demoOrigin === "number" && next.demoOrigin > 0;
+      if (next.demo && (!wasDemo || !hasOrigin || (next.demoMode ?? "showreel") !== priorMode)) {
+        next.demoOrigin = Date.now();
+      }
       if (quiet !== undefined) next.quiet = quiet;
       if (body.orientation === "portrait" || body.orientation === "landscape") {
         next.orientation = body.orientation;

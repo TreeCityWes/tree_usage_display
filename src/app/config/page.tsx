@@ -124,6 +124,7 @@ type SecretStatus = { set: boolean; hint: string; source: "env" | "file" | "none
 type ConfigPayload = {
   title: string;
   demo: boolean;
+  demoMode?: "showreel" | "full";
   quiet: QuietHours | null;
   orientation: "portrait" | "landscape";
   pollIntervalMs: number;
@@ -257,6 +258,7 @@ function ConfigForm() {
   const [collectors, setCollectors] = useState<CollectorStatus | null>(null);
   const [feedDraft, setFeedDraft] = useState<FeedDraft>(EMPTY_FEED_DRAFT);
   const [demo, setDemo] = useState(false);
+  const [demoFull, setDemoFull] = useState(false);
   const [quiet, setQuiet] = useState<QuietHours | null>(null);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const [pollSec, setPollSec] = useState(8);
@@ -281,6 +283,7 @@ function ConfigForm() {
     setTitle(next.title);
     setFeeds(next.feeds);
     setDemo(next.demo);
+    setDemoFull(next.demoMode === "full");
     setQuiet(next.quiet);
     setOrientation(next.orientation ?? "portrait");
     setPollSec(Math.round(next.pollIntervalMs / 1000));
@@ -372,6 +375,7 @@ function ConfigForm() {
       title?: string;
       feeds?: (Partial<ConfigFeed> & { limits?: Record<WindowKey, number> })[];
       demo?: boolean;
+      demoMode?: "showreel" | "full";
       quiet?: QuietHours | null;
       orientation?: "portrait" | "landscape";
       pollIntervalMs?: number;
@@ -456,7 +460,14 @@ function ConfigForm() {
   const onDemo = async (next: boolean) => {
     setDemo(next);
     await flushQueuedSave();
-    await saveConfig({ demo: next });
+    // Undo the optimistic tick if the server refused, so the box matches the screens.
+    if (!(await saveConfig({ demo: next }))) setDemo(!next);
+  };
+
+  const onDemoFull = async (next: boolean) => {
+    setDemoFull(next);
+    await flushQueuedSave();
+    if (!(await saveConfig({ demoMode: next ? "full" : "showreel" }))) setDemoFull(!next);
   };
 
   const onQuiet = async (next: QuietHours | null) => {
@@ -1091,10 +1102,27 @@ function ConfigForm() {
               </span>
             </label>
             <p className="mt-2 text-[11px]" style={{ color: phosphor.dim }}>
-              For screen recordings: the device and the LCD preview show plausible animated fake
-              usage instead of your real numbers. The dashboard&apos;s FEEDS panel still shows the
-              real values, collectors keep running, and nothing stored is changed — switch it off
-              and the device is back to real numbers on the next poll.
+              For screen recordings: the device and the LCD preview play a 64-second scripted story
+              on four API feeds (one climbs through warn and crit, then resets) instead of your real
+              numbers. Switching it on restarts the story on both screens. The dashboard&apos;s FEEDS
+              panel still shows the real values, collectors keep running, and nothing stored is
+              changed — switch it off and the device is back to real numbers on the next poll.
+            </p>
+            <label className="mt-3 flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={demoFull}
+                disabled={busy}
+                onChange={(event) => void onDemoFull(event.target.checked)}
+                style={{ accentColor: phosphor.warn, width: 14, height: 14 }}
+              />
+              <span className="text-[12px] tracking-[0.14em]" style={{ color: phosphor.text }}>
+                FULL ROSTER (QA)
+              </span>
+            </label>
+            <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
+              Instead of the story, fake numbers on every configured feed, for checking layouts with
+              a full screen.
             </p>
           </div>
 

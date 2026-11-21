@@ -23,6 +23,8 @@ export type FeedGroup = "api" | "sub";
 
 export type Orientation = "portrait" | "landscape";
 
+export type DemoMode = "showreel" | "full";
+
 export type FeedConfig = {
   id: string;
   label: string;
@@ -99,6 +101,13 @@ export type Store = {
   lastTickAt: number;
   /** Screen-recording mode: the device payload is synthesized, real state is untouched. */
   demo?: boolean;
+  /**
+   * Which demo: "showreel" (default) is the scripted 64 s story on four published-API
+   * feeds; "full" synthesizes numbers for the real roster (QA for 5-8 feed layouts).
+   */
+  demoMode?: DemoMode;
+  /** Epoch ms when demo was last switched on; the showreel story is timed from it. */
+  demoOrigin?: number;
   /** Null/undefined = never dim. */
   quiet?: QuietHours | null;
   /** Undefined = portrait (older stores, and the shipped default). */
@@ -161,7 +170,13 @@ export type DeviceWindow = {
   lv: AlertLevel;
   /** Minutes until this window resets. */
   r: number;
-  /** Display text overriding the bare percent — dollars for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise). */
+  /**
+   * Dollar text for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise).
+   * On the redesigned screens it never replaces the numerals: dials, bars,
+   * digits and window rows draw `p`, and the status slot prints the feed's `pd`.
+   * The current LCD preview and firmware still print `d` in place of the
+   * percent, so it stays on the wire for them.
+   */
   d?: string;
 };
 
@@ -187,14 +202,27 @@ export type DeviceFeed = {
   st?: 0 | 1;
   /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM"). Omitted when there is nothing to project. */
   eta?: string;
+  /** Warn threshold, percent (the feed's warnAt; 70 by default). Drawn as a tick on dials and bars. */
+  wa?: number;
+  /** Crit threshold, percent (the feed's critAt; 90 by default). */
+  ca?: number;
   w: DeviceWindow[];
 };
 
 export type DevicePayload = {
   i: number;
   t: string;
+  /** Server epoch, ms. Screens phase their heartbeat from it; never part of a redraw signature. */
+  e?: number;
+  /**
+   * Showreel origin epoch, ms. Present only while the showreel plays (never in
+   * the full-roster QA demo, never 0), so its presence is the showreel flag.
+   * Both screens poll at do + 8000k + 150 and pin the climbing feed.
+   */
+  do?: number;
   /** Header title, upper-cased and capped at 14 chars so it fits beside the clock on a 240px header. */
   hdr: string;
+  /** Displayed feeds that are fresh, metered, non-ghost and at warn or crit. */
   a: number;
   /** Full roster: every feed with its metered windows, so the device renders and cycles screens locally. */
   f: DeviceFeed[];

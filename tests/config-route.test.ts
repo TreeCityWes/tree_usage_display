@@ -432,6 +432,54 @@ describe("/api/config", () => {
     expect(toSnapshot(await readStore(), Date.now()).device.demo).toBe(0);
   });
 
+  it("PATCH restarts the showreel when demo turns on and switches to the full-roster QA demo", async () => {
+    const { PATCH } = await importRoute();
+    const { readStore } = await import("../src/lib/store");
+    const { toDevicePayload } = await import("../src/lib/quotas");
+
+    const before = Date.now();
+    const on = (await (await PATCH(patch({ demo: true }))).json()) as ConfigResponse & { demoMode: string };
+    expect(on.demoMode).toBe("showreel");
+    const first = await readStore();
+    expect(first.demoOrigin).toBeGreaterThanOrEqual(before);
+    const showreel = toDevicePayload(first, Date.now());
+    expect(showreel.do).toBe(first.demoOrigin);
+    expect(showreel.f[0].id).toBe("anthropic");
+
+    // Unrelated saves while demo is on keep the story running.
+    await PATCH(patch({ pollIntervalMs: 8000 }));
+    expect((await readStore()).demoOrigin).toBe(first.demoOrigin);
+
+    const full = (await (await PATCH(patch({ demoMode: "full" }))).json()) as { demoMode: string };
+    expect(full.demoMode).toBe("full");
+    const fullStore = await readStore();
+    const fullPayload = toDevicePayload(fullStore, Date.now());
+    expect(fullPayload.f.map((f) => f.id)).not.toEqual(["anthropic", "openai", "grok", "kimi-api"]);
+    // The QA demo is not the showreel: no origin on the wire, so screens do not pin a feed.
+    expect(fullPayload.do).toBeUndefined();
+
+    // Back to the showreel: the story restarts from the opening frame.
+    const switchedAt = Date.now();
+    await PATCH(patch({ demoMode: "showreel" }));
+    const restarted = await readStore();
+    expect(restarted.demoOrigin).toBeGreaterThanOrEqual(switchedAt);
+    expect(toDevicePayload(restarted, Date.now()).do).toBe(restarted.demoOrigin);
+    await PATCH(patch({ demoMode: "full" }));
+
+    // Junk modes are ignored.
+    await PATCH(patch({ demoMode: "nope" }));
+    expect((await readStore()).demoMode).toBe("full");
+  });
+
+  it("PATCH rounds thresholds to whole percents and rejects pairs that collapse", async () => {
+    const { PATCH } = await importRoute();
+    const body = (await (
+      await PATCH(patch({ feeds: [{ id: "zai", warnAt: 49.6, critAt: 74.4 }] }))
+    ).json()) as ConfigResponse;
+    expect(body.feeds.find((feed) => feed.id === "zai")).toMatchObject({ warnAt: 50, critAt: 74 });
+    expect((await PATCH(patch({ feeds: [{ id: "zai", warnAt: 70.2, critAt: 70.4 }] }))).status).toBe(400);
+  });
+
   it("PATCH stores quiet hours and rejects malformed times", async () => {
     const { PATCH } = await importRoute();
     const saved = (await (

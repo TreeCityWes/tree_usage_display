@@ -4,6 +4,10 @@ PlatformIO project for the **Sunton ESP32-2432S029** USB-C Cheap Yellow Display:
 
 Classic micro-USB ESP32-2432S028 boards often do **not** need `TFT_INVERSION_ON`. This USB-C panel does.
 
+## Generated header
+
+`include/segments.h` (dial, bar and seven-segment numeral geometry) is generated from `src/lib/segments.ts` so the phone and the CYD draw the same shapes. After changing `segments.ts`, run `npm run gen:segments` from the project root (Node 22.6 or later). A test fails if the header is stale, and another compiles it as gnu++11 with a host compiler (`zig c++`, `g++` or `clang++`, when one is installed) and checks it against the TypeScript.
+
 ## Prerequisites
 
 - [PlatformIO](https://platformio.org/) CLI (`pip install platformio`) or the VS Code extension; install `esptool` too if using the factory-image bundler
