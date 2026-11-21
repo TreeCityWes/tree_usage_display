@@ -3,7 +3,7 @@ import { readGuard } from "@/lib/auth";
 import { configuredSources } from "@/lib/collectors/configured";
 import { maybeCollect } from "@/lib/collectors/run";
 import { firmwareOffer, noteDeviceReport, readStaged } from "@/lib/firmware";
-import { toDevicePayload } from "@/lib/quotas";
+import { toDevicePayload, wantsClock, withoutClock } from "@/lib/quotas";
 import { readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +20,11 @@ export async function GET(request: Request) {
     readStaged(),
   ]);
   const fw = firmwareOffer(staged, runningDigest);
+  // `e` changes every poll and `do` with every showreel restart; only screens that keep both out of their
+  // frame signature (the phone, firmware ≥ 0.3.0) ask for them.
+  const payload = toDevicePayload(store, Date.now(), configured);
   return NextResponse.json(
-    { ...toDevicePayload(store, Date.now(), configured), ...(fw ? { fw } : {}) },
-    { headers: { "Cache-Control": "no-store" } },
+    { ...(wantsClock(request.headers) ? payload : withoutClock(payload)), ...(fw ? { fw } : {}) },
+    { headers: { "Cache-Control": "no-store", Vary: "X-Screen-Clock" } },
   );
 }

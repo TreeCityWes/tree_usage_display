@@ -83,3 +83,62 @@ describe("DEVICE_TOKEN read guard", () => {
     expect((await GET(get(DEVICE_URL))).status).toBe(200);
   });
 });
+
+describe("the clock fields on /api/device", () => {
+  let storeDir: string;
+  const originalToken = process.env.DEVICE_TOKEN;
+
+  beforeEach(async () => {
+    storeDir = await mkdtemp(path.join(os.tmpdir(), "device-clock-test-"));
+    process.env.STORE_DIR = storeDir;
+    delete process.env.DEVICE_TOKEN;
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    delete process.env.STORE_DIR;
+    if (originalToken === undefined) delete process.env.DEVICE_TOKEN;
+    else process.env.DEVICE_TOKEN = originalToken;
+    await rm(storeDir, { recursive: true, force: true });
+  });
+
+  it("sends the showreel origin `do` with `e`, and neither to legacy screens", async () => {
+    const { writeStore } = await import("../src/lib/store");
+    const origin = Date.now() - 1234.5;
+    await writeStore((s) => ({ ...s, demo: true, demoMode: "showreel", demoOrigin: origin }));
+    const { GET } = await import("../src/app/api/device/route");
+    const res = await GET(new Request(DEVICE_URL, { headers: { "X-Screen-Clock": "1" } }));
+    expect(res.headers.get("vary")).toBe("X-Screen-Clock");
+    const screen = await res.json();
+    expect(screen.demo).toBe(1);
+    expect(screen.do).toBe(Math.floor(origin)); // the stored origin, in whole ms: the board reads it as int64
+    expect(Number.isInteger(screen.e)).toBe(true);
+    expect(screen.e).toBeGreaterThan(screen.do);
+    const legacy = await (await GET(new Request(DEVICE_URL))).json();
+    expect(legacy.demo).toBe(1);
+    expect(legacy).not.toHaveProperty("do");
+    expect(legacy).not.toHaveProperty("e");
+  });
+
+  it("sends `e` only to screens that ask, so old firmware's signature holds still between polls", async () => {
+    const { GET } = await import("../src/app/api/device/route");
+    const legacy = await (await GET(new Request(DEVICE_URL))).json();
+    expect(legacy).not.toHaveProperty("e");
+    expect(legacy).not.toHaveProperty("do");
+    expect(legacy.t).toEqual(expect.any(String)); // the clock string old firmware strips itself
+    const screen = await (await GET(new Request(DEVICE_URL, { headers: { "X-Screen-Clock": "1" } }))).json();
+    expect(screen.e).toEqual(expect.any(Number));
+    // Anything else is not an opt-in.
+    const other = await (await GET(new Request(DEVICE_URL, { headers: { "X-Screen-Clock": "yes" } }))).json();
+    expect(other).not.toHaveProperty("e");
+  });
+});
+
+describe("withoutClock", () => {
+  it("drops `e` and `do` and nothing else", async () => {
+    const { withoutClock } = await import("../src/lib/quotas");
+    const payload = { i: 8000, t: "12:00:00", e: 1, do: 2, hdr: "X", a: 0, f: [], dim: 0 as const, demo: 1 as const };
+    expect(withoutClock(payload)).toEqual({ i: 8000, t: "12:00:00", hdr: "X", a: 0, f: [], dim: 0, demo: 1 });
+    expect(payload.e).toBe(1); // the caller's payload is untouched
+  });
+});

@@ -409,6 +409,27 @@ export function countAlerts(feeds: DeviceFeed[]): number {
   return feeds.filter((f) => f.g !== 1 && f.st !== 1 && f.w.length > 0 && f.lv !== "ok").length;
 }
 
+/**
+ * The request header a screen sends to say it keeps `e` and `do` out of its
+ * frame signature (the phone, and CYD firmware 0.3.0 on). Older firmware hashes
+ * the whole payload but `t`, so a per-poll epoch would make it re-parse and
+ * repaint every poll; it gets neither field, and loses nothing it can use.
+ */
+export const CLOCK_HEADER = "x-screen-clock";
+
+/** Whether a /api/device request comes from a screen that takes the clock fields. */
+export function wantsClock(headers: Headers): boolean {
+  return headers.get(CLOCK_HEADER) === "1";
+}
+
+/** The payload without the per-poll clock fields, for screens that predate them. */
+export function withoutClock(payload: DevicePayload): DevicePayload {
+  const rest = { ...payload };
+  delete rest.e;
+  delete rest.do;
+  return rest;
+}
+
 export function toDevicePayload(
   store: Store,
   now: number,
@@ -422,11 +443,9 @@ export function toDevicePayload(
   return {
     i: store.pollIntervalMs,
     t: formatClock(now),
-    // Server epoch for the phone's clock and demo sync. It changes on every poll,
-    // so a screen must drop `e` and `do` from its frame signature. HOLD: the CYD
-    // firmware strips only `t` until its Day 5-8 update (fetchWith in
-    // firmware/src/main.cpp); do not deploy this server to a live board before
-    // then, or the board re-renders on every poll.
+    // Server epoch for the screens' clock and demo sync. It changes on every poll,
+    // so a screen must drop `e` and `do` from its frame signature; /api/device
+    // sends both only to screens that say they do (`withoutClock`).
     e: now,
     // Present only for the showreel: it tells the screens to poll on the story's
     // 8 s grid and pin the climbing feed. The full-roster QA demo never sends it.
@@ -445,11 +464,12 @@ export function toDevicePayload(
 /**
  * The stored demo origin. A store that predates the field (and has not been
  * migrated yet) falls back to the start of the current 64 s cycle, so every
- * screen still sees the same phase and the origin is never 0.
+ * screen still sees the same phase and the origin is never 0. Whole ms, so the
+ * step the server computes and the `do` the board reads as int64 are one value.
  */
 function showreelOrigin(store: Store, now: number): number {
   const origin = store.demoOrigin;
-  if (typeof origin === "number" && Number.isFinite(origin) && origin > 0) return origin;
+  if (typeof origin === "number" && Number.isFinite(origin) && origin >= 1) return Math.floor(origin);
   return Math.floor(now / SHOWREEL_PERIOD_MS) * SHOWREEL_PERIOD_MS;
 }
 

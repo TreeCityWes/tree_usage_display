@@ -66,6 +66,8 @@ async function loadPayload(
   for (const source of order) {
     const res = await fetch(source === "device" ? "/api/device" : "/api/snapshot", {
       cache: "no-store",
+      // The phone keeps `e`/`do` out of its redraw decisions, so it asks for them (CLOCK_HEADER).
+      headers: { "X-Screen-Clock": "1" },
       signal,
     });
     if (res.status === 401 || res.status === 403 || res.status === 428) continue;

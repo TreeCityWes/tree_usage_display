@@ -32,7 +32,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -267,6 +267,21 @@ uint32_t lastPoll = 0;
 int lastHttp = 0;
 String lastFrameSig;
 char lastClock[12] = "";
+// Server clock (§4 phase and demo clock): server epoch ms = esp_timer ms + srvBaseMs. 0 until the first
+// payload that carries `e`. See noteServerClock().
+int64_t srvBaseMs = 0;
+// The last few clock samples; the one from the quickest GET sets srvBaseMs (as the phone keeps its
+// tightest round trip), so one slow handshake does not move the clock.
+constexpr int CLOCK_SAMPLES = 5;
+struct ClockSample {
+  int64_t base;
+  int64_t durMs;
+};
+ClockSample clockSamples[CLOCK_SAMPLES];
+int clockSampleCount = 0;
+int clockSampleNext = 0;
+// Showreel origin epoch ms (`do`), or 0 when the showreel is not playing (`do` is never 0 on the wire).
+int64_t demoOriginMs = 0;
 
 int screen = 0;  // 0..pageCount-1 = roster pages, then one detail per feed
 bool autoCycle = false;  // BOOT flips screens; long-press enables auto-rotate
@@ -1629,6 +1644,21 @@ void runWebUpdate() {
   repaint();
 }
 
+// `e` is stamped while the server builds the response, so it lands just before the headers do: pair it
+// with the moment GET() returned (headers in), not the start of the request, which also carries DNS, TCP
+// and TLS setup. The base from the quickest of the last CLOCK_SAMPLES GETs wins; its error is bounded by
+// the return trip of that GET.
+void noteServerClock(int64_t epochMs, int64_t getStartMs, int64_t getEndMs) {
+  clockSamples[clockSampleNext] = {epochMs - getEndMs, getEndMs - getStartMs};
+  clockSampleNext = (clockSampleNext + 1) % CLOCK_SAMPLES;
+  if (clockSampleCount < CLOCK_SAMPLES) clockSampleCount++;
+  int best = 0;
+  for (int i = 1; i < clockSampleCount; i++) {
+    if (clockSamples[i].durMs < clockSamples[best].durMs) best = i;
+  }
+  srvBaseMs = clockSamples[best].base;
+}
+
 bool fetchWith(NetworkClient &client, bool tls) {
   String url = String(tls ? "https://" : "http://") + cfgHost + ":" + cfgPort + cfgPath;
   HTTPClient http;
@@ -1648,7 +1678,12 @@ bool fetchWith(NetworkClient &client, bool tls) {
   http.addHeader("X-Fw-Version", FW_VERSION);
   if (fwDigest[0]) http.addHeader("X-Fw-Digest", fwDigest);
   if (fwResult[0]) http.addHeader("X-Fw-Result", fwResult);
+  // We keep `e`/`do` out of the frame signature (below), so ask the server for them; older builds never
+  // send this header and never get the per-poll fields.
+  http.addHeader("X-Screen-Clock", "1");
+  const int64_t getStartMs = esp_timer_get_time() / 1000;
   lastHttp = http.GET();
+  const int64_t getEndMs = esp_timer_get_time() / 1000;
   Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
   if (lastHttp != 200) {
     http.end();
@@ -1686,7 +1721,7 @@ bool fetchWith(NetworkClient &client, bool tls) {
   // hdr stays in the signature so a config-page rebrand triggers a redraw.
   strncpy(hdrTitle, doc["hdr"] | "USAGE MONITOR", sizeof(hdrTitle) - 1);
   hdrTitle[sizeof(hdrTitle) - 1] = 0;
-  // dim/demo/o stay in the signature (only `t` is stripped), so a flip repaints.
+  // dim/demo/o stay in the signature (only `t`, `e` and `do` are stripped), so a flip repaints.
   quietHours = (doc["dim"] | 0) != 0;
   demoMode = (doc["demo"] | 0) != 0;
   applyOrientation((doc["o"] | 0) != 0);
@@ -1694,14 +1729,27 @@ bool fetchWith(NetworkClient &client, bool tls) {
   // full repaint below, so the new palette lands on the very next poll.
   applyThemeWire(doc["th"] | "");
   applyBacklight();
+  // The server clock and the showreel origin drive timing, not the picture: they leave the signature with
+  // `t`, so polls inside one 8 s demo step (identical `f`) compare equal and skip the re-parse and repaint.
+  const int64_t epochMs = doc["e"] | (int64_t)0;
+  if (epochMs > 0) noteServerClock(epochMs, getStartMs, getEndMs);
+  const int64_t origin = doc["do"] | (int64_t)0;
+  demoOriginMs = origin > 0 ? origin : 0;
   doc.remove("t");
+  doc.remove("e");
+  doc.remove("do");
   String sig;
   serializeJson(doc, sig);
 
   bool wasDown = !linkUp;
   linkUp = true;
 
-  if (sig == lastFrameSig && !wasDown) {
+  const bool sameSig = sig == lastFrameSig;
+  const bool sameFrame = sameSig && !wasDown;
+  // One line per poll, so a serial log proves two polls in one demo step share a signature
+  // ("relink": same signature, repainted because the link just came back).
+  Serial.printf("frame %s (sig %u bytes)\n", sameFrame ? "same" : sameSig ? "relink" : "changed", (unsigned)sig.length());
+  if (sameFrame) {
     makeSprite();
     if (!displayAsleep()) paintClock();
     applyStatusLed();
