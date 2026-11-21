@@ -223,6 +223,7 @@ struct WinData {
 };
 
 struct FeedData {
+  char id[32];      // stable feed id (`id`), so the selected detail page follows its feed across polls
   long checkedAge;  // minutes since successful collection; -1 = unknown
   char name[20];
   char unit[10];
@@ -262,6 +263,8 @@ char hdrTitle[16] = "USAGE MONITOR";
 bool linkUp = false;
 char linkDownMsg[24] = "connecting";  // last LINK DOWN reason, for honest repaints
 char lastGoodHhmm[6] = "--:--";       // server clock of the last good poll, for the footer's LINK LOST hh:mm
+bool haveGood = false;        // a good payload has been parsed: link loss re-renders it muted, not cold start
+bool linkFrameShown = false;  // the panel shows a link-lost frame (muted or cold start) for the current outage
 
 uint32_t pollMs = 8000;
 uint32_t lastPoll = 0;
@@ -271,16 +274,9 @@ char lastClock[12] = "";
 // Server clock (§4 phase and demo clock): server epoch ms = esp_timer ms + srvBaseMs. 0 until the first
 // payload that carries `e`. See noteServerClock().
 int64_t srvBaseMs = 0;
-// The last few clock samples; the one from the quickest GET sets srvBaseMs (as the phone keeps its
-// tightest round trip), so one slow handshake does not move the clock.
-constexpr int CLOCK_SAMPLES = 5;
-struct ClockSample {
-  int64_t base;
-  int64_t durMs;
-};
-ClockSample clockSamples[CLOCK_SAMPLES];
-int clockSampleCount = 0;
-int clockSampleNext = 0;
+// The last five clock bases; the largest wins (each is low by its poll's return trip), so one slow
+// handshake does not move the clock. Cleared on relink.
+ServerClockWindow clockWindow;
 // Showreel origin epoch ms (`do`), or 0 when the showreel is not playing (`do` is never 0 on the wire).
 int64_t demoOriginMs = 0;
 
@@ -296,7 +292,8 @@ bool longFired = false;
 // Server-pushed flags (part of the frame signature, so flips force a repaint).
 bool quietHours = false;  // payload dim=1: backlight off, repaints paused
 bool demoMode = false;    // payload demo=1: server is feeding sample data
-uint32_t wakeUntil = 0;   // BOOT during quiet hours lights the panel until here
+bool wakeActive = false;  // BOOT or a tap during quiet hours lights the panel for CYD_WAKE_MS
+uint32_t wakeStartMs = 0;
 
 uint8_t blTier = 2;   // ambient brightness tier: 0 low, 1 med, 2 full
 int ldrAvg = -1;      // running-average light-sensor reading
@@ -437,35 +434,12 @@ void applyThemeWire(const char *th) {
   }
 }
 
-// "1234" under 10k, then "12k" — keeps used/limit strings tight.
-void fmtQty(char *out, size_t n, long v) {
-  if (v < 10000) snprintf(out, n, "%ld", v);
-  else snprintf(out, n, "%ldk", v / 1000);
-}
-
-// Window code → full section name for the detail screen.
-const char *windowName(const char *k) {
-  if (!strcmp(k, "H")) return "HOUR";
-  if (!strcmp(k, "5H")) return "5 HOUR";
-  if (!strcmp(k, "D")) return "DAY";
-  if (!strcmp(k, "W")) return "WEEK";
-  if (!strcmp(k, "M")) return "MONTH";
-  if (!strcmp(k, "BAL")) return "BALANCE";
-  return k;
-}
-
-// Minutes → "32M" / "6H" / "3D"
-void fmtDur(char *out, size_t n, long min) {
-  if (min < 100) snprintf(out, n, "%ldM", min);
-  else if (min < 6000) snprintf(out, n, "%ldH", min / 60);
-  else snprintf(out, n, "%ldD", min / 1440);
-}
-
 // ---- Status LED + backlight ------------------------------------------------
 
-// Quiet hours (server dim=1) keep the panel dark until a BOOT press buys 30s.
+// Quiet hours (server dim=1) keep the panel dark until a BOOT press or a tap buys 30 s. The loop clears
+// wakeActive when the 30 s are up or quiet hours end (cydWakeOver), so no stale deadline survives a wrap.
 bool displayAsleep() {
-  return quietHours && (int32_t)(millis() - wakeUntil) >= 0;
+  return quietHours && !wakeActive;
 }
 
 #if STATUS_LED
@@ -515,21 +489,41 @@ void clearStatusLed() {
 #endif
 }
 
-void applyBacklight() {
-  uint8_t duty;
-  if (quietHours) {
-    duty = displayAsleep() ? 0 : BL_LOW;  // BOOT wake shows the panel dimly
-  } else {
+// Backlight (§3): applyBacklight() sets the target duty, and backlightTick() (every loop pass) walks the
+// PWM there in a straight line: 1.5 s down to dark on entering quiet hours (or when a wake ends), 400 ms
+// for every other change. No tween engine; a blocking poll can stall a ramp, which then jumps to catch up.
+CydRamp blRamp = {0, 0, 0, 0};
+int16_t blWritten = -1;  // the duty last written to the pin, -1 = none yet
+
+uint8_t tierDuty() {
 #if AUTO_DIM
-    duty = blTier >= 2 ? BL_FULL : (blTier == 1 ? BL_MED : BL_LOW);
+  return blTier >= 2 ? BL_FULL : (blTier == 1 ? BL_MED : BL_LOW);
 #else
-    duty = BL_FULL;
+  return BL_FULL;
 #endif
-  }
+}
+
+void backlightTick() {
+  const uint32_t now = millis();
+  const uint8_t duty = cydRampAt(blRamp, now);
+  cydRampSettle(blRamp, now);
+  if (duty == blWritten) return;
+  blWritten = duty;
 #if TFT_BACKLIGHT_ON == LOW
-  duty = 255 - duty;  // boards that sink the backlight invert the duty
-#endif
+  writePwm(TFT_BL, 255 - duty);  // boards that sink the backlight invert the duty
+#else
   writePwm(TFT_BL, duty);
+#endif
+}
+
+// Quiet hours win: dark, or BL_LOW during a BOOT wake. Otherwise the ambient tier, floored at BL_MED in demo.
+// snap jumps straight to the target (boot).
+void applyBacklight(bool snap = false) {
+  const uint8_t target = cydBacklightTarget(quietHours, !displayAsleep(), demoMode, tierDuty(), BL_LOW, BL_MED);
+  const uint32_t now = millis();
+  if (snap) blRamp = {target, target, now, 0};
+  else cydRampTo(blRamp, target, now, cydBacklightRampMs(quietHours, target));
+  backlightTick();
 }
 
 #if AUTO_DIM
@@ -633,26 +627,31 @@ void drawBar(D &dev, int x, int y, int w, int h, int pct, bool waiting, uint16_t
 
 // ---- §3 chrome ---------------------------------------------------------------
 
+// Link lost: text and window codes go `dim` with the level colours (§3); `bg` and `line` stay.
+uint16_t textInk() { return linkUp ? COL_TEXT : COL_DIM; }
+uint16_t codeInk(bool muted) { return muted || !linkUp ? COL_DIM : COL_BLUE; }
+
 // The clock, right-aligned in the 92x24 patch at the header's right end.
 template <typename D>
-void drawClockText(D &dev, const char *clock, int right) {
+void drawClockText(D &dev, const char *clock, int right, uint16_t ink) {
   dev.setTextDatum(MR_DATUM);
-  dev.setTextColor(COL_TEXT, COL_BG);
+  dev.setTextColor(ink, COL_BG);
   dev.drawString(clock, right, CYD_HEADER_H / 2, 2);
 }
 
 // Header [0,24): the title in FONT2 (the phone's 75% `text`), cut at a character with `.` to the space
-// before the clock patch minus 4 px; the clock; the rule at y 24.
+// before the clock patch minus 4 px; the clock; the rule at y 24. muted (title and clock in `dim`) is for the
+// usage frames while the link is lost; the portal, joining and OTA screens keep the live colours.
 template <typename D>
-void drawHeader(D &dev, const char *clock) {
+void drawHeader(D &dev, const char *clock, bool muted = false) {
   dev.fillRect(0, 0, scrW, CYD_HEADER_H, COL_BG);
   char title[sizeof(hdrTitle)];
   cydFitText(hdrTitle, cydTitleRight(scrW) - CYD_EDGE, [&dev](const char *s) { return (int)dev.textWidth(s, 2); },
              title, sizeof(title));
   dev.setTextDatum(ML_DATUM);
-  dev.setTextColor(dev.alphaBlend(191, COL_TEXT, COL_BG), COL_BG);
+  dev.setTextColor(muted ? COL_DIM : dev.alphaBlend(191, COL_TEXT, COL_BG), COL_BG);
   dev.drawString(title, CYD_EDGE, CYD_HEADER_H / 2, 2);
-  drawClockText(dev, clock, scrW - CYD_EDGE);
+  drawClockText(dev, clock, scrW - CYD_EDGE, muted ? COL_DIM : COL_TEXT);
   dev.drawFastHLine(0, CYD_HEADER_H, scrW, COL_LINE);
 }
 
@@ -727,6 +726,8 @@ void drawFooter(D &dev, bool coldStart = false) {
 
 uint8_t feedState(const FeedData &f) { return cydFeedState(f.nWins, f.stale, f.ghost); }
 bool feedMuted(uint8_t state) { return state == CYD_STATE_STALE || state == CYD_STATE_TRACKED; }
+// Muted marks: a stale or tracked feed, or any feed while the link is lost (§3 "link lost with a last good frame").
+bool marksMuted(uint8_t state) { return feedMuted(state) || !linkUp; }
 
 int windowPcts(const FeedData &f, int *out) {
   for (int i = 0; i < f.nWins; i++) out[i] = f.w[i].pct;
@@ -742,7 +743,7 @@ const WinData *dialWin(const FeedData &f) {
 
 template <typename D>
 void drawFitted(D &dev, const char *text, int x, int y, int maxW, int font) {
-  char out[24];
+  char out[48];  // cydFitText's own working size, so a 32-byte status line is never cut by the buffer
   cydFitText(text, maxW, [&dev, font](const char *s) { return (int)dev.textWidth(s, font); }, out, sizeof(out));
   dev.drawString(out, x, y, font);
 }
@@ -753,7 +754,7 @@ void drawCodeOrState(D &dev, const FeedData &f, int x, int y, int maxW) {
   const uint8_t state = feedState(f);
   const WinData *dw = dialWin(f);
   dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(state != CYD_STATE_NONE ? COL_DIM : COL_BLUE, COL_BG);
+  dev.setTextColor(state != CYD_STATE_NONE ? COL_DIM : codeInk(false), COL_BG);
   drawFitted(dev, state != CYD_STATE_NONE ? cydStateWord(state) : (dw ? dw->k : ""), x, y, maxW, 2);
 }
 
@@ -775,11 +776,11 @@ void drawRosterPortrait(D &dev) {
     const FeedData &f = feeds[i];
     const int row = CYD_CONTENT_TOP + i * L.stride;
     const uint8_t state = feedState(f);
-    const bool muted = feedMuted(state);
+    const bool muted = marksMuted(state);
     const bool waiting = state == CYD_STATE_WAITING;
     drawDigits(dev, CYD_P_DIGIT_RIGHT, row + 4, h[i], f.worst, waiting, muted ? COL_DIM : levelColor(f.lv));
     dev.setTextDatum(ML_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.setTextColor(textInk(), COL_BG);
     drawFitted(dev, f.name, CYD_EDGE, row + 4 + h[i] / 2, slotRight[i] - CYD_EDGE, font);
 
     dev.setTextDatum(TR_DATUM);
@@ -807,7 +808,7 @@ void drawRosterPortrait(D &dev) {
       if (j == worstLine && state != CYD_STATE_NONE) {
         snprintf(text, sizeof(text), "%s", cydStateWord(state));
       } else if (j == worstLine && strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) {
-        fmtDur(text, sizeof(text), w.resetMin);
+        cydDurShort(text, sizeof(text), w.resetMin);
       } else {
         cydPctText(text, sizeof(text), w.pct);
         textCol = muted ? COL_DIM : levelColor(w.lv);
@@ -829,11 +830,11 @@ void drawRosterPortraitDense(D &dev) {
     const FeedData &f = feeds[i];
     const int row = CYD_CONTENT_TOP + i * CYD_P_DENSE_STRIDE;
     const uint8_t state = feedState(f);
-    const bool muted = feedMuted(state);
+    const bool muted = marksMuted(state);
     const bool waiting = state == CYD_STATE_WAITING;
     const WinData *dw = dialWin(f);
     dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.setTextColor(textInk(), COL_BG);
     drawFitted(dev, f.name, CYD_EDGE, row + 2, CYD_P_DENSE_NAME_RIGHT - CYD_EDGE, 2);
     drawCodeOrState(dev, f, CYD_P_DENSE_CODE_X, row + 2, CYD_P_DENSE_CODE_W);
     char value[8];
@@ -859,11 +860,11 @@ void drawRosterLandscape(D &dev) {
     const FeedData &f = feeds[i];
     const int row = cydRosterLandscapeRow(feedCount, i);
     const uint8_t state = feedState(f);
-    const bool muted = feedMuted(state);
+    const bool muted = marksMuted(state);
     const bool waiting = state == CYD_STATE_WAITING;
     const WinData *dw = dialWin(f);
     dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.setTextColor(textInk(), COL_BG);
     drawFitted(dev, f.name, CYD_EDGE, row + 4, CYD_L_NAME_RIGHT - CYD_EDGE, font);
     // The code column runs to the digits' widest possible left edge (312 - 60), less a gap.
     drawCodeOrState(dev, f, CYD_L_CODE_X, row + 4, CYD_L_DIGIT_RIGHT - 60 - 4 - CYD_L_CODE_X);
@@ -882,7 +883,7 @@ void drawRosterLandscapeDense(D &dev) {
     const int x = cydLandscapeCellX(i);
     const int row = cydLandscapeCellY(i);
     const uint8_t state = feedState(f);
-    const bool muted = feedMuted(state);
+    const bool muted = marksMuted(state);
     const bool waiting = state == CYD_STATE_WAITING;
     const WinData *dw = dialWin(f);
     char value[8];
@@ -893,7 +894,7 @@ void drawRosterLandscapeDense(D &dev) {
     dev.setTextColor(waiting || muted ? COL_DIM : levelColor(f.lv), COL_BG);
     dev.drawString(value, x + CYD_L_CELL_W, row + 4, 2);
     dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.setTextColor(textInk(), COL_BG);
     drawFitted(dev, f.name, x, row + 4, CYD_L_CELL_W - valueW - 6, 2);
     drawCodeOrState(dev, f, x, row + 26, 56);
     drawBar(dev, x + 60, row + 30, 79, CYD_L_BAR_H, dw ? dw->pct : 0, waiting, dw ? levelColor(dw->lv) : COL_LINE,
@@ -906,12 +907,12 @@ void drawRosterLandscapeDense(D &dev) {
 template <typename D>
 void drawRosterScreen(D &dev) {
   dev.fillScreen(COL_BG);
-  drawHeader(dev, clockStr);
+  drawHeader(dev, clockStr, !linkUp);
   drawBrackets(dev, COL_LINE);
   if (feedCount == 0) {
     const int mid = (CYD_CONTENT_TOP + cydContentBottom(scrH)) / 2;
     dev.setTextDatum(MC_DATUM);
-    dev.setTextColor(COL_TEXT, COL_BG);
+    dev.setTextColor(textInk(), COL_BG);
     dev.drawString("NO FEEDS", scrW / 2, mid - 20, 4);
     dev.setTextColor(COL_DIM, COL_BG);
     dev.drawString("Open /config on your server", scrW / 2, mid + 10, 2);
@@ -926,158 +927,181 @@ void drawRosterScreen(D &dev) {
   drawFooter(dev);
 }
 
+// ---- §3 detail pages ------------------------------------------------------------
+// Geometry from cydDetail() (SEG_DIALS and the §3 tables); host-checked in cyd_layout_test.cpp.
+
+// The 30-segment arc (§1): lit segments take the level colour, the last lit one (the needle) is `text`, and
+// unlit ones are `line`. Muted and waiting draw every lit mark and both ticks in `dim`, as drawBar does.
+// wa < 0 skips the ticks (cold start knows no thresholds). Every segment is painted, so a repaint clears old
+// ink. Square ends throughout (§3 buffer rule 6).
+template <typename D>
+void drawDial(D &dev, const CydDetail &d, int pct, bool waiting, uint16_t col, bool muted, int wa, int ca) {
+  const int lit = waiting ? 0 : segLitCount(pct, SEG_DIAL_COUNT);
+  const bool quiet = muted || waiting;
+  const uint16_t litCol = quiet ? COL_DIM : col;
+  const uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+  for (int i = 0; i < SEG_DIAL_COUNT; i++) {
+    const uint32_t a0 = segDialStartDeg(i);
+    const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
+    dev.drawSmoothArc(d.cx, d.cy, d.r, d.ir, a0, a0 + SEG_DIAL_LIT_DEG, c, COL_BG, false);
+  }
+  if (wa < 0) return;
+  // Ticks sit outside the ring (r+2 to r+8), so nothing has to be repainted over them.
+  const int marks[2] = {wa, ca};
+  const uint16_t inks[2] = {quiet ? COL_DIM : COL_WARN, quiet ? COL_DIM : COL_CRIT};
+  for (int k = 0; k < 2; k++) {
+    float x0, y0, x1, y1;
+    cydDialTick(d, marks[k], &x0, &y0, &x1, &y1);
+    dev.drawWideLine(x0, y0, x1, y1, SEG_TICK_W, inks[k], COL_BG);
+  }
+}
+
+// The dial's reading, middle-centred on the digit datum, at the two- or three-digit size.
+template <typename D>
+void drawDetailDigits(D &dev, const CydDetail &d, int value, bool waiting, uint16_t col) {
+  const int h = cydDigitH(d.h2, d.h3, value, waiting);
+  const int right = cydCentredRight(d.digitCx, digitGroupW(h, value, waiting));
+  drawDigits(dev, right, d.digitCy - h / 2, h, value, waiting, col);
+}
+
+// The name: FONT4 at the name datum when it fits the slot, else FONT2 on the same middle, trimmed.
+template <typename D>
+void drawDetailName(D &dev, const CydDetail &d, const char *name, uint16_t col) {
+  const int slot = d.nameRight - CYD_EDGE;
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(col, COL_BG);
+  if ((int)dev.textWidth(name, 4) <= slot) dev.drawString(name, CYD_EDGE, d.nameY4, 4);
+  else drawFitted(dev, name, CYD_EDGE, d.nameY2, slot, 2);
+}
+
+// The status slot under the window word: FONT2, middle-centred, trimmed to 224 (portrait) or 152 px.
+template <typename D>
+void drawDetailStatus(D &dev, const CydDetail &d, const char *text, uint16_t col) {
+  if (!text[0]) return;
+  dev.setTextDatum(MC_DATUM);
+  dev.setTextColor(col, COL_BG);
+  drawFitted(dev, text, d.cx, d.statusCy, d.statusW, 2);
+}
+
+// One feed's page: name, dial, digits, window word and status slot, then the other windows as rows
+// (portrait) or the right column (landscape); a one-window feed shows `used / limit` there instead.
+// With the link down the page renders muted: every level colour, digit and text goes `dim`.
 template <typename D>
 void drawDetailScreen(D &dev, int idx) {
+  const FeedData &f = feeds[idx];
+  const CydDetail d = cydDetail(landscape);
+  const uint8_t state = feedState(f);
+  const bool waiting = state == CYD_STATE_WAITING;
+  const bool muted = marksMuted(state);
+  const WinData *dw = dialWin(f);
+  const int pct = dw ? dw->pct : 0;
+  const uint16_t col = muted ? COL_DIM : levelColor(dw ? dw->lv : f.lv);
+
   dev.fillScreen(COL_BG);
-  drawHeader(dev, clockStr);
-  FeedData &f = feeds[idx];
-  bool muted = f.ghost || f.stale;
-
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(muted ? COL_DIM : COL_GREEN, COL_BG);
-  // Long names drop to FONT2 so they clear the FEED i/N block on the right.
-  if (strlen(f.name) <= 10) dev.drawString(f.name, 4, 28, 4);
-  else dev.drawString(f.name, 4, 34, 2);
-  char unit[32];
-  if (f.checkedAge < 0) snprintf(unit, sizeof(unit), "NOT CHECKED");
-  else if (f.checkedAge < 60) snprintf(unit, sizeof(unit), "CHECKED %ldM AGO", f.checkedAge);
-  else if (f.checkedAge < 1440) snprintf(unit, sizeof(unit), "CHECKED %ldH AGO", f.checkedAge / 60);
-  else snprintf(unit, sizeof(unit), "CHECKED %ldD AGO", f.checkedAge / 1440);
-  dev.setTextColor(COL_DIM, COL_BG);
-  dev.drawString(unit, 4, 58, 1);
-
-  dev.setTextDatum(TR_DATUM);
-  dev.setTextColor(COL_DIM, COL_BG);
-  char pos[16];
-  snprintf(pos, sizeof(pos), "FEED %d/%d", idx + 1, feedCount);
-  dev.drawString(pos, scrW - 4, 30, 1);
-  dev.setTextColor(muted ? COL_DIM : levelColor(f.lv), COL_BG);
-  char worst[16];
-  if (f.worstDisp[0]) snprintf(worst, sizeof(worst), "%s", f.worstDisp);
-  else if (f.nWins == 0) snprintf(worst, sizeof(worst), "-- MAX");
-  else snprintf(worst, sizeof(worst), "%d%% MAX", f.worst);
-  if (f.nWins != 1) dev.drawString(worst, scrW - 4, 44, 1);
-  if (f.eta[0] && f.nWins != 1) {  // avoid crowding the freshness label
-    dev.setTextColor(COL_WARN, COL_BG);
-    dev.drawString(f.eta, scrW - 4, 58, 1);
-  }
-
-  bool usd = strcmp(f.unit, "usd") == 0;
-  if (f.nWins == 0) {
-    // Configured, but the collector has not had a good reading yet.
-    int mid = landscape ? 130 : 170;
+  drawHeader(dev, clockStr, !linkUp);
+  drawBrackets(dev, COL_LINE);
+  drawDetailName(dev, d, f.name, textInk());
+  drawDial(dev, d, pct, waiting, col, muted, f.wa, f.ca);
+  drawDetailDigits(dev, d, pct, waiting, col);
+  if (dw) {
     dev.setTextDatum(MC_DATUM);
-    dev.setTextColor(muted ? COL_DIM : COL_WARN, COL_BG);
-    dev.drawString("WAITING", scrW / 2, mid - 14, 4);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("for the first reading", scrW / 2, mid + 14, 2);
-    dev.drawString("Check /config if this stays", scrW / 2, mid + 34, 2);
-    drawFooter(dev);
-    return;
+    dev.setTextColor(codeInk(muted), COL_BG);
+    dev.drawString(cydWindowLabel(dw->k, CYD_WORD_MAX_W, [&dev](const char *s) { return (int)dev.textWidth(s, 2); }),
+                   d.cx, d.wordCy, 2);
   }
+  char status[32];
+  const uint8_t kind =
+      cydStatusText(status, sizeof(status), state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
+  drawDetailStatus(dev, d, status, kind == CYD_STATUS_ETA && linkUp ? COL_WARN : COL_DIM);
+
   if (f.nWins == 1) {
-    const WinData &w = f.w[0];
-    int top = landscape ? 82 : 104;
-    uint16_t col = muted ? COL_DIM : levelColor(w.lv);
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
-    dev.drawString(windowName(w.k), 12, top, 2);
-    char value[16];
-    snprintf(value, sizeof(value), "%d%%", constrain(w.pct, 0, 999));
-    dev.setTextColor(col, COL_BG);
-    dev.drawString(w.disp[0] ? w.disp : value, 12, top + 24, 4);
+    char ul[28];
+    // Dollars on a usd feed, or for a BAL window on any feed (the server's dollar() rule).
+    cydUsedLimit(ul, sizeof(ul), f.w[0].used, f.w[0].limit, !strcmp(f.unit, "usd") || !strcmp(f.w[0].k, "BAL"));
     dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString(!strcmp(w.k, "BAL") ? "PREPAID LEFT" : usd ? "SPENT" : "USED", 12, top + 54, 1);
-    dev.fillRect(12, top + 72, scrW - 24, 10, COL_PANEL);
-    dev.fillRect(12, top + 72, constrain(w.pct, 0, 100) * (scrW - 24) / 100, 10, col);
-    if (strcmp(w.k, "BAL") && w.resetMin >= 0) {
-      char dur[16], reset[32];
-      if (w.resetMin >= 1440) snprintf(dur, sizeof(dur), "%ldD %ldH", w.resetMin / 1440, w.resetMin % 1440 / 60);
-      else if (w.resetMin >= 60) snprintf(dur, sizeof(dur), "%ldH %ldM", w.resetMin / 60, w.resetMin % 60);
-      else snprintf(dur, sizeof(dur), "%ldM", w.resetMin);
-      snprintf(reset, sizeof(reset), "RESET IN %s", dur);
-      dev.setTextColor(muted ? COL_DIM : COL_TEXT, COL_BG);
-      dev.drawString(reset, 12, top + 96, 2);
+    if (landscape) {
+      dev.setTextDatum(TL_DATUM);
+      drawFitted(dev, ul, CYD_DL_COL_X, CYD_DL_BLOCK_TOP, CYD_DL_COL_RIGHT - CYD_DL_COL_X, 2);
+    } else {
+      dev.setTextDatum(TC_DATUM);
+      drawFitted(dev, ul, d.cx, CYD_DP_ROW_TOP, d.statusW, 2);
     }
-    drawFooter(dev);
-    return;
   }
-  for (int i = 0; i < f.nWins; i++) {
-    const WinData &w = f.w[i];
-    uint16_t col = muted ? COL_DIM : levelColor(w.lv);
-    char pct[10];
-    snprintf(pct, sizeof(pct), "%d%%", constrain(w.pct, 0, 999));
-    char used[12], limit[12], frac[30];
-    fmtQty(used, sizeof(used), w.used);
-    fmtQty(limit, sizeof(limit), w.limit);
-    snprintf(frac, sizeof(frac), usd ? "$%s/$%s" : "%s/%s", used, limit);
-    char reset[16] = "";
-    if (strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) {  // a balance has no reset
-      char dur[8];
-      fmtDur(dur, sizeof(dur), w.resetMin);
-      snprintf(reset, sizeof(reset), "RESET %s", dur);
-    }
-
-    if (!landscape) {
-      // Portrait: stacked 70px sections with a full-width bar.
-      int sy = 78 + i * 70;
+  int pcts[3], rows[2];
+  const int nr = cydDetailRows(pcts, windowPcts(f, pcts), rows);
+  for (int j = 0; j < nr; j++) {
+    const WinData &w = f.w[rows[j]];
+    char value[8], right[12] = "";
+    cydPctText(value, sizeof(value), w.pct);
+    // A state word on every row (the phone's rowResetText), else the single-unit reset; BAL has none.
+    if (state != CYD_STATE_NONE) snprintf(right, sizeof(right), "%s", cydStateWord(state));
+    else if (strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) cydDurShort(right, sizeof(right), w.resetMin);
+    const uint16_t valueCol = muted ? COL_DIM : levelColor(w.lv);
+    if (landscape) {
+      const int top = cydDetailBlockTop(j);
       dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
-      dev.drawString(windowName(w.k), 4, sy, 2);
+      dev.setTextColor(codeInk(muted), COL_BG);
+      dev.drawString(w.k, CYD_DL_COL_X, top, 2);
       dev.setTextDatum(TR_DATUM);
-      dev.setTextColor(col, COL_BG);
-      dev.drawString(w.disp[0] ? w.disp : pct, scrW - 4, sy, 2);
-
-      dev.fillRect(4, sy + 20, scrW - 8, 8, COL_PANEL);
-      int fill = constrain(w.pct, 0, 100) * (scrW - 8) / 100;
-      dev.fillRect(4, sy + 20, fill, 8, col);
-
-      dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(COL_DIM, COL_BG);
-      dev.drawString(frac, 4, sy + 34, 1);
-      if (reset[0]) {
-        dev.setTextDatum(TR_DATUM);
-        dev.drawString(reset, scrW - 4, sy + 34, 1);
+      dev.setTextColor(valueCol, COL_BG);
+      dev.drawString(value, CYD_DL_COL_RIGHT, top, 2);
+      drawBar(dev, CYD_DL_COL_X, top + CYD_DL_BAR_DY, CYD_DL_COL_RIGHT - CYD_DL_COL_X, CYD_DL_BAR_H, w.pct, false,
+              levelColor(w.lv), muted, f.wa, f.ca);
+      if (right[0]) {
+        dev.setTextDatum(TL_DATUM);
+        dev.setTextColor(COL_DIM, COL_BG);
+        dev.drawString(right, CYD_DL_COL_X, top + CYD_DL_TEXT_DY, 2);
       }
     } else {
-      // Landscape: up to three 100px columns side by side.
-      int sx = 4 + i * 106;
+      const int top = cydDetailRowTop(j);
       dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
-      dev.drawString(windowName(w.k), sx, 78, 2);
-      dev.setTextColor(col, COL_BG);
-      dev.drawString(w.disp[0] ? w.disp : pct, sx, 96, 4);
-
-      dev.fillRect(sx, 126, 100, 8, COL_PANEL);
-      int fill = constrain(w.pct, 0, 100);
-      dev.fillRect(sx, 126, fill, 8, col);
-
-      dev.setTextColor(COL_DIM, COL_BG);
-      dev.drawString(frac, sx, 140, 1);
-      if (reset[0]) dev.drawString(reset, sx, 152, 1);
+      dev.setTextColor(codeInk(muted), COL_BG);
+      dev.drawString(w.k, CYD_EDGE, top, 2);
+      dev.setTextDatum(TR_DATUM);
+      dev.setTextColor(valueCol, COL_BG);
+      dev.drawString(value, CYD_DP_PCT_RIGHT, top, 2);
+      int rightW = 0;
+      if (right[0]) {
+        dev.setTextColor(COL_DIM, COL_BG);
+        dev.drawString(right, CYD_DP_TEXT_RIGHT, top, 2);
+        rightW = dev.textWidth(right, 2);
+      }
+      const int barRight = cydDetailRowBarRight(rightW);
+      drawBar(dev, CYD_DP_BAR_X, cydLineBarTop(top, CYD_DP_BAR_H), barRight - CYD_DP_BAR_X, CYD_DP_BAR_H, w.pct, false,
+              levelColor(w.lv), muted, f.wa, f.ca);
     }
   }
-
   drawFooter(dev);
 }
 
+// Cold start (no good payload yet): LINK LOST in FONT4 `warn` at the name datum, an unlit dial with a `dim`
+// `--`, and the reason in `dim` in the status slot. The footer right stays empty. Nothing animates.
 template <typename D>
-void drawLinkDown(D &dev, const char *msg) {
+void drawColdStart(D &dev) {
+  const CydDetail d = cydDetail(landscape);
   dev.fillScreen(COL_BG);
-  drawHeader(dev, "--:--:--");
-  dev.setTextDatum(MC_DATUM);
-  dev.setTextColor(COL_CRIT, COL_BG);
-  dev.drawString("LINK DOWN", scrW / 2, scrH / 2 - 20, 4);
-  dev.setTextColor(COL_DIM, COL_BG);
-  dev.drawString(msg, scrW / 2, scrH / 2 + 20, 2);
+  drawHeader(dev, clockStr, !linkUp);
+  drawBrackets(dev, COL_LINE);
+  dev.setTextDatum(TL_DATUM);
+  dev.setTextColor(COL_WARN, COL_BG);
+  dev.drawString("LINK LOST", CYD_EDGE, d.nameY4, 4);
+  drawDial(dev, d, 0, true, COL_LINE, false, -1, -1);
+  drawDetailDigits(dev, d, 0, true, COL_DIM);
+  drawDetailStatus(dev, d, linkDownMsg, COL_DIM);
+  drawFooter(dev, true);
 }
 
+// Screen 0 is the roster; screen 1 + i is feed i's detail page. One feed is pinned to its detail page.
 template <typename D>
 void renderScreen(D &dev) {
-  if (screen < pageCount || screen >= pageCount + feedCount) {
-    drawRosterScreen(dev);
-  } else {
+  if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) {
+    drawColdStart(dev);
+  } else if (!cydRosterShown(feedCount)) {
+    drawDetailScreen(dev, 0);
+  } else if (screen >= pageCount && screen < pageCount + feedCount) {
     drawDetailScreen(dev, screen - pageCount);
+  } else {
+    drawRosterScreen(dev);
   }
 }
 
@@ -1089,22 +1113,29 @@ void renderCurrent() {
   } else {
     renderScreen(tft);
   }
+  linkFrameShown = !linkUp;
   strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
 }
 
+// A failed poll. The current page re-renders muted (or cold start, without a last good payload), pushed once
+// per transition rather than on every failed poll; cold start also re-pushes when its printed reason changes.
+// In quiet hours nothing is pushed: the BOOT wake renders it.
 void showLinkDown(const char *msg) {
+  const bool wasUp = linkUp;
+  const bool reasonChanged = strcmp(msg, linkDownMsg) != 0;
   linkUp = false;
   if (msg != linkDownMsg) strlcpy(linkDownMsg, msg, sizeof(linkDownMsg));
   applyStatusLed();
   lastFrameSig = "";
-  lastClock[0] = 0;
-  if (sprOk) {
-    drawLinkDown(spr, msg);
-    spr.pushSprite(0, 0);
-  } else {
-    drawLinkDown(tft, msg);
+  makeSprite();  // §4 buffer rule 1: every fetch exit gets its sprite back, pushed or not
+  if (displayAsleep()) {
+    linkFrameShown = false;
+    return;
   }
+  const bool cold = cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD;
+  if (!cydLinkLostPush(wasUp, linkFrameShown, cold, reasonChanged)) return;
+  renderCurrent();
 }
 
 void showHttpDown() {
@@ -1113,11 +1144,20 @@ void showHttpDown() {
   showLinkDown(msg);
 }
 
-// Every local repaint (buttons, touch, reset cancel) goes through here: with
-// the link down, redrawing the cached frame would show old numbers as if live.
+// Every local repaint (buttons, touch, wake, reset cancel) goes through here. With the link down,
+// renderScreen draws the muted frame (or cold start), so old numbers never pass for live ones.
 void repaint() {
-  if (linkUp) renderCurrent();
-  else showLinkDown(linkDownMsg);
+  makeSprite();
+  renderCurrent();
+}
+
+// A quiet-hours wake: one static render, then the ramp up to BL_LOW (frame first, so the pre-quiet frame never
+// shows). The panel stays static for the 30 s: no auto-rotate; polls and the clock still update it.
+void startWake() {
+  wakeActive = true;
+  wakeStartMs = millis();
+  repaint();
+  applyBacklight();
 }
 
 void paintClock() {
@@ -1129,12 +1169,12 @@ void paintClock() {
   TFT_eSprite cs = TFT_eSprite(&tft);
   if (cs.createSprite(CYD_CLOCK_PATCH_W, CYD_HEADER_H)) {
     cs.fillSprite(COL_BG);
-    drawClockText(cs, clockStr, CYD_CLOCK_PATCH_W - CYD_EDGE);
+    drawClockText(cs, clockStr, CYD_CLOCK_PATCH_W - CYD_EDGE, textInk());
     cs.pushSprite(scrW - CYD_CLOCK_PATCH_W, 0);
     cs.deleteSprite();
   } else {
     tft.fillRect(scrW - CYD_CLOCK_PATCH_W, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
-    drawClockText(tft, clockStr, scrW - CYD_EDGE);
+    drawClockText(tft, clockStr, scrW - CYD_EDGE, textInk());
   }
 }
 
@@ -1431,6 +1471,7 @@ void setupOta() {
   ArduinoOTA.setPassword(pw);
   ArduinoOTA.onStart([]() {
     otaActive = true;
+    linkFrameShown = false;  // the OTA screen replaces any link-lost frame, so a failed OTA must push one again
     dropSprite();
     tft.fillScreen(COL_BG);
     drawHeader(tft, "--:--:--");
@@ -1461,12 +1502,18 @@ void setupOta() {
 }
 
 void parseFeeds(JsonDocument &doc) {
+  // The page that was showing, so the selected detail page can follow its feed id (§3 detail selection).
+  const bool onDetail = screen >= pageCount && screen < pageCount + feedCount;
+  const int oldIndex = onDetail ? screen - pageCount : -1;
+  char oldId[sizeof(feeds[0].id)] = "";
+  if (onDetail) strlcpy(oldId, feeds[oldIndex].id, sizeof(oldId));
   feedCount = 0;
   alerts = doc["a"] | 0;
   JsonArrayConst arr = doc["f"].as<JsonArrayConst>();
   for (JsonObjectConst item : arr) {
     if (feedCount >= MAX_FEEDS) break;
     FeedData &f = feeds[feedCount];
+    strlcpy(f.id, item["id"] | "", sizeof(f.id));
     f.checkedAge = item["age"] | -1L;
     cydAsciiFold(item["n"] | "FEED", f.name, sizeof(f.name));  // ASCII for FONT2/4, cut at a character
     strncpy(f.unit, item["u"] | "units", sizeof(f.unit) - 1);
@@ -1492,7 +1539,7 @@ void parseFeeds(JsonDocument &doc) {
       strncpy(f.w[wi].k, w["k"] | "?", sizeof(f.w[wi].k) - 1);
       f.w[wi].k[sizeof(f.w[wi].k) - 1] = 0;
       f.w[wi].used = w["u"] | 0;
-      f.w[wi].limit = w["l"] | 1;
+      f.w[wi].limit = lround(w["l"] | 1.0);  // the server sends the limit unrounded; `| 1` would drop 12.5
       f.w[wi].pct = w["p"] | 0;
       f.w[wi].lv = parseLevel(w["lv"] | "ok");
       f.w[wi].resetMin = w["r"] | -1L;  // absent or null: no reset to show (the phone's isFinite check)
@@ -1505,7 +1552,10 @@ void parseFeeds(JsonDocument &doc) {
     f.nWins = wi;
     feedCount++;
   }
-  if (screen >= pageCount + feedCount) screen = 0;
+  const char *ids[MAX_FEEDS];
+  for (int i = 0; i < feedCount; i++) ids[i] = feeds[i].id;
+  screen = cydSelectScreen(onDetail, oldId, oldIndex, ids, feedCount);
+  haveGood = true;
 }
 
 // ---- Web updater ------------------------------------------------------------
@@ -1783,18 +1833,9 @@ void runWebUpdate() {
 
 // `e` is stamped while the server builds the response, so it lands just before the headers do: pair it
 // with the moment GET() returned (headers in), not the start of the request, which also carries DNS, TCP
-// and TLS setup. The base from the quickest of the last CLOCK_SAMPLES GETs wins; its error is bounded by
-// the return trip of that GET.
-void noteServerClock(int64_t epochMs, int64_t getStartMs, int64_t getEndMs) {
-  clockSamples[clockSampleNext] = {epochMs - getEndMs, getEndMs - getStartMs};
-  clockSampleNext = (clockSampleNext + 1) % CLOCK_SAMPLES;
-  if (clockSampleCount < CLOCK_SAMPLES) clockSampleCount++;
-  int best = 0;
-  for (int i = 1; i < clockSampleCount; i++) {
-    if (clockSamples[i].durMs < clockSamples[best].durMs) best = i;
-  }
-  srvBaseMs = clockSamples[best].base;
-}
+// and TLS setup. Every base is low by that poll's return trip, so the largest of the last five is the
+// closest (ServerClockWindow, host-tested); fetchWith clears the window on relink.
+void noteServerClock(int64_t epochMs, int64_t getEndMs) { srvBaseMs = clockWindow.add(epochMs - getEndMs); }
 
 bool fetchWith(NetworkClient &client, bool tls) {
   String url = String(tls ? "https://" : "http://") + cfgHost + ":" + cfgPort + cfgPath;
@@ -1818,7 +1859,6 @@ bool fetchWith(NetworkClient &client, bool tls) {
   // We keep `e`/`do` out of the frame signature (below), so ask the server for them; older builds never
   // send this header and never get the per-poll fields.
   http.addHeader("X-Screen-Clock", "1");
-  const int64_t getStartMs = esp_timer_get_time() / 1000;
   lastHttp = http.GET();
   const int64_t getEndMs = esp_timer_get_time() / 1000;
   Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
@@ -1874,8 +1914,14 @@ bool fetchWith(NetworkClient &client, bool tls) {
   applyBacklight();
   // The server clock and the showreel origin drive timing, not the picture: they leave the signature with
   // `t`, so polls inside one 8 s demo step (identical `f`) compare equal and skip the re-parse and repaint.
+  const bool wasDown = !linkUp;
+  // Relink: start the clock window over, so a base from before the outage cannot outvote the new link.
+  if (wasDown) {
+    clockWindow.clear();
+    srvBaseMs = 0;  // unsynced until this link sends an `e`
+  }
   const int64_t epochMs = doc["e"] | (int64_t)0;
-  if (epochMs > 0) noteServerClock(epochMs, getStartMs, getEndMs);
+  if (epochMs > 0) noteServerClock(epochMs, getEndMs);
   const int64_t origin = doc["do"] | (int64_t)0;
   demoOriginMs = origin > 0 ? origin : 0;
   doc.remove("t");
@@ -1884,7 +1930,6 @@ bool fetchWith(NetworkClient &client, bool tls) {
   String sig;
   serializeJson(doc, sig);
 
-  bool wasDown = !linkUp;
   linkUp = true;
 
   const bool sameSig = sig == lastFrameSig;
@@ -1925,8 +1970,12 @@ bool fetchDevice() {
   return fetchWith(client, false);
 }
 
+// Roster, each detail page, home. One feed stays pinned to its page, so the press does nothing. With the
+// link lost the pages still turn, muted (cold start has no pages to turn).
 void nextScreen() {
-  screen = (screen + 1) % (pageCount + feedCount);
+  const int next = cydNextScreen(screen, feedCount);
+  if (next == screen) return;
+  screen = next;
   repaint();
 }
 
@@ -1938,17 +1987,14 @@ void handleTouch(uint32_t now) {
   if (!touchPress.update(pressed, now)) return;
   if (digitalRead(0) == LOW || resetCountdown) return;
   if (displayAsleep()) {
-    wakeUntil = now + 30000;
-    applyBacklight();
-    repaint();
+    startWake();
     Serial.println("touch: wake");
     return;
   }
-  if (!linkUp || feedCount == 0) return;
-  screen = nextUsageScreen(screen, pageCount, feedCount);
+  if (!haveGood) return;
   manualHoldUntil = now + MANUAL_HOLD_MS;
   lastCycleMs = now;
-  renderCurrent();
+  nextScreen();
   Serial.printf("touch: screen=%d\n", screen);
 }
 
@@ -1992,7 +2038,7 @@ void setup() {
   // tft.init() drives TFT_BL as plain GPIO; retake it for PWM afterwards so
   // ambient dimming and quiet hours can fade the backlight.
   attachPwm(TFT_BL);
-  applyBacklight();
+  applyBacklight(true);
 
   pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSpi.begin(25, 39, 32, 33);
@@ -2053,6 +2099,7 @@ void setup() {
 void loop() {
   uint32_t nowMs = millis();
   fwRollbackDeadline();
+  backlightTick();  // advances a running fade or tier ramp; a no-op once it lands
 
   if (portalMode) {
     portalDns.processNextRequest();
@@ -2122,10 +2169,8 @@ void loop() {
       longWasToggle = false;
       if (displayAsleep()) {
         // Quiet hours: the press only wakes the panel (dim, 30s) — no navigation.
-        wakeUntil = nowMs + 30000;
         longFired = true;
-        applyBacklight();
-        repaint();
+        startWake();
       }
     } else if (!longFired && nowMs - bootDownMs >= LONG_PRESS_MS) {
       autoCycle = !autoCycle;
@@ -2162,7 +2207,9 @@ void loop() {
   }
   lastBoot = boot;
 
-  if (autoCycle && linkUp && feedCount > 0 && (int32_t)(nowMs - manualHoldUntil) >= 0 &&
+  // Auto-rotate only on a live link (a link-lost frame is pushed once), never for a single pinned feed, and
+  // never in quiet hours (a wake is a static render).
+  if (autoCycle && linkUp && !quietHours && cydRosterShown(feedCount) && feedCount > 0 && (int32_t)(nowMs - manualHoldUntil) >= 0 &&
       nowMs - lastCycleMs >= CYCLE_MS) {
     lastCycleMs = nowMs;
     nextScreen();
@@ -2174,10 +2221,13 @@ void loop() {
   if (clockNow - clockTickMs >= 50) {
     clockTickMs = clockNow;
     displayClock.format(clockStr, sizeof(clockStr), clockNow);
-    if (linkUp && !displayAsleep() && !resetCountdown) paintClock();
+    // The clock keeps ticking (in `dim`) on a link-lost frame; before the first sync it stays --:--:--.
+    if (!displayAsleep() && !resetCountdown) paintClock();
   }
 
-  // Quiet-hours wake window expiring puts the backlight back out.
+  // Quiet-hours wake window expiring (or quiet hours ending) puts the backlight back out. millis(), not nowMs:
+  // a wake started earlier in this pass has a start after nowMs.
+  if (wakeActive && (!quietHours || cydWakeOver(millis(), wakeStartMs))) wakeActive = false;
   bool asleep = displayAsleep();
   if (asleep != wasAsleep) {
     wasAsleep = asleep;

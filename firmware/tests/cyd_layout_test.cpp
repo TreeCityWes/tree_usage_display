@@ -268,7 +268,293 @@ static void slash() {
   }
 }
 
+static void durations() {
+  char b[24];
+  cydDurShort(b, sizeof(b), 32);
+  assert(!strcmp(b, "32M"));
+  cydDurShort(b, sizeof(b), 99);
+  assert(!strcmp(b, "99M"));
+  cydDurShort(b, sizeof(b), 100);
+  assert(!strcmp(b, "1H"));
+  cydDurShort(b, sizeof(b), 5999);
+  assert(!strcmp(b, "99H"));
+  cydDurShort(b, sizeof(b), 6000);
+  assert(!strcmp(b, "4D"));
+  cydDurFull(b, sizeof(b), 134);
+  assert(!strcmp(b, "2H 14M"));
+  cydDurFull(b, sizeof(b), 59);
+  assert(!strcmp(b, "59M"));
+  cydDurFull(b, sizeof(b), 60);
+  assert(!strcmp(b, "1H 0M"));  // the phone's resetDuration prints the zero too
+  cydDurFull(b, sizeof(b), 1440 * 3 + 4 * 60 + 59);
+  assert(!strcmp(b, "3D 4H"));
+  cydUsedLimit(b, sizeof(b), 58, 100, true);
+  assert(!strcmp(b, "$58 / $100"));
+  cydUsedLimit(b, sizeof(b), 12345, 50000, false);
+  assert(!strcmp(b, "12k / 50k"));
+  // A BAL balance above budget sends a negative used: the sign leads the `$`, and big values still scale.
+  cydUsedLimit(b, sizeof(b), -50, 100, true);
+  assert(!strcmp(b, "-$50 / $100"));
+  cydUsedLimit(b, sizeof(b), -12345, 100, false);
+  assert(!strcmp(b, "-12k / 100"));
+}
+
+static void status() {
+  char b[32];
+  // The state word outranks everything.
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_STALE, "FULL ~12:40PM", "5H", 30, "$1.00") == CYD_STATUS_STATE);
+  assert(!strcmp(b, "STALE"));
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_WAITING, "", nullptr, -1, "") == CYD_STATUS_STATE);
+  assert(!strcmp(b, "WAITING"));
+  // Then the ETA, then the full reset, then the dollar text.
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "FULL ~12:40PM", "5H", 134, "$1.00") == CYD_STATUS_ETA);
+  assert(!strcmp(b, "FULL ~12:40PM"));
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "", "5H", 134, "$12.40") == CYD_STATUS_RESET);
+  assert(!strcmp(b, "RESET 2H 14M"));
+  // A missing reset falls through to the dollar text; so does a BAL window, which reads LEFT.
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "", "M", -1, "$12.40") == CYD_STATUS_SPEND);
+  assert(!strcmp(b, "$12.40 SPENT"));
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, nullptr, "BAL", 300, "$8.10") == CYD_STATUS_SPEND);
+  assert(!strcmp(b, "$8.10 LEFT"));
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "", "BAL", 300, "") == CYD_STATUS_NONE && b[0] == 0);
+}
+
+// A box [x0, x1) x [y0, y1).
+struct Box {
+  int x0, y0, x1, y1;
+};
+// Whether any ink of the dial (segments from ir to r, ticks to r+8, over the 270 degree sweep) lands in b.
+static bool dialHits(const CydDetail& d, const Box& b) {
+  for (float deg = SEG_DIAL_START_DEG; deg <= SEG_DIAL_START_DEG + SEG_DIAL_SWEEP_DEG; deg += 0.25f) {
+    for (int rad = d.ir; rad <= d.r + SEG_TICK_DIAL_OUT; rad++) {
+      float x, y;
+      cydDialPoint(d.cx, d.cy, (float)rad, deg, &x, &y);
+      if (x >= b.x0 - 1 && x < b.x1 + 1 && y >= b.y0 - 1 && y < b.y1 + 1) return true;
+    }
+  }
+  return false;
+}
+static bool insideRadius(const CydDetail& d, float x, float y, float radius) {
+  return (x - d.cx) * (x - d.cx) + (y - d.cy) * (y - d.cy) < radius * radius;
+}
+
+static void detailGeometry() {
+  for (int land = 0; land <= 1; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    // The §3 arc ends: portrait y 205 outer (x 65/175) and y 194 inner (x 76/164); landscape y 175 (37/131)
+    // and y 164 (48/120).
+    float x, y;
+    cydDialPoint(d.cx, d.cy, d.r, SEG_DIAL_START_DEG, &x, &y);
+    assert((int)lroundf(y) == (land ? 175 : 205) && (int)lroundf(x) == (land ? 37 : 65));
+    cydDialPoint(d.cx, d.cy, d.r, SEG_DIAL_START_DEG + SEG_DIAL_SWEEP_DEG, &x, &y);
+    assert((int)lroundf(y) == (land ? 175 : 205) && (int)lroundf(x) == (land ? 131 : 175));
+    cydDialPoint(d.cx, d.cy, d.ir, SEG_DIAL_START_DEG, &x, &y);
+    assert((int)lroundf(y) == (land ? 164 : 194) && (int)lroundf(x) == (land ? 48 : 76));
+    // 0% sits at the lower left, 70% to the upper right (angles run clockwise from 6 o'clock).
+    float x0, y0, x1, y1;
+    cydDialTick(d, 70, &x0, &y0, &x1, &y1);
+    assert(x1 > d.cx && y1 < d.cy);
+    // Tick ink spans r+2 to r+8: the caps (1 px) sit at the ends of the centre line.
+    assert(fabsf(hypotf(x0 - d.cx, y0 - d.cy) - (d.r + 3)) < 0.01f);
+    assert(fabsf(hypotf(x1 - d.cx, y1 - d.cy) - (d.r + 7)) < 0.01f);
+    // Portrait ring top y 72, tick top y 64; landscape ring top y 62.
+    assert(d.cy - d.r == (land ? 62 : 72));
+    // The name (FONT4, 26 px) ends above the ticks; landscape's slot ends before the right column.
+    const Box name = {CYD_EDGE, d.nameY4, d.nameRight, d.nameY4 + 26};
+    assert(name.y1 == (land ? 52 : 54) && !dialHits(d, name));
+    assert(d.nameY2 + 8 == d.nameY4 + 13);  // the FONT2 fallback keeps the FONT4 middle
+    // The window word (<= 60 px, 16 px tall) sits in the open gap, clear of every segment and tick.
+    const Box word = {d.cx - CYD_WORD_MAX_W / 2, d.wordCy - 8, d.cx + CYD_WORD_MAX_W / 2, d.wordCy + 8};
+    assert(word.y0 == (land ? 176 : 196) && !dialHits(d, word));
+    // The status slot sits below all dial ink and inside the content band.
+    const Box st = {d.cx - d.statusW / 2, d.statusCy - 8, d.cx + d.statusW / 2, d.statusCy + 8};
+    assert(st.x0 == CYD_EDGE && st.y0 == (land ? 195 : 214) && !dialHits(d, st));
+    assert(st.y0 >= word.y1 && st.y1 <= cydContentBottom(land ? 240 : 320));
+    // Digits, middle-centred: both sizes (and 999+, and the waiting `--`) stay inside the inner radius.
+    const int values[] = {0, 42, 100, 999, 5000};
+    for (int v : values) {
+      for (int waiting = 0; waiting <= 1; waiting++) {
+        const int h = cydDigitH(d.h2, d.h3, v, waiting != 0);
+        const SegDigitSize* s = segDigitSize(h);
+        assert(s);
+        SegDigitLayout lay;
+        segDigitLayout(s, v, waiting != 0, 0, &lay);
+        const int right = cydCentredRight(d.digitCx, lay.w);
+        const int left = right - lay.w, top = d.digitCy - h / 2;
+        assert(abs((left + right) - 2 * d.digitCx) <= 1);
+        const float lim = d.ir - 2.0f;
+        assert(insideRadius(d, left, top, lim) && insideRadius(d, right, top, lim));
+        assert(insideRadius(d, left, top + h, lim) && insideRadius(d, right, top + h, lim));
+        assert(top + h <= word.y0);
+      }
+    }
+  }
+  // Portrait rows: the two row tops, bars and ticks inside the content band, clear of the dial and status.
+  const CydDetail p = cydDetail(false);
+  assert(cydDetailRowTop(0) == 246 && cydDetailRowTop(1) == 270);
+  assert(cydDetailRowTop(1) + 16 <= 294);
+  assert(cydLineBarTop(cydDetailRowTop(1), CYD_DP_BAR_H) + CYD_DP_BAR_H + SEG_TICK_BAR_OVERHANG <= 294);
+  const Box rows = {CYD_EDGE, cydDetailRowTop(0), CYD_DP_TEXT_RIGHT, cydDetailRowTop(1) + 16};
+  assert(!dialHits(p, rows) && rows.y0 >= p.statusCy + 8);
+  assert(segBarTrim(CYD_DP_BAR_RIGHT - CYD_DP_BAR_X) == 99);  // 84-183 exact
+  assert(CYD_DP_ROW_TEXT_ROOM == 45);
+  for (int tw = 0; tw <= 80; tw++) assert(cydDetailRowBarRight(tw) + 4 <= CYD_DP_TEXT_RIGHT - tw);
+  // Landscape right column: blocks at 62 and 122, a 139 px bar, inside the content band and clear of the dial.
+  const CydDetail l = cydDetail(true);
+  assert(cydDetailBlockTop(0) == 62 && cydDetailBlockTop(1) == 122);
+  assert(segBarTrim(CYD_DL_COL_RIGHT - CYD_DL_COL_X) == 139);
+  assert(cydDetailBlockTop(1) + CYD_DL_BLOCK_H <= 214 && CYD_DL_TEXT_DY + 16 <= CYD_DL_BLOCK_H);
+  assert(CYD_DL_BAR_DY + CYD_DL_BAR_H + SEG_TICK_BAR_OVERHANG <= CYD_DL_TEXT_DY);
+  const Box col = {CYD_DL_COL_X, cydDetailBlockTop(0), CYD_DL_COL_RIGHT, cydDetailBlockTop(1) + CYD_DL_BLOCK_H};
+  assert(!dialHits(l, col) && l.nameRight <= CYD_DL_COL_X && l.cx + l.statusW / 2 <= CYD_DL_COL_X);
+  assert(CYD_DL_COL_RIGHT <= 320 - CYD_EDGE);
+}
+
+static void detailRows() {
+  int out[2];
+  // 5H 70, W 20, M 50: the dial is 5H; rows are M then W (next-worst first).
+  const int a[] = {70, 20, 50};
+  assert(cydDetailRows(a, 3, out) == 2 && out[0] == 2 && out[1] == 1);
+  // Ties keep payload order, and the dial (first of the tied maxima) is skipped.
+  const int b[] = {40, 40, 40};
+  assert(cydDetailRows(b, 3, out) == 2 && out[0] == 1 && out[1] == 2);
+  const int c[] = {10, 90};
+  assert(cydDetailRows(c, 2, out) == 1 && out[0] == 0);
+  assert(cydDetailRows(c, 1, out) == 0);
+  assert(cydDetailRows(c, 0, out) == 0);
+}
+
+static void selection() {
+  const char* abc[] = {"anthropic", "openai", "grok"};
+  const char* ac[] = {"anthropic", "grok"};
+  const char* one[] = {"openai"};
+  // The detail page follows its feed id when the list reorders or shrinks.
+  assert(cydSelectScreen(true, "grok", 2, abc, 3) == 3);
+  assert(cydSelectScreen(true, "grok", 2, ac, 2) == 2);
+  // The feed is gone: back to the roster, or to the only detail page.
+  assert(cydSelectScreen(true, "openai", 1, ac, 2) == 0);
+  assert(cydSelectScreen(true, "grok", 2, one, 1) == 1);
+  // One feed always pins to its detail page; none shows the (empty) roster.
+  assert(cydSelectScreen(false, "", 0, one, 1) == 1);
+  assert(cydSelectScreen(true, "x", 0, abc, 0) == 0);
+  // The roster stays the roster; a pinned single feed that gains company keeps its page.
+  assert(cydSelectScreen(false, "", -1, abc, 3) == 0);
+  assert(cydSelectScreen(true, "openai", 0, abc, 3) == 2);
+  // A payload without ids falls back to the old index.
+  const char* none[] = {"", "", ""};
+  assert(cydSelectScreen(true, "", 1, none, 3) == 2 && cydSelectScreen(true, "", 5, none, 3) == 0);
+  // A repeated id: the old position wins while it still carries the id; an ambiguous move goes to the roster;
+  // a single surviving copy is followed.
+  const char* dup[] = {"grok", "openai", "grok"};
+  assert(cydSelectScreen(true, "grok", 2, dup, 3) == 3 && cydSelectScreen(true, "grok", 0, dup, 3) == 1);
+  assert(cydSelectScreen(true, "grok", 1, dup, 3) == 0);
+  assert(cydSelectScreen(true, "openai", 0, dup, 3) == 2);
+  // 1 -> 0 -> 1: the empty roster, then the lone feed pinned again.
+  assert(cydSelectScreen(true, "openai", 0, one, 0) == 0 && cydSelectScreen(false, "", -1, one, 1) == 1);
+  // Eight feeds with the last one selected, then the roster shrinks: it follows the id, or goes home.
+  const char* eight[] = {"a", "b", "c", "d", "e", "f", "g", "h"};
+  const char* shrunkKeep[] = {"a", "h", "c"};
+  const char* shrunkGone[] = {"a", "b", "c"};
+  assert(cydSelectScreen(true, "h", 7, eight, 8) == 8);
+  assert(cydSelectScreen(true, "h", 7, shrunkKeep, 3) == 2 && cydSelectScreen(true, "h", 7, shrunkGone, 3) == 0);
+  // Navigation: roster, each detail, home; one feed stays pinned.
+  assert(cydNextScreen(0, 3) == 1 && cydNextScreen(3, 3) == 0);
+  assert(cydNextScreen(1, 1) == 1 && cydNextScreen(0, 1) == 1);
+  assert(cydNextScreen(0, 0) == 0);
+  assert(cydRosterShown(0) && !cydRosterShown(1) && cydRosterShown(2));
+  // One feed: no pips (the footer hides them), so no page indicator to keep in step.
+  assert(cydPipCount(2, 1) == 0);
+}
+
+static void frames() {
+  assert(cydFrameMode(true, false) == CYD_FRAME_LIVE && cydFrameMode(true, true) == CYD_FRAME_LIVE);
+  assert(cydFrameMode(false, true) == CYD_FRAME_MUTED && cydFrameMode(false, false) == CYD_FRAME_COLD);
+  // Push once per transition; a repeated failure pushes nothing...
+  assert(cydLinkLostPush(true, true, false, false));
+  assert(!cydLinkLostPush(false, true, false, true));  // muted frames print no reason
+  // ...except a cold start whose reason changed, or when nothing link-lost is on screen yet.
+  assert(cydLinkLostPush(false, true, true, true) && !cydLinkLostPush(false, true, true, false));
+  assert(cydLinkLostPush(false, false, false, false));
+}
+
+static void backlight() {
+  const uint8_t LOW = 40, MED = 120, FULL = 255;
+  // Quiet hours override the demo floor: dark, or BL_LOW while woken.
+  assert(cydBacklightTarget(true, false, true, FULL, LOW, MED) == 0);
+  assert(cydBacklightTarget(true, true, true, FULL, LOW, MED) == LOW);
+  // Demo raises a dim tier to BL_MED, never lowers a bright one.
+  assert(cydBacklightTarget(false, false, true, LOW, LOW, MED) == MED);
+  assert(cydBacklightTarget(false, false, true, FULL, LOW, MED) == FULL);
+  assert(cydBacklightTarget(false, false, false, LOW, LOW, MED) == LOW);
+  assert(cydBacklightRampMs(true, 0) == 1500 && cydBacklightRampMs(true, LOW) == 400);
+  assert(cydBacklightRampMs(false, 0) == 400 && cydBacklightRampMs(false, FULL) == 400);
+  // Linear ramp: ends, middle, and retarget from the current value.
+  CydRamp r = {FULL, FULL, 0, 0};
+  assert(cydRampAt(r, 12345) == FULL);
+  cydRampTo(r, 0, 1000, 1500);
+  assert(cydRampAt(r, 1000) == FULL && cydRampAt(r, 1750) == 128 && cydRampAt(r, 2500) == 0);
+  assert(cydRampAt(r, 99999) == 0);
+  cydRampTo(r, 0, 1200, 1500);  // same target: the running fade is left alone
+  assert(r.startMs == 1000);
+  cydRampTo(r, LOW, 1750, 400);  // a BOOT wake mid-fade ramps from 128, not from 255 or 0
+  assert(r.from == 128 && cydRampAt(r, 1950) == 84 && cydRampAt(r, 2150) == LOW);
+  // millis() rollover mid-ramp.
+  CydRamp w = {0, 200, 0xFFFFFF00u, 400};
+  assert(cydRampAt(w, 0xFFFFFF00u + 200) == 100 && cydRampAt(w, 0x00000100u) == 200);
+  // A finished ramp is retired, so it cannot replay 2^32 ms later; a running one is left alone.
+  CydRamp s = {FULL, 0, 1000, 1500};
+  cydRampSettle(s, 1700);
+  assert(s.durMs == 1500 && cydRampAt(s, 1700) == 136);
+  cydRampSettle(s, 2500);
+  assert(s.durMs == 0 && s.from == 0 && s.to == 0);
+  // 2^32 ms after the start, millis() reads 1750 again: unsettled, that sampled 128 (mid-fade); settled, 0.
+  assert(cydRampAt(s, 1750) == 0);
+  // The quiet wake ends after 30 s of elapsed time, across a millis() wrap too.
+  assert(!cydWakeOver(1000, 1000) && !cydWakeOver(30999, 1000) && cydWakeOver(31000, 1000));
+  assert(!cydWakeOver(0x00000100u, 0xFFFFFF00u) && cydWakeOver(0xFFFFFF00u + 30000u, 0xFFFFFF00u));
+}
+
+// The detail and cold-start "fits" claims against the real FONT2/FONT4 widths.
+static void detailFonts() {
+  const CydDetail p = cydDetail(false), l = cydDetail(true);
+  // Status slot: the full reset forms, the showreel ETA and the dollar text fit the 152 px landscape slot.
+  assert(kFont2("RESET 2H 14M") <= l.statusW && kFont2("RESET 23H 59M") <= l.statusW);
+  assert(kFont2("RESET 99D 23H") <= l.statusW && kFont2("FULL ~12:40PM") <= l.statusW);
+  assert(kFont2("$1234.56 SPENT") <= l.statusW && kFont2("$99.99 LEFT") <= l.statusW);
+  assert(l.statusW < p.statusW && p.statusW == 224);
+  // Window words fit their 60 px slot, so the full word always shows.
+  const char* codes[] = {"H", "5H", "D", "W", "M", "BAL"};
+  for (const char* c : codes) assert(cydWindowLabel(c, CYD_WORD_MAX_W, kFont2) == cydWindowWord(c));
+  assert(kFont2("BALANCE") == 55);
+  assert(!strcmp(cydWindowLabel("XYZQ", 60, kFont2), "XYZQ"));  // an unknown code prints as itself
+  // Names: the showreel's widest name in FONT4 fits both detail slots.
+  assert(kFont4("CLAUDE API") <= l.nameRight - CYD_EDGE);
+  // Cold start: LINK LOST in FONT4 fits the name slot; the reasons fit the status slot.
+  assert(kFont4("LINK LOST") == 121 && kFont4("LINK LOST") <= l.nameRight - CYD_EDGE);
+  const char* reasons[] = {"connecting", "wifi dropped", "http -1", "http 503", "http -99", "ota failed"};
+  for (const char* r : reasons) assert(kFont2(r) <= l.statusW);
+  // Portrait rows: code | p% (right to 76) | bar from 84 | reset (right to 232).
+  assert(CYD_EDGE + kFont2("BAL") + 4 <= CYD_DP_PCT_RIGHT - kFont2("100%"));
+  assert(CYD_DP_PCT_RIGHT - kFont2("999+") >= CYD_EDGE + kFont2("5H") + 4 && CYD_DP_PCT_RIGHT + 8 == CYD_DP_BAR_X);
+  assert(cydDetailRowBarRight(kFont2("99M")) == CYD_DP_BAR_RIGHT);
+  assert(cydDetailRowBarRight(kFont2("STALE")) == CYD_DP_BAR_RIGHT);  // 39 px fits the 45 px room
+  assert(cydDetailRowBarRight(kFont2("TRACKED")) == 172);              // 56 px: the end rule pulls the bar in
+  // Landscape blocks: code and p% share the 140 px line; the state word fits at +36.
+  assert(kFont2("BAL") + 6 + kFont2("999+") <= CYD_DL_COL_RIGHT - CYD_DL_COL_X);
+  assert(kFont2("TRACKED") <= CYD_DL_COL_RIGHT - CYD_DL_COL_X);
+  // used / limit: the widest the formatter makes (4 digits, or `12k`) fits both slots.
+  assert(kFont2("$9999 / $9999") <= CYD_DL_COL_RIGHT - CYD_DL_COL_X && kFont2("$9999 / $9999") <= p.statusW);
+}
+
 int main() {
+  durations();
+  status();
+  detailGeometry();
+  detailRows();
+  selection();
+  frames();
+  backlight();
+  detailFonts();
   bands();
   states();
   windows();
