@@ -125,4 +125,30 @@ describe("PhoneTile render", () => {
     expect(waiting).toContain(">WAITING<");
     expect(waiting.match(/<rect/g)).toHaveLength(2);
   });
+
+  it("mutes every mark while the link is lost, and drops the halo", () => {
+    const spec = PRESETS[0];
+    const live = renderToStaticMarkup(createElement(PhoneTile, { geom: tiles[0], feed: feeds[0], spec, ambient: "static" }));
+    const lost = renderToStaticMarkup(
+      createElement(PhoneTile, { geom: tiles[0], feed: feeds[0], spec, offline: true, ambient: "static" }),
+    );
+    // A fresh crit feed draws in crit with a halo; the same feed offline draws no crit and no halo.
+    expect(live).toContain(spec.crit);
+    expect(live).toContain("radial-gradient");
+    expect(lost).not.toContain(spec.crit);
+    expect(lost).not.toContain(spec.warn);
+    expect(lost).not.toContain("radial-gradient");
+    expect(glyphInk(spec, "crit", null, true).level).toBe(spec.dim);
+  });
+
+  it("draws a halo only behind a fresh crit dial", () => {
+    const spec = PRESETS[0];
+    const render = (i: number) =>
+      renderToStaticMarkup(createElement(PhoneTile, { geom: tiles[i], feed: feeds[i], spec, ambient: "live" }));
+    expect(render(0)).toContain("radial-gradient");
+    expect(render(1)).not.toContain("radial-gradient"); // stale
+    expect(render(3)).not.toContain("radial-gradient"); // waiting
+    // No ambient light by default (quiet, or a caller that does not pass it).
+    expect(renderToStaticMarkup(createElement(PhoneTile, { geom: tiles[0], feed: feeds[0], spec }))).not.toContain("radial-gradient");
+  });
 });

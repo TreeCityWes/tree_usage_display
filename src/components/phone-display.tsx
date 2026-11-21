@@ -2,36 +2,39 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ServerClock } from "@/components/server-clock";
-import { PhoneTile } from "@/components/phone-tile";
+import { Aura, PhoneFooter, PhoneHeader, QuietLayer, toneColor, type Hairline } from "@/components/phone-chrome";
+import { levelColor, PhoneTile } from "@/components/phone-tile";
 import { BURN_IN_STEP_MS, burnInOffset } from "@/lib/display";
+import { chromeState, hhmm, linkLabel, OFFLINE_FALLBACK_MS, POLL_TIMEOUT_MS, type LinkState } from "@/lib/phone-chrome";
 import { themeFromWire, type ThemeSpec } from "@/lib/theme";
 import { feedState, tileLayout } from "@/lib/tile-layout";
 import type { DevicePayload } from "@/lib/types";
 
 /**
- * Full-screen display for an old phone (/display).
+ * Full-screen display for an old phone (/display), spec §2.
  *
  * It reads the same /api/device payload the CYD polls, so the phone is just a
  * bigger display on the same feed: same roster, same theme, same quiet hours,
  * same demo flag. Where the CYD pages through 240×320 screens, the phone fits
- * every feed on one screen as ring gauges.
+ * every feed on one screen as dial tiles.
  *
  * Kiosk details for a phone that sits on a charger all day:
  *   - Screen Wake Lock keeps the display on (needs a secure context, which
  *     http://localhost on the phone itself is).
- *   - The layout drifts a few pixels every two minutes so a static outline
- *     doesn't burn into an OLED panel.
- *   - Quiet hours (payload.dim) darken the screen, like the CYD's backlight.
+ *   - The layer drifts ±8 px on a 3×3 walk every two minutes so a static
+ *     outline doesn't burn into an OLED panel.
+ *   - Quiet hours (payload.dim) lay 75% black over it, like the CYD's backlight.
+ *
+ * Edge states take precedence quiet > offline > reduced motion.
  */
 
-type LinkState = "loading" | "live" | "error" | "locked";
-type WakeState = "on" | "off" | "unsupported";
+type WakeState = "pending" | "on" | "failed" | "unsupported";
 type Source = "device" | "snapshot";
 
 const DEFAULT_POLL_MS = 8000;
 const MIN_POLL_MS = 3000;
 const CONTROLS_MS = 6000;
+const DEFAULT_TITLE = "USAGE MONITOR";
 
 /**
  * Loads the device payload. /api/device is open on the LAN unless DEVICE_TOKEN
@@ -42,6 +45,7 @@ async function loadPayload(
   prefer: Source,
   signal: AbortSignal,
 ): Promise<{ payload: DevicePayload; source: Source } | "locked"> {
+  // The body is read under the same signal, so a stalled body times out like a stalled request.
   const order: Source[] = prefer === "device" ? ["device", "snapshot"] : ["snapshot", "device"];
   for (const source of order) {
     const res = await fetch(source === "device" ? "/api/device" : "/api/snapshot", {
@@ -80,12 +84,40 @@ function useElementSize<T extends HTMLElement>(): [(el: T | null) => void, { w: 
   return [setEl, size];
 }
 
-/** The host serving this page, so the footer can say "SERVER: THIS PHONE". */
-function useHostname(): string {
+/** The viewport's orientation, live (the header clock is HH:MM in portrait, HH:MM:SS in landscape). */
+function useLandscape(): boolean {
   return useSyncExternalStore(
-    () => () => {},
-    () => window.location.hostname,
-    () => "",
+    (onChange) => {
+      window.addEventListener("resize", onChange);
+      return () => window.removeEventListener("resize", onChange);
+    },
+    () => window.innerWidth > window.innerHeight,
+    () => false,
+  );
+}
+
+/** The viewport width, live (the title's `5.2vw`); 0 on the server and in the hydrating render. */
+function useViewportWidth(): number {
+  return useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("resize", onChange);
+      return () => window.removeEventListener("resize", onChange);
+    },
+    () => window.innerWidth,
+    () => 0,
+  );
+}
+
+/** `prefers-reduced-motion: reduce`, live. */
+function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    () => false,
   );
 }
 
@@ -94,7 +126,7 @@ function useHostname(): string {
  * the page is hidden, so it is taken again whenever the page comes back.
  */
 function useWakeLock(): { state: WakeState; request: () => void } {
-  const [state, setState] = useState<WakeState>("off");
+  const [state, setState] = useState<WakeState>("pending");
   const sentinel = useRef<WakeLockSentinel | null>(null);
 
   const request = useCallback(() => {
@@ -109,9 +141,10 @@ function useWakeLock(): { state: WakeState; request: () => void } {
       .then((lock) => {
         sentinel.current = lock;
         setState("on");
-        lock.addEventListener("release", () => setState("off"));
+        // Released when the page hides; it is taken again on the way back, so this is not a failure.
+        lock.addEventListener("release", () => setState("pending"));
       })
-      .catch(() => setState("off"));
+      .catch(() => setState("failed"));
   }, []);
 
   useEffect(() => {
@@ -137,7 +170,7 @@ function CenterNote({ spec, title, color, children }: { spec: ThemeSpec; title: 
       <div className="font-[family-name:var(--font-display)] text-3xl tracking-[0.3em]" style={{ color }}>
         {title}
       </div>
-      <div className="mt-4 max-w-md text-sm leading-relaxed" style={{ color: spec.dim }}>
+      <div className="mt-4 max-w-md text-sm leading-relaxed" style={{ color: toneColor(spec, "dim") }}>
         {children}
       </div>
     </div>
@@ -147,39 +180,60 @@ function CenterNote({ spec, title, color, children }: { spec: ThemeSpec; title: 
 export function PhoneDisplay() {
   const [payload, setPayload] = useState<DevicePayload | null>(null);
   const [link, setLink] = useState<LinkState>("loading");
-  const [sweepKey, setSweepKey] = useState(0);
-  const [now, setNow] = useState(0);
+  // When the last good poll landed (epoch ms), so the hairline drains from it.
+  const [lastPoll, setLastPoll] = useState(0);
+  // When the link was lost with a payload in hand; null while the link is up.
+  const [lostAt, setLostAt] = useState<number | null>(null);
+  const [lostExpired, setLostExpired] = useState(false);
+  // The drift step; null until the client knows the time, and no transition until it has settled once,
+  // so a cold load does not slide 16 px across the screen.
+  const [now, setNow] = useState<number | null>(null);
+  const [driftSettled, setDriftSettled] = useState(false);
   const [controls, setControls] = useState(false);
   const [contentRef, contentSize] = useElementSize<HTMLDivElement>();
-  const hostname = useHostname();
+  const reduced = useReducedMotion();
+  const landscape = useLandscape();
+  const vw = useViewportWidth();
   const wake = useWakeLock();
 
   const source = useRef<Source>("device");
   const inFlight = useRef(false);
-  const lastVisual = useRef("");
   const controlsTimer = useRef<number | null>(null);
 
   const interval = Math.max(MIN_POLL_MS, payload?.i ?? DEFAULT_POLL_MS);
 
   const refresh = useCallback(async (signal: AbortSignal) => {
-    if (inFlight.current) return;
+    if (inFlight.current || signal.aborted) return;
     inFlight.current = true;
+    // Each poll gets a deadline of its own: a request (or body) that never settles counts as link lost,
+    // instead of holding the in-flight guard and leaving the last reading on screen as if it were live.
+    const attempt = new AbortController();
+    const onStop = () => attempt.abort();
+    signal.addEventListener("abort", onStop);
+    const deadline = window.setTimeout(() => attempt.abort(), POLL_TIMEOUT_MS);
     try {
-      const result = await loadPayload(source.current, signal);
+      const result = await loadPayload(source.current, attempt.signal);
       if (result === "locked") {
+        // Locked shows no readings: the old payload must not keep the lights, alerts or quiet layer going.
         setLink("locked");
+        setPayload(null);
+        setLostAt(null);
+        setLostExpired(false);
         return;
       }
       source.current = result.source;
       setPayload(result.payload);
       setLink("live");
-      // Sweep only when the numbers change, like the bench preview.
-      const visual = JSON.stringify(result.payload.f.map((f) => [f.id, f.p, f.st, f.w.map((w) => [w.k, w.p, w.d])]));
-      if (visual !== lastVisual.current) setSweepKey((k) => k + 1);
-      lastVisual.current = visual;
-    } catch (err) {
-      if (!(err instanceof Error && err.name === "AbortError")) setLink("error");
+      setLostAt(null);
+      setLostExpired(false);
+      setLastPoll(Date.now());
+    } catch {
+      if (signal.aborted) return; // unmounted or the interval changed: not a link failure
+      setLink("error");
+      setLostAt((prev) => prev ?? Date.now());
     } finally {
+      window.clearTimeout(deadline);
+      signal.removeEventListener("abort", onStop);
       inFlight.current = false;
     }
   }, []);
@@ -195,14 +249,23 @@ export function PhoneDisplay() {
     };
   }, [interval, refresh]);
 
+  // Link lost for 10 minutes: the cached tiles give way to the centre note.
+  useEffect(() => {
+    if (lostAt === null) return;
+    const id = window.setTimeout(() => setLostExpired(true), Math.max(0, lostAt + OFFLINE_FALLBACK_MS - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [lostAt]);
+
   // Drives the burn-in drift; nothing else depends on it. Only the drift step is
   // stored, so the 30 s tick re-renders nothing until the offset actually moves.
   useEffect(() => {
     const tick = () => setNow(Math.floor(Date.now() / BURN_IN_STEP_MS) * BURN_IN_STEP_MS);
     const first = window.setTimeout(tick, 0);
+    const settle = window.setTimeout(() => setDriftSettled(true), 250);
     const id = window.setInterval(tick, 30_000);
     return () => {
       window.clearTimeout(first);
+      window.clearTimeout(settle);
       window.clearInterval(id);
     };
   }, []);
@@ -233,8 +296,7 @@ export function PhoneDisplay() {
   const theme = payload?.th;
   const spec = useMemo(() => themeFromWire(theme), [theme]);
   const roster = useMemo(() => (payload?.f ?? []).slice(0, 8), [payload]);
-  // The geometry depends only on the box and each feed's window count and state, so a poll that
-  // changes readings keeps the same tile boxes (and memoised tiles skip unrelated renders).
+  // The geometry depends only on the box and each feed's window count and state.
   const layoutKey = `${contentSize.w}x${contentSize.h}|${roster.map((f) => `${f.w.length}${feedState(f) ?? ""}`).join(",")}`;
   const tiles = useMemo(() => {
     const viewport = typeof window === "undefined" ? undefined : { w: window.innerWidth, h: window.innerHeight };
@@ -244,13 +306,25 @@ export function PhoneDisplay() {
   // A box too small for any fit gets a scrolling grid (tileLayout's last resort); size the scroller to it.
   const tilesW = tiles.reduce((m, t) => Math.max(m, t.tile.x + t.tile.w), 0);
   const tilesH = tiles.reduce((m, t) => Math.max(m, t.tile.y + t.tile.h), 0);
-  const drift = burnInOffset(now);
-  const alerts = payload?.a ?? 0;
-  const local = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 
-  const linkText = { loading: "SYNCING", live: "LINK UP", error: "LINK DOWN", locked: "LOCKED" }[link];
-  const linkColor = { loading: spec.warn, live: spec.glow, error: spec.crit, locked: spec.warn }[link];
-  const wakeText = { on: "SCREEN ON", off: "TAP TO KEEP SCREEN ON", unsupported: "SCREEN MAY SLEEP" }[wake.state];
+  // Edge states: quiet > offline > reduced motion (see chromeState).
+  const chrome = chromeState({
+    link,
+    hasPayload: payload !== null,
+    feeds: roster,
+    alerts: payload?.a ?? 0,
+    quiet: payload?.dim === 1,
+    demo: payload?.demo === 1,
+    reduced,
+    lostExpired,
+  });
+  const { offline, ambient } = chrome;
+  const hairline: Hairline =
+    chrome.hairline === "drain" ? { kind: "drain", ms: interval, since: lastPoll } : { kind: chrome.hairline };
+
+  const drift = now === null ? { x: 0, y: 0 } : burnInOffset(now);
+  // Only a refused lock asks for a tap: a tap cannot help where the API is missing (not a secure context).
+  const wakeFailed = wake.state === "failed";
 
   return (
     <div
@@ -262,73 +336,29 @@ export function PhoneDisplay() {
       }}
       onClick={onTap}
     >
-      {/* HUD grid and scanlines: decoration only. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-40"
-        style={{
-          backgroundImage: `linear-gradient(${spec.line}55 1px, transparent 1px), linear-gradient(90deg, ${spec.line}55 1px, transparent 1px)`,
-          backgroundSize: "48px 48px",
-          maskImage: "radial-gradient(ellipse at center, black 30%, transparent 85%)",
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-30 opacity-[0.07]"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(to bottom, rgba(0,0,0,0.6) 0px, rgba(0,0,0,0.6) 1px, transparent 1px, transparent 3px)",
-        }}
-      />
-      <div
-        key={sweepKey}
-        aria-hidden="true"
-        className="phone-sweep pointer-events-none absolute inset-x-0 top-0 z-20 h-24"
-        style={{ background: `linear-gradient(180deg, ${spec.accent}00, ${spec.accent}22, ${spec.accent}00)` }}
-      />
-
       <div
         className="absolute flex flex-col"
         style={{
-          inset: "max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left))",
+          inset:
+            "max(12px, calc(env(safe-area-inset-top) + 8px)) max(12px, calc(env(safe-area-inset-right) + 8px)) " +
+            "max(12px, calc(env(safe-area-inset-bottom) + 8px)) max(12px, calc(env(safe-area-inset-left) + 8px))",
           transform: `translate(${drift.x}px, ${drift.y}px)`,
-          transition: "transform 4s ease-in-out",
+          // Reduced motion: the drift still moves, without a transition. The first step lands without one too.
+          transition: reduced || !driftSettled ? "none" : "transform 4s ease-in-out",
         }}
       >
-        <header
-          className="flex shrink-0 items-center justify-between gap-4"
-          style={{ height: "clamp(36px, 12vh, 72px)", borderBottom: `1px solid ${spec.line}` }}
-        >
-          <div className="min-w-0">
-            <p className="truncate tracking-[0.35em]" style={{ color: spec.accent, fontSize: "clamp(8px, 1.6vmax, 13px)" }}>
-              {local ? "SERVER + DISPLAY" : "LIVE USAGE"}
-            </p>
-            <h1
-              className="truncate font-[family-name:var(--font-display)] font-bold leading-tight tracking-[0.14em]"
-              style={{ color: spec.glow, fontSize: "clamp(16px, min(3.4vmax, 7vw), 34px)", textShadow: `0 0 12px ${spec.glow}55` }}
-            >
-              {payload?.hdr || "USAGE MONITOR"}
-            </h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-[2vmax]">
-            <span
-              className="flex items-center gap-2 tracking-[0.2em]"
-              style={{ color: linkColor, fontSize: "clamp(9px, 1.6vmax, 14px)" }}
-            >
-              <span
-                className={`inline-block size-2 rounded-full ${link === "live" ? "phone-pulse" : ""}`}
-                style={{ background: linkColor, boxShadow: `0 0 8px ${linkColor}` }}
-              />
-              <span className="sr-only sm:not-sr-only">{linkText}</span>
-            </span>
-            <span className="font-[family-name:var(--font-lcd)]" style={{ fontSize: "clamp(18px, min(3.6vmax, 7vw), 40px)" }}>
-              <ServerClock time={payload?.t} color={spec.text} />
-            </span>
-          </div>
-        </header>
+        <PhoneHeader
+          spec={spec}
+          title={payload?.hdr || DEFAULT_TITLE}
+          link={linkLabel(link, payload?.t)}
+          time={payload?.t}
+          landscape={landscape}
+          vw={vw}
+          hairline={hairline}
+        />
 
-        <main className="relative min-h-0 flex-1 py-2">
-          {link === "locked" ? (
+        <main className="relative min-h-0 flex-1">
+          {chrome.centre === "locked" ? (
             <CenterNote spec={spec} title="LOCKED" color={spec.warn}>
               This server needs a device token (DEVICE_TOKEN). Log in on the{" "}
               <Link href="/" style={{ color: spec.accent }}>
@@ -336,16 +366,21 @@ export function PhoneDisplay() {
               </Link>{" "}
               in this browser, then come back to /display.
             </CenterNote>
-          ) : link === "error" && !payload ? (
-            <CenterNote spec={spec} title="LINK DOWN" color={spec.crit}>
+          ) : chrome.centre === "lost" ? (
+            <CenterNote spec={spec} title="LINK LOST" color={spec.warn}>
               No answer from the server. If it runs on this phone, check that Termux is still running
               (sh usage-monitor/start.sh).
             </CenterNote>
-          ) : !payload ? (
-            <CenterNote spec={spec} title="SYNCING" color={spec.warn}>
+          ) : chrome.centre === "lost-expired" ? (
+            <CenterNote spec={spec} title="LINK LOST" color={spec.warn}>
+              No answer from the server since {hhmm(payload?.t)}. The display keeps retrying and comes back on its
+              own.
+            </CenterNote>
+          ) : chrome.centre === "syncing" ? (
+            <CenterNote spec={spec} title="SYNCING" color={spec.dim}>
               Waiting for the first reading.
             </CenterNote>
-          ) : roster.length === 0 ? (
+          ) : chrome.centre === "no-feeds" ? (
             <CenterNote spec={spec} title="NO FEEDS" color={spec.warn}>
               Add a provider key in{" "}
               <Link href="/config" style={{ color: spec.accent }}>
@@ -360,7 +395,14 @@ export function PhoneDisplay() {
               <div className="absolute inset-0 overflow-auto">
                 <div className="relative" style={{ width: tilesW, height: tilesH }}>
                   {tiles.map((geom) => (
-                    <PhoneTile key={roster[geom.index].id} geom={geom} feed={roster[geom.index]} spec={spec} />
+                    <PhoneTile
+                      key={roster[geom.index].id}
+                      geom={geom}
+                      feed={roster[geom.index]}
+                      spec={spec}
+                      offline={offline}
+                      ambient={ambient}
+                    />
                   ))}
                 </div>
               </div>
@@ -368,29 +410,18 @@ export function PhoneDisplay() {
           )}
         </main>
 
-        <footer
-          className="flex shrink-0 items-center justify-between gap-3 tracking-[0.18em]"
-          style={{ height: "clamp(20px, 6vh, 34px)", borderTop: `1px solid ${spec.line}`, fontSize: "clamp(8px, 1.4vmax, 13px)" }}
-        >
-          <span style={{ color: payload?.demo === 1 ? spec.warn : spec.dim }}>
-            {payload?.demo === 1 ? "DEMO MODE · SAMPLE NUMBERS" : `${roster.length} FEED${roster.length === 1 ? "" : "S"}`}
-          </span>
-          <span className="hidden truncate sm:inline" style={{ color: spec.dim }}>
-            {local ? "SERVER: THIS PHONE" : hostname ? `SERVER: ${hostname}` : ""}
-          </span>
-          <span className="flex items-center gap-4">
-            <span style={{ color: wake.state === "on" ? spec.dim : spec.warn }}>{wakeText}</span>
-            <span style={{ color: alerts > 0 ? spec.warn : spec.dim }}>
-              {alerts > 0 ? `ALERT ${alerts}` : "NOMINAL"}
-            </span>
-          </span>
-        </footer>
+        <PhoneFooter
+          spec={spec}
+          left={chrome.footerLeft}
+          centre={wakeFailed ? "TAP TO KEEP AWAKE" : null}
+          onCentre={wake.request}
+          right={chrome.footerRight}
+        />
+
+        {chrome.quiet && <QuietLayer spec={spec} />}
       </div>
 
-      {/* Quiet hours: the CYD drops its backlight; an OLED phone goes nearly black. */}
-      {payload?.dim === 1 && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-40" style={{ background: "rgba(0,0,0,0.78)" }} />
-      )}
+      <Aura color={chrome.worst ? levelColor(spec, chrome.worst) : spec.glow} plan={chrome.aura} />
 
       {controls && (
         <div
@@ -415,12 +446,12 @@ export function PhoneDisplay() {
           <Link
             href="/"
             className="rounded-sm px-4 py-2 text-xs tracking-[0.2em]"
-            style={{ border: `1px solid ${spec.line}`, color: spec.dim }}
+            style={{ border: `1px solid ${spec.line}`, color: toneColor(spec, "dim") }}
           >
             DASHBOARD
           </Link>
           {wake.state === "unsupported" && (
-            <p className="w-full text-center text-[11px]" style={{ color: spec.dim }}>
+            <p className="w-full text-center text-[11px]" style={{ color: toneColor(spec, "dim") }}>
               Keeping the screen on works when this page is opened as http://localhost on the phone that runs the
               server.
             </p>

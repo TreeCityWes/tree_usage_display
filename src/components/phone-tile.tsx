@@ -4,10 +4,16 @@
  * content coordinates, so every number from the layout is used as is.
  */
 
+"use client";
+
 import { memo } from "react";
 import { Bar, Dial, Digits, type GlyphInk } from "@/components/glyphs";
+import { heldOpacity, useLight } from "@/components/use-light";
 import { readableOn } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
+import { displayTextWidth } from "@/lib/measure";
+import { haloPlan, haloRings, type Ambient } from "@/lib/phone-chrome";
+import { TICK_DIAL_OUT } from "@/lib/segments";
 import type { ThemeSpec } from "@/lib/theme";
 import {
   dialWindow,
@@ -38,9 +44,12 @@ export function levelColor(spec: ThemeSpec, lv: AlertLevel): string {
   return spec.glow;
 }
 
-/** Glyph colours for a window, given the feed's state (spec §1 colour discipline and edge glyphs). */
-export function glyphInk(spec: ThemeSpec, lv: AlertLevel, state: FeedState): GlyphInk {
-  const muted = state !== null; // stale, tracked and waiting all draw in dim
+/**
+ * Glyph colours for a window, given the feed's state (spec §1 colour discipline and edge glyphs).
+ * `offline` (link lost with a cached payload) mutes every mark the same way a stale feed does.
+ */
+export function glyphInk(spec: ThemeSpec, lv: AlertLevel, state: FeedState, offline = false): GlyphInk {
+  const muted = offline || state !== null; // stale, tracked, waiting and link lost all draw in dim
   const level = muted ? spec.dim : levelColor(spec, lv);
   return {
     level,
@@ -59,32 +68,47 @@ export function dimText(spec: ThemeSpec): string {
   return readableOn(spec.dim, spec.panel, spec.text);
 }
 
-/**
- * Width of the name as the browser will draw it: the larger of the estimate
- * and a canvas measurement in the loaded display face, so a name of wide
- * capitals still ellipsizes instead of running off the tile.
- */
-let measureCtx: CanvasRenderingContext2D | null | undefined;
-let displayFace = "";
-function nameWidth(text: string, px: number): number {
-  const estimate = textWidth(text, px, NAME_TRACKING);
-  if (typeof document === "undefined") return estimate;
-  if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d");
-  // Read the face until it is set: a first call before the font variable lands must not pin the estimate.
-  if (!displayFace) displayFace = getComputedStyle(document.documentElement).getPropertyValue("--font-display").trim();
-  if (!measureCtx || !displayFace) return estimate;
-  measureCtx.font = `600 ${px}px ${displayFace}`;
-  const measured = measureCtx.measureText(text).width + text.length * NAME_TRACKING * px;
-  return Math.max(estimate, measured);
-}
-
+/** The name, ellipsized to the width the browser will draw it at (canvas-measured in the display face). */
 function fitName(text: string, maxW: number, px: number): string {
-  if (nameWidth(text, px) <= maxW) return text;
+  if (displayTextWidth(text, px, NAME_TRACKING) <= maxW) return text;
   for (let n = text.length - 1; n > 0; n -= 1) {
     const cut = `${text.slice(0, n).trimEnd()}…`;
-    if (nameWidth(cut, px) <= maxW) return cut;
+    if (displayTextWidth(cut, px, NAME_TRACKING) <= maxW) return cut;
   }
   return "";
+}
+
+/**
+ * The crit halo (§4): a radial `crit` glow around the dial, at most 0.35, on the
+ * crit beat. It is drawn in the tile so it stays centred on its dial while the
+ * layer drifts, and as an HTML disc behind the SVG (not inside it) so its
+ * opacity animates on the compositor without repainting the dial. The digit
+ * field stays clear; the glow peaks at the ring's outer edge and fades out past
+ * the ticks. Quiet hours, link lost and stale data turn it off (`haloPlan`).
+ */
+function Halo({ geom, color, feed, ambient }: { geom: TileGeom; color: string; feed: DeviceFeed; ambient: Ambient }) {
+  const plan = haloPlan(feed, ambient);
+  const ref = useLight<HTMLDivElement>(plan);
+  if (plan.kind === "off") return null;
+  const { tile, dial } = geom;
+  const ring = haloRings(dial.r, dial.ir, TICK_DIAL_OUT);
+  const size = 2 * ring.outer;
+  return (
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className="pointer-events-none absolute rounded-full"
+      style={{
+        opacity: plan.kind === "loop" ? 0 : heldOpacity(plan),
+        willChange: "opacity",
+        left: dial.cx - tile.x - ring.outer,
+        top: dial.cy - tile.y - ring.outer,
+        width: size,
+        height: size,
+        background: `radial-gradient(circle closest-side, transparent ${ring.clear}px, ${color} ${ring.peak}px, transparent ${ring.outer}px)`,
+      }}
+    />
+  );
 }
 
 /** The line under a row's bar: the state word, the reset, or the balance left. */
@@ -110,7 +134,17 @@ function Brackets({ geom, color }: { geom: TileGeom; color: string }) {
   return <path d={d} fill="none" stroke={color} strokeWidth={1} />;
 }
 
-function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed; spec: ThemeSpec }) {
+type PhoneTileProps = {
+  geom: TileGeom;
+  feed: DeviceFeed;
+  spec: ThemeSpec;
+  /** Link lost with a cached payload: every mark muted. */
+  offline?: boolean;
+  /** Whether ambient light (the crit halo) runs, holds its midpoint, or is off. */
+  ambient?: Ambient;
+};
+
+function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off" }: PhoneTileProps) {
   const { tile, dial, digits, word, status, name } = geom;
   const state = feedState(feed);
   const waiting = state === "waiting";
@@ -118,7 +152,8 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
   const value = waiting || !dw ? null : dw.p;
-  const dialInk = glyphInk(spec, dw?.lv ?? feed.lv, state);
+  const dialInk = glyphInk(spec, dw?.lv ?? feed.lv, state, offline);
+  const muted = offline || state !== null;
   const status1 = statusItem(feed);
   const rows = rowWindows(feed, geom.rows.length);
   const lcd = { fontFamily: "var(--font-lcd)" } as const;
@@ -129,7 +164,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
     // A group, not a region: eight tiles would otherwise be eight landmarks.
     <div
       role="group"
-      aria-label={tileDescription(feed)}
+      aria-label={offline ? `${tileDescription(feed)}. Cached reading, link lost` : tileDescription(feed)}
       className="absolute rounded-sm"
       style={{
         left: tile.x,
@@ -139,6 +174,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
         background: `linear-gradient(160deg, ${spec.panel}e6 0%, ${spec.bg} 70%)`,
       }}
     >
+      <Halo geom={geom} color={spec.crit} feed={feed} ambient={offline ? "off" : ambient} />
       <svg
         viewBox={`${tile.x} ${tile.y} ${tile.w} ${tile.h}`}
         width={tile.w}
@@ -167,7 +203,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
             y={word.y + word.h / 2}
             textAnchor="middle"
             dominantBaseline="central"
-            fill={state ? quiet : spec.accent}
+            fill={muted ? quiet : spec.accent}
             fontSize={geom.wordSize}
             letterSpacing="0.1em"
             style={lcd}
@@ -181,7 +217,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
             y={status.y + status.h / 2}
             textAnchor="middle"
             dominantBaseline="central"
-            fill={status1.tone === "warn" ? spec.warn : quiet}
+            fill={status1.tone === "warn" && !offline ? spec.warn : quiet}
             fontSize={geom.statusSize}
             letterSpacing="0.1em"
             style={lcd}
@@ -193,7 +229,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
         {geom.rows.map((row, i) => {
           const w = rows[i];
           if (!w) return null;
-          const ink = glyphInk(spec, w.lv, state);
+          const ink = glyphInk(spec, w.lv, state, offline);
           const label = rowLabelText(w, row.label.w, geom.rowLabelSize, geom.shortCodes);
           return (
             <g key={`${w.k}-${i}`}>
@@ -201,7 +237,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
                 x={row.label.x}
                 y={row.label.y + row.label.h / 2}
                 dominantBaseline="central"
-                fill={state ? quiet : spec.accent}
+                fill={muted ? quiet : spec.accent}
                 fontSize={geom.rowLabelSize}
                 letterSpacing="0.1em"
                 style={lcd}
@@ -213,7 +249,7 @@ function PhoneTileImpl({ geom, feed, spec }: { geom: TileGeom; feed: DeviceFeed;
                 y={row.label.y + row.label.h / 2}
                 textAnchor="end"
                 dominantBaseline="central"
-                fill={state ? quiet : ink.level}
+                fill={muted ? quiet : ink.level}
                 fontSize={geom.rowLabelSize}
                 style={{ ...lcd, fontVariantNumeric: "tabular-nums" }}
               >
