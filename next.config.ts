@@ -18,7 +18,27 @@ const nextConfig: NextConfig = {
   // copies the firmware sources and route files into the standalone output.
   // The server never reads them.
   outputFileTracingExcludes: {
-    "/**": ["firmware/**/*", "src/**/*"],
+    // backups/ and dist/ hold flash dumps and old bundles (a CYD dump carries Wi-Fi credentials).
+    // Best effort only: on Windows the tracer joins these into backslash globs that may match nothing.
+    // The real gates are the allowlists in scripts/phone-bundle.mjs and the Dockerfile.
+    "/**": [
+      "firmware/**/*",
+      "src/**/*",
+      "backups/**/*",
+      "dist/**/*",
+      "data/**/*",
+      "flasher/**/*",
+      "coverage/**/*",
+      "agent-tools/**/*",
+      ".work/**/*",
+      ".venv/**/*",
+      "artifacts/**/*",
+      ".env*",
+      "tests/**/*",
+      "scripts/**/*",
+      "docs/**/*",
+      "*.md",
+    ],
   },
 };
 
