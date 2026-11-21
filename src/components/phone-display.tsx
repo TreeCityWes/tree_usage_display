@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ServerClock } from "@/components/server-clock";
-import { burnInOffset, checkedLabel, phoneGrid, resetDuration } from "@/lib/display";
+import { PhoneTile } from "@/components/phone-tile";
+import { BURN_IN_STEP_MS, burnInOffset } from "@/lib/display";
 import { themeFromWire, type ThemeSpec } from "@/lib/theme";
-import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
-import { clamp } from "@/lib/utils";
+import { feedState, tileLayout } from "@/lib/tile-layout";
+import type { DevicePayload } from "@/lib/types";
 
 /**
  * Full-screen display for an old phone (/display).
@@ -31,26 +32,6 @@ type Source = "device" | "snapshot";
 const DEFAULT_POLL_MS = 8000;
 const MIN_POLL_MS = 3000;
 const CONTROLS_MS = 6000;
-
-/** 2+ = crit, 1 = warn, else the theme's glow (same rule as the CYD). */
-function levelColor(spec: ThemeSpec, lv: DeviceFeed["lv"]): string {
-  if (lv === "crit") return spec.crit;
-  if (lv === "warn") return spec.warn;
-  return spec.glow;
-}
-
-const WINDOW_NAMES: Record<string, string> = {
-  H: "HOUR",
-  "5H": "5 HOUR",
-  D: "DAY",
-  W: "WEEK",
-  M: "MONTH",
-  BAL: "BALANCE",
-};
-
-function worstWindow(feed: DeviceFeed): DeviceWindow | undefined {
-  return feed.w.reduce<DeviceWindow | undefined>((worst, w) => (!worst || w.p > worst.p ? w : worst), undefined);
-}
 
 /**
  * Loads the device payload. /api/device is open on the LAN unless DEVICE_TOKEN
@@ -77,17 +58,26 @@ async function loadPayload(
   return "locked";
 }
 
-/** Landscape vs portrait, live (the phone may be rotated on its stand). */
-function useLandscape(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia("(orientation: landscape)");
-      query.addEventListener("change", onChange);
-      return () => query.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia("(orientation: landscape)").matches,
-    () => true,
-  );
+/**
+ * The content box's size, live (the phone may be rotated on its stand). A
+ * callback ref, because the box only mounts once the first payload is in.
+ */
+function useElementSize<T extends HTMLElement>(): [(el: T | null) => void, { w: number; h: number }] {
+  const [el, setEl] = useState<T | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  // Measured before paint, so the first frame already has its tiles.
+  useLayoutEffect(() => {
+    if (!el) return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      setSize((prev) => (prev.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height }));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  return [setEl, size];
 }
 
 /** The host serving this page, so the footer can say "SERVER: THIS PHONE". */
@@ -141,218 +131,6 @@ function useWakeLock(): { state: WakeState; request: () => void } {
   return { state, request };
 }
 
-/** Ring gauge: the feed's worst window as an arc, with a tick bezel that fills to match. */
-function Ring({
-  pct,
-  color,
-  spec,
-  value,
-  label,
-  muted,
-}: {
-  pct: number;
-  color: string;
-  spec: ThemeSpec;
-  value: string;
-  label: string;
-  muted: boolean;
-}) {
-  const r = 38;
-  const circumference = 2 * Math.PI * r;
-  const p = clamp(pct, 0, 100);
-  const ticks = 60;
-  const lit = Math.round((p / 100) * ticks);
-  return (
-    <svg viewBox="0 0 100 100" className="h-full w-full overflow-visible" aria-hidden="true">
-      {Array.from({ length: ticks }, (_, i) => {
-        const major = i % 5 === 0;
-        const angle = (i / ticks) * 2 * Math.PI - Math.PI / 2;
-        const inner = major ? 44 : 45.5;
-        return (
-          <line
-            key={i}
-            x1={50 + inner * Math.cos(angle)}
-            y1={50 + inner * Math.sin(angle)}
-            x2={50 + 48 * Math.cos(angle)}
-            y2={50 + 48 * Math.sin(angle)}
-            stroke={i < lit && !muted ? color : spec.line}
-            strokeWidth={major ? 1.1 : 0.7}
-            strokeLinecap="round"
-          />
-        );
-      })}
-      <circle cx="50" cy="50" r={r} fill="none" stroke={spec.panel} strokeWidth="6" />
-      <circle
-        cx="50"
-        cy="50"
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="6"
-        strokeLinecap={p >= 1 ? "round" : "butt"}
-        strokeDasharray={`${(circumference * p) / 100} ${circumference}`}
-        transform="rotate(-90 50 50)"
-        className="phone-arc"
-        style={{ filter: muted ? undefined : `drop-shadow(0 0 2.5px ${color})` }}
-      />
-      <circle cx="50" cy="50" r="30" fill={spec.bg} opacity="0.55" />
-      <text
-        x="50"
-        y="50"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={color}
-        fontSize={value.length > 6 ? 12 : value.length > 4 ? 15 : 19}
-        style={{ fontFamily: "var(--font-lcd)", fontVariantNumeric: "tabular-nums" }}
-      >
-        {value}
-      </text>
-      <text
-        x="50"
-        y="66"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={spec.dim}
-        fontSize="5.5"
-        letterSpacing="1"
-        style={{ fontFamily: "var(--font-display)" }}
-      >
-        {label}
-      </text>
-    </svg>
-  );
-}
-
-/** One window line under the ring: code, reset countdown, value, bar. */
-function WindowMeter({ w, spec, muted }: { w: DeviceWindow; spec: ThemeSpec; muted: boolean }) {
-  const color = muted ? spec.dim : levelColor(spec, w.lv);
-  return (
-    <div className="min-w-0">
-      <div className="flex items-baseline gap-[2cqmin] leading-none" style={{ fontSize: "clamp(9px, 6.5cqmin, 22px)" }}>
-        <span style={{ color: muted ? spec.dim : spec.accent }} title={WINDOW_NAMES[w.k] ?? w.k}>
-          {w.k}
-        </span>
-        {w.k !== "BAL" && (
-          <span className="truncate" style={{ color: spec.dim, fontSize: "0.75em" }}>
-            {resetDuration(w.r)}
-          </span>
-        )}
-        <span className="ml-auto shrink-0 tabular-nums" style={{ color }}>
-          {w.d ?? `${w.p}%`}
-        </span>
-      </div>
-      <div className="mt-[1.5cqmin] w-full" style={{ height: "clamp(3px, 2.2cqmin, 8px)", background: spec.panel }}>
-        <div
-          className="phone-bar h-full"
-          style={{
-            width: `${clamp(w.p, 0, 100)}%`,
-            background: color,
-            boxShadow: muted ? undefined : `0 0 6px ${color}88`,
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
-/** HUD corner brackets on each tile. */
-function Corners({ color }: { color: string }) {
-  const arm = "clamp(6px, 6cqmin, 16px)";
-  const edge = { position: "absolute", width: arm, height: arm, borderColor: color } as const;
-  return (
-    <>
-      <span aria-hidden="true" style={{ ...edge, top: 4, left: 4, borderTop: "1px solid", borderLeft: "1px solid" }} />
-      <span aria-hidden="true" style={{ ...edge, top: 4, right: 4, borderTop: "1px solid", borderRight: "1px solid" }} />
-      <span aria-hidden="true" style={{ ...edge, bottom: 4, left: 4, borderBottom: "1px solid", borderLeft: "1px solid" }} />
-      <span aria-hidden="true" style={{ ...edge, bottom: 4, right: 4, borderBottom: "1px solid", borderRight: "1px solid" }} />
-    </>
-  );
-}
-
-function FeedTile({ feed, spec, tall }: { feed: DeviceFeed; spec: ThemeSpec; tall: boolean }) {
-  // Ghosted and stale feeds show last-known numbers, dimmed — same as the CYD.
-  const muted = feed.g === 1 || feed.st === 1;
-  const color = muted ? spec.dim : levelColor(spec, feed.lv);
-  const waiting = feed.w.length === 0;
-  const worst = worstWindow(feed);
-  const value = waiting ? "--" : (feed.pd ?? `${feed.p}%`);
-  const label = waiting ? "WAITING" : worst ? (WINDOW_NAMES[worst.k] ?? worst.k) : "";
-  const meters = feed.w.slice(0, 3);
-
-  const name = (
-    <div className="flex min-w-0 items-baseline gap-[2cqmin]">
-      <span
-        className="truncate font-[family-name:var(--font-display)] font-semibold tracking-[0.12em]"
-        style={{ color: muted ? spec.dim : spec.text, fontSize: tall ? "clamp(12px, 7cqmin, 30px)" : "clamp(11px, 8cqmin, 26px)" }}
-      >
-        {feed.n}
-      </span>
-      {feed.st === 1 && (
-        <span className="shrink-0 tracking-[0.14em]" style={{ color: spec.warn, fontSize: "clamp(8px, 4.5cqmin, 14px)" }}>
-          STALE
-        </span>
-      )}
-      {feed.pg === "A" && (
-        <span className="ml-auto shrink-0 tracking-[0.2em]" style={{ color: spec.dim, fontSize: "clamp(8px, 4.5cqmin, 14px)" }}>
-          API
-        </span>
-      )}
-    </div>
-  );
-
-  const footer = (
-    <div className="flex items-baseline justify-between gap-2 leading-none" style={{ fontSize: "clamp(8px, 4.5cqmin, 14px)" }}>
-      <span style={{ color: spec.dim }}>{feed.age === undefined ? "" : checkedLabel(feed.age)}</span>
-      {feed.eta && <span style={{ color: spec.warn }}>{feed.eta}</span>}
-    </div>
-  );
-
-  return (
-    <section
-      aria-label={`${feed.n}: ${waiting ? "waiting for first reading" : value}`}
-      className="relative min-h-0 min-w-0 overflow-hidden rounded-md"
-      style={{
-        containerType: "size",
-        background: `linear-gradient(160deg, ${spec.panel}e6 0%, ${spec.bg} 70%)`,
-        border: `1px solid ${feed.lv === "ok" || muted ? spec.line : `${color}88`}`,
-        boxShadow: `inset 0 0 24px ${color}${muted ? "08" : "14"}`,
-        opacity: feed.g === 1 ? 0.7 : 1,
-      }}
-    >
-      <Corners color={muted ? spec.line : `${spec.accent}99`} />
-      {tall ? (
-        <div className="flex h-full flex-col gap-[3cqmin] p-[5cqmin]">
-          {name}
-          <div className={`min-h-0 flex-1 ${feed.lv === "crit" && !muted ? "phone-crit" : ""}`}>
-            <Ring pct={worst?.p ?? 0} color={color} spec={spec} value={value} label={label} muted={muted} />
-          </div>
-          <div className="flex flex-col gap-[3cqmin]">
-            {meters.map((w) => (
-              <WindowMeter key={w.k} w={w} spec={spec} muted={muted} />
-            ))}
-          </div>
-          {footer}
-        </div>
-      ) : (
-        <div className="flex h-full flex-col gap-[3cqmin] px-[7cqmin] py-[5cqmin]">
-          {name}
-          <div className="flex min-h-0 flex-1 items-center gap-[6cqmin]">
-            <div className={`aspect-square h-full max-w-[44%] shrink-0 ${feed.lv === "crit" && !muted ? "phone-crit" : ""}`}>
-              <Ring pct={worst?.p ?? 0} color={color} spec={spec} value={value} label={label} muted={muted} />
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col justify-center gap-[5cqmin]">
-              {meters.map((w) => (
-                <WindowMeter key={w.k} w={w} spec={spec} muted={muted} />
-              ))}
-            </div>
-          </div>
-          {footer}
-        </div>
-      )}
-    </section>
-  );
-}
-
 function CenterNote({ spec, title, color, children }: { spec: ThemeSpec; title: string; color: string; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-8 text-center">
@@ -372,7 +150,7 @@ export function PhoneDisplay() {
   const [sweepKey, setSweepKey] = useState(0);
   const [now, setNow] = useState(0);
   const [controls, setControls] = useState(false);
-  const landscape = useLandscape();
+  const [contentRef, contentSize] = useElementSize<HTMLDivElement>();
   const hostname = useHostname();
   const wake = useWakeLock();
 
@@ -417,9 +195,10 @@ export function PhoneDisplay() {
     };
   }, [interval, refresh]);
 
-  // Drives the burn-in drift; nothing else depends on it.
+  // Drives the burn-in drift; nothing else depends on it. Only the drift step is
+  // stored, so the 30 s tick re-renders nothing until the offset actually moves.
   useEffect(() => {
-    const tick = () => setNow(Date.now());
+    const tick = () => setNow(Math.floor(Date.now() / BURN_IN_STEP_MS) * BURN_IN_STEP_MS);
     const first = window.setTimeout(tick, 0);
     const id = window.setInterval(tick, 30_000);
     return () => {
@@ -449,9 +228,22 @@ export function PhoneDisplay() {
     else void document.documentElement.requestFullscreen?.().catch(() => undefined);
   }, []);
 
-  const spec = themeFromWire(payload?.th);
-  const roster = (payload?.f ?? []).slice(0, 8);
-  const grid = phoneGrid(roster.length, landscape);
+  // The theme and the geometry are stable across polls, so a tap or a drift step re-renders no tile. A poll
+  // still re-renders them all: its feeds are freshly parsed objects, even when no reading changed.
+  const theme = payload?.th;
+  const spec = useMemo(() => themeFromWire(theme), [theme]);
+  const roster = useMemo(() => (payload?.f ?? []).slice(0, 8), [payload]);
+  // The geometry depends only on the box and each feed's window count and state, so a poll that
+  // changes readings keeps the same tile boxes (and memoised tiles skip unrelated renders).
+  const layoutKey = `${contentSize.w}x${contentSize.h}|${roster.map((f) => `${f.w.length}${feedState(f) ?? ""}`).join(",")}`;
+  const tiles = useMemo(() => {
+    const viewport = typeof window === "undefined" ? undefined : { w: window.innerWidth, h: window.innerHeight };
+    return tileLayout(roster.length, contentSize.w, contentSize.h, roster, { viewport });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what the geometry reads; see layoutKey
+  }, [layoutKey]);
+  // A box too small for any fit gets a scrolling grid (tileLayout's last resort); size the scroller to it.
+  const tilesW = tiles.reduce((m, t) => Math.max(m, t.tile.x + t.tile.w), 0);
+  const tilesH = tiles.reduce((m, t) => Math.max(m, t.tile.y + t.tile.h), 0);
   const drift = burnInOffset(now);
   const alerts = payload?.a ?? 0;
   const local = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
@@ -535,7 +327,7 @@ export function PhoneDisplay() {
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 py-[1.2vmin]">
+        <main className="relative min-h-0 flex-1 py-2">
           {link === "locked" ? (
             <CenterNote spec={spec} title="LOCKED" color={spec.warn}>
               This server needs a device token (DEVICE_TOKEN). Log in on the{" "}
@@ -562,16 +354,16 @@ export function PhoneDisplay() {
               , or turn on demo mode there to see the display with sample numbers.
             </CenterNote>
           ) : (
-            <div
-              className="grid h-full gap-[1.2vmin]"
-              style={{
-                gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
-                gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`,
-              }}
-            >
-              {roster.map((feed) => (
-                <FeedTile key={feed.id} feed={feed} spec={spec} tall={grid.tall} />
-              ))}
+            // The measured box never scrolls, so a scrollbar cannot shrink it and re-run the layout;
+            // the scroller inside it only ever scrolls when tileLayout fell back to its scrolling grid.
+            <div ref={contentRef} className="relative h-full w-full">
+              <div className="absolute inset-0 overflow-auto">
+                <div className="relative" style={{ width: tilesW, height: tilesH }}>
+                  {tiles.map((geom) => (
+                    <PhoneTile key={roster[geom.index].id} geom={geom} feed={roster[geom.index]} spec={spec} />
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </main>

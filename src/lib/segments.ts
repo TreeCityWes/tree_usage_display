@@ -106,6 +106,8 @@ export const DIGIT_STROKE = 0.14;
 export const DIGIT_GAP = 0.12;
 export const PCT_GAP = 0.08;
 export const PCT_WIDTH = 0.25;
+/** The 999+ cross's stroke, as a fraction of h. */
+export const PLUS_STROKE = 0.07;
 export const PCT_HEIGHT = 0.5;
 /** Two digit cells are always reserved, so 7% and 70% share a group width. */
 export const MIN_DIGIT_CELLS = 2;
@@ -177,8 +179,10 @@ export function digitMetrics(h: number): DigitMetrics {
   // may spill past the group box the firmware erases and redraws.
   const slashW = Math.max(1, Math.round(0.05 * h));
   const slashIn = Math.floor(slashW / 2);
-  // The + is square (pctW on a side) so it reads as a plus, not a dagger.
-  const plusStroke = Math.min(pctW, stroke);
+  // The + is square (pctW on a side) so it reads as a plus, not a dagger. Its
+  // strokes are 0.07h, about the slash's weight: at the digits' 0.14h the arms
+  // barely clear the crossing and the + reads as a dot.
+  const plusStroke = Math.min(pctW, Math.max(1, Math.round(PLUS_STROKE * h)));
   const plusTop = Math.round((pctH - pctW) / 2);
   const plusMid = Math.round((pctW - plusStroke) / 2);
   return {
