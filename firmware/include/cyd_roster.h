@@ -11,7 +11,10 @@
 // The steps, per full render of the roster:
 //   1. CydRaPage p = cydRaPage(scrW, scrH, feedCount, 2);
 //   2. each feed: its CydRaWin list, cydRaStatusText(..., p, ...) and statusW[i] = textWidth(status, 2);
-//   3. cydRaChooseFont(...) == 4: p = cydRaPage(scrW, scrH, feedCount, 4) (the status texts stay valid);
+//      the RESET word is page-wide (p.resetWord): if some reset rows got it and some did not, clear it and redo 2;
+//   3. cydRaChooseFont(...) == 4: p = cydRaPage(scrW, scrH, feedCount, 4) (the status texts stay valid). If the
+//      word is what cost FONT4 (plain statuses would get it), clear it, redo 2, and take FONT4; then if the word
+//      cuts a name the plain status leaves whole, clear it and redo 2 (cydRaLayout does all of this);
 //   4. each row: cydRaRow, cydRaSepY, cydRaInnerTop; statusW[i] = cydRaStatusKept(p, nameW, statusW[i]) (0 =
 //      draw no status); the name at (p.nameX, top + p.nameDy) in p.font, fitted to cydRaNameRoom(p, statusW[i]);
 //      the status at (p.statusX, top + p.statusDy), right-aligned when
@@ -109,6 +112,7 @@ struct CydRaPage {
   int16_t statusX, statusDy, statusRoom;
   bool statusRight;     // status right-aligned to statusX (else left-aligned at statusX)
   bool statusShort;     // short status forms only (`4H`, `$8.85`)
+  bool resetWord;       // offer `RESET 4H 59M` (cydRaLayout clears it page-wide: a row misses it, or it costs FONT4 or a whole name)
   int16_t slotX0, slotX1, slotDy;  // the window line: [slotX0, slotX1), 16 px tall at slotDy
   uint8_t barH;
 };
@@ -120,6 +124,7 @@ static inline CydRaPage cydRaPage(int w, int h, int n, int font) {
   p.h = (int16_t)h;
   p.n = (int8_t)n;
   p.land = w > h;
+  p.resetWord = true;
   const int inner = cydRaInnerMin(h, n);
   if (font != 4 || !cydRaFont4Fits(inner)) font = 2;
   const int fh = font == 4 ? CYD_RA_FONT4_H : CYD_RA_FONT2_H;
@@ -346,11 +351,12 @@ static inline bool cydRaDollarText(char* out, size_t n, const char* disp, const 
 #define CYD_RA_STATUS_NONE 0
 #define CYD_RA_STATUS_STATE 1  // WAITING / STALE / TRACKED, in `dim`
 #define CYD_RA_STATUS_BAL 2    // `$8.85 LEFT`
-#define CYD_RA_STATUS_RESET 3  // `5H 4H 59M`: the soonest reset's code and its full duration
+#define CYD_RA_STATUS_RESET 3  // `RESET 4H 59M`: the soonest reset's full duration
 #define CYD_RA_STATUS_SPEND 4  // `$2.10 SPENT`: a dollar feed with no reset to show
 // One item, by priority: the state word, a live BAL window's dollar text, the soonest reset (idle and BAL
 // windows skipped), then the feed's spend. The forms are tried longest first and the first that fits
-// p.statusRoom wins: `5H 4H 59M`, `4H 59M`, `4H`; `$8.85 LEFT`, `$8.85`. A short-form page (landscape short
+// p.statusRoom wins: `RESET 4H 59M`, `4H 59M`, `4H` (the word, not the window code, which reads as another
+// label beside the rows' own 5H/W codes); `$8.85 LEFT`, `$8.85`. A short-form page (landscape short
 // rows) skips the long forms. If none fits, the shortest is cut with `.` (cydFitText). measure is FONT2 width.
 template <typename M>
 uint8_t cydRaStatusText(char* out, size_t outN, const CydRaPage& p, uint8_t state, const CydRaWin* w, int nW,
@@ -376,7 +382,7 @@ uint8_t cydRaStatusText(char* out, size_t outN, const CydRaPage& p, uint8_t stat
       cydDurFull(full, sizeof(full), w[soon].resetMin);
       cydDurShort(brief, sizeof(brief), w[soon].resetMin);
       if (!p.statusShort) {
-        snprintf(cand[nc++], sizeof(cand[0]), "%s %s", w[soon].k ? w[soon].k : "", full);
+        if (p.resetWord) snprintf(cand[nc++], sizeof(cand[0]), "RESET %s", full);
         snprintf(cand[nc++], sizeof(cand[0]), "%s", full);
       }
       snprintf(cand[nc++], sizeof(cand[0]), "%s", brief);
@@ -445,13 +451,63 @@ CydRaPage cydRaLayout(int w, int h, int n, const CydRaFeedIn* feeds, CydRaRowOut
   CydRaPage p = cydRaPage(w, h, n, 2);
   const char* names[CYD_RA_FEEDS_MAX];
   int statusW[CYD_RA_FEEDS_MAX];
-  for (int i = 0; i < n; i++) {
-    const CydRaFeedIn& f = feeds[i];
-    rows[i].statusKind = cydRaStatusText(rows[i].status, sizeof(rows[i].status), p, f.state, f.w, f.nW, f.pd, tw2);
-    statusW[i] = rows[i].status[0] ? tw2(rows[i].status) : 0;
-    names[i] = f.name ? f.name : "";
+  for (int i = 0; i < n; i++) names[i] = feeds[i].name ? feeds[i].name : "";
+  // The statuses on the FONT2 page: bit 1 when a reset status has the RESET word, bit 2 when one has not.
+  auto statuses = [&]() {
+    int seen = 0;
+    for (int i = 0; i < n; i++) {
+      const CydRaFeedIn& f = feeds[i];
+      rows[i].statusKind = cydRaStatusText(rows[i].status, sizeof(rows[i].status), p, f.state, f.w, f.nW, f.pd, tw2);
+      statusW[i] = rows[i].status[0] ? tw2(rows[i].status) : 0;
+      if (rows[i].statusKind == CYD_RA_STATUS_RESET) seen |= !strncmp(rows[i].status, "RESET ", 6) ? 1 : 2;
+    }
+    return seen;
+  };
+  int seen = statuses();
+  // The word is all or nothing on a page: one reset too long for it (`RESET 3D 13H` misses the 84 px landscape
+  // column, `RESET 32M` fits) drops it from every row.
+  if (seen == 3) {
+    p.resetWord = false;
+    seen = statuses();
   }
-  if (n > 0 && cydRaChooseFont(w, h, n, names, statusW, tw4) == 4) p = cydRaPage(w, h, n, 4);
+  bool font4 = n > 0 && cydRaChooseFont(w, h, n, names, statusW, tw4) == 4;
+  // Big names win over the word: when the RESET word alone costs the FONT4 names, drop it (`4H 59M` still
+  // reads as a countdown). If FONT4 still misses, keep the word.
+  if (!font4 && (seen & 1) && cydRaFont4Fits(cydRaInnerMin(h, n))) {
+    p.resetWord = false;
+    statuses();
+    font4 = cydRaChooseFont(w, h, n, names, statusW, tw4) == 4;
+    if (!font4) {
+      p.resetWord = true;
+      statuses();
+    }
+  }
+  if (font4) {
+    const bool word = p.resetWord;
+    p = cydRaPage(w, h, n, 4);
+    p.resetWord = word;
+  }
+  // Whole names win over the word too: when it cuts a name the plain status leaves whole (a 19-letter name beside
+  // `RESET 3D 13H` in a portrait FONT2 row), drop it. The font stays: plain statuses are narrower.
+  auto cutRows = [&]() {
+    uint32_t cut = 0;
+    for (int i = 0; i < n; i++) {
+      const int nameW = p.font == 4 ? tw4(names[i]) : tw2(names[i]);
+      if (nameW > cydRaNameRoom(p, cydRaStatusKept(p, nameW, statusW[i]))) cut |= 1u << i;
+    }
+    return cut;
+  };
+  if (p.resetWord && (seen & 1)) {
+    const uint32_t cutWord = cutRows();
+    if (cutWord) {
+      p.resetWord = false;
+      statuses();
+      if (!(cutWord & ~cutRows())) {
+        p.resetWord = true;
+        statuses();
+      }
+    }
+  }
   for (int i = 0; i < n; i++) {
     const CydRaFeedIn& f = feeds[i];
     CydRaRowOut& r = rows[i];

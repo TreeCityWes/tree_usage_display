@@ -291,10 +291,42 @@ describe("status text", () => {
     expect(status(feed("A", [win("W", 5)], { st: 1 }))).toEqual(["state", "STALE"]);
     expect(status(feed("A", [win("W", 5)], { g: 1 }))).toEqual(["state", "TRACKED"]);
     expect(status(feed("GROK", [win("BAL", 40, Number.NaN, { d: "$8.85" })], { u: "usd", pd: "$8.85" }))).toEqual(["bal", "$8.85 LEFT"]);
-    expect(status(feed("A", [win("5H", 10, 299), win("W", 40, 4000)]))).toEqual(["reset", "5H 4H 59M"]);
-    expect(status(feed("A", [idle5h, win("W", 47, 5100)]))).toEqual(["reset", "W 3D 13H"]);
+    expect(status(feed("A", [win("5H", 10, 299), win("W", 40, 4000)]))).toEqual(["reset", "RESET 4H 59M"]);
+    expect(status(feed("A", [idle5h, win("W", 47, 5100)]))).toEqual(["reset", "RESET 3D 13H"]);
     expect(status(feed("OPENAI", [win("M", 30, Number.NaN)], { u: "usd", pd: "$2.10" }))).toEqual(["spend", "$2.10 SPENT"]);
     expect(status(feed("A", [idle5h]))).toEqual(["none", ""]);
+  });
+
+  it("says RESET on every row or none: the word drops page-wide when one row misses it or it costs the big names", () => {
+    const resets = (feeds: DeviceFeed[], landscape: boolean) =>
+      rosterLayout(feeds, landscape).rows.filter((r) => r.statusKind === "reset").map((r) => r.status);
+    const six = Array.from({ length: 6 }, (_, i) => feed(`F${i}`, [win("W", 10, i === 0 ? 32 : 5100)]));
+    // Portrait has room for all six.
+    expect(resets(six, false).every((s) => s.startsWith("RESET "))).toBe(true);
+    // Landscape: `RESET 32M` would fit the 84 px column, `RESET 3D 13H` does not, so none say it.
+    expect(resets(six, true)).toEqual(["32M", ...Array(5).fill("3D 13H")]);
+    // Two portrait rows: the word alone would cost OPENCODE its FONT4 name.
+    const two = [feed("OPENCODE", [win("5H", 10, 299)]), feed("CLAUDE", [win("W", 40, 5100)])];
+    const g = rosterLayout(two, false);
+    expect(g.page.font).toBe(4);
+    expect(g.page.resetWord).toBe(false);
+    expect(g.rows.map((r) => r.status)).toEqual(["4H 59M", "3D 13H"]);
+    expect(rosterLayout(six, false).page.resetWord).toBe(true);
+    // A name too wide for FONT4 either way: FONT2, and the word stays.
+    const wide = rosterLayout([feed("ANTIGRAVITY 3P", [win("W", 40, 5100)]), feed("CLAUDE", [win("W", 40, 5100)])], false);
+    expect(wide.page.font).toBe(2);
+    expect(wide.rows.map((r) => [r.name, r.status])).toEqual([
+      ["ANTIGRAVITY 3P", "RESET 3D 13H"],
+      ["CLAUDE", "RESET 3D 13H"],
+    ]);
+  });
+
+  it("drops the RESET word when it would cut a name the plain countdown leaves whole", () => {
+    const six = [feed("OPENAI PLATFORM ORG", [win("W", 10, 5100)]), ...Array.from({ length: 5 }, (_, i) => feed(`F${i}`, [win("W", 10, 5100)]))];
+    const g = rosterLayout(six, false);
+    expect(g.page.resetWord).toBe(false);
+    expect(g.rows[0].name).toBe("OPENAI PLATFORM ORG");
+    expect(g.rows.map((r) => r.status)).toEqual(Array(6).fill("3D 13H"));
   });
 
   it("the stale name carries no `!`: the STALE word says it", () => {

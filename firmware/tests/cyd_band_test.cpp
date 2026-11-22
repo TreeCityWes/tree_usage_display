@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static bool same(const CydRect& a, int x, int y, int w, int h) { return a.x == x && a.y == y && a.w == w && a.h == h; }
 static bool inside(const CydRect& r, float x, float y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
@@ -246,6 +247,37 @@ static void arcBoxes() {
   assert(!cydRectMeets(cydArcBox(cx, cy, r, ir, 177, 183), CydRect{0, 192, 240, 64}));
 }
 
+// The Day 9 caches return exactly what they replace: the degree table bit for bit against sinf/cosf with the
+// port's expression, and the arc box memo against cydArcBox through fills, hits and evictions.
+static void memos() {
+  for (uint32_t d = 0; d <= 400; d++) {
+    float s, c;
+    cydRaSinCos(d, &s, &c);
+    const float ws = sinf(d * CYD_RA_DEG2RAD), wc = cosf(d * CYD_RA_DEG2RAD);
+    assert(memcmp(&s, &ws, sizeof s) == 0 && memcmp(&c, &wc, sizeof c) == 0);
+  }
+  for (int pass = 0; pass < 3; pass++)
+    for (int a0 = 0; a0 < 360; a0 += 3)
+      for (int span = 0; a0 + span <= 380; span += 37)
+        for (int k = 0; k < 2; k++) {
+          const int cx = 120 + 40 * k, cy = 150 - 30 * k, r = 70 + 8 * k, ir = 56 + 6 * k;
+          const CydRect m = cydArcBoxMemo(cx, cy, r, ir, a0, a0 + span), b = cydArcBox(cx, cy, r, ir, a0, a0 + span);
+          assert(same(m, b.x, b.y, b.w, b.h));
+        }
+  // Every dial segment of both orientations has a slot of its own, so after the first band draw a step's boxes
+  // are all hits.
+  bool taken[CYD_ARC_BOX_SLOTS] = {};
+  for (int land = 0; land < 2; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    for (int i = 0; i < SEG_DIAL_COUNT; i++) {
+      const int a0 = segDialStartDeg(i);
+      const uint32_t slot = cydArcBoxSlot(d.cy, d.r, a0, a0 + SEG_DIAL_LIT_DEG);
+      assert(!taken[slot]);
+      taken[slot] = true;
+    }
+  }
+}
+
 static void lineBoxes() {
   const CydRect b = cydLineBox(10.5f, 20.25f, 4.0f, 30.0f, 3.0f);
   assert(b.x <= 4 - 2 && b.y <= 18 && b.x + b.w >= 12 + 2 && b.y + b.h >= 32 + 2);
@@ -326,16 +358,19 @@ static uint16_t segInk(const Scene& s, int i) {
 }
 
 // drawDial's primitives in drawDial's order. dy shifts every y (the old, translated path); the skip mirrors
-// BandDev: with rects, a primitive is drawn only if its box meets one of them.
+// BandDev: with rects, a primitive is drawn only if its box meets one of them, and with a clip each arc scans only
+// its box inside the hull of the rects it meets, or inside the clip without rects (cydArcRectsWindow), as
+// BandDev::drawSmoothArc does.
 template <typename S>
-static void renderDial(S& out, const Scene& s, float dy, const CydRect* rects, int nRects) {
+static void renderDial(S& out, const Scene& s, float dy, const CydRect* rects, int nRects, const CydRect* clip = nullptr) {
   const CydDetail d = cydDetail(s.land);
   for (int i = 0; i < SEG_DIAL_COUNT; i++) {
     if (s.only >= 0 && i != s.only) continue;
     const int a0 = segDialStartDeg(i);
-    if (rects && !cydRectsMeet(rects, nRects, cydArcBox(d.cx, d.cy, d.r, d.ir, a0, a0 + SEG_DIAL_LIT_DEG))) continue;
+    const CydRect box = cydArcBox(d.cx, d.cy, d.r, d.ir, a0, a0 + SEG_DIAL_LIT_DEG);
+    if (rects && !cydRectsMeet(rects, nRects, box)) continue;
     cydRaSmoothArc(out, d.cx, (int32_t)(d.cy - dy), d.r, d.ir, (uint32_t)a0, (uint32_t)(a0 + SEG_DIAL_LIT_DEG), segInk(s, i),
-                   INK_BG);
+                   INK_BG, clip ? cydArcRectsWindow(box, *clip, rects, nRects) : CYD_RA_ALL);
   }
   if (s.wa < 0 || s.only >= 0) return;
   const int marks[2] = {s.wa, s.ca};
@@ -382,7 +417,7 @@ static void renderGroup(const Scene& s, int oy, const CydRect& box, const CydRec
     for (int y = rects[i].y; y < rects[i].y + rects[i].h; y++)
       for (int x = rects[i].x; x < rects[i].x + rects[i].w; x++) gBand[(y - oy) * w + x] = INK_BG;
   RamSink k = {w, h, box.y, box.y + box.h, oy, box.x, box.x + box.w, w, gBand};
-  renderDial(k, s, 0.0f, rects, n);
+  renderDial(k, s, 0.0f, rects, n, &box);
   for (int i = 0; i < n; i++) {
     const int src = rects[i].y - oy;
     assert(src >= 0 && src + rects[i].h <= bandH);
@@ -690,6 +725,101 @@ static void blends() {
   assert(cydSqrtFraction(0) == 0 && cydSqrtFraction(0x40000001) == 0);
 }
 
+// The arc scan window (Day 9): inside any window, a windowed arc writes exactly what the unwindowed one does, for
+// every segment of both dials plus wrapped, quarter and full spans in each ink; and cydArcWindow(box, clip) never
+// loses a pixel inside the clip.
+static uint16_t gWinA[PW], gWinB[PW];
+static void windowed() {
+  for (int land = 0; land < 2; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    int w, h;
+    panelSize(land != 0, &w, &h);
+    const int bandH = cydBandRows(w);
+    for (int i = 0; i < SEG_DIAL_COUNT; i++) {
+      const int a0 = segDialStartDeg(i);
+      const CydRect box = cydArcBox(d.cx, d.cy, d.r, d.ir, a0, a0 + SEG_DIAL_LIT_DEG);
+      fill(gWinB, w * h, INK_JUNK);
+      RamSink kb = {w, h, 0, h, 0, 0, w, w, gWinB};
+      cydRaSmoothArc(kb, d.cx, d.cy, d.r, d.ir, (uint32_t)a0, (uint32_t)(a0 + SEG_DIAL_LIT_DEG), INK_LEVEL[1], INK_BG);
+      // Windows: every band strip, the box itself, halves and quarters of it, and odd slivers across the centre.
+      CydRect wins[64];
+      int nw = 0;
+      for (int y = 0; y < h; y += bandH) wins[nw++] = CydRect{0, (int16_t)y, (int16_t)w, (int16_t)bandH};
+      wins[nw++] = box;
+      wins[nw++] = CydRect{box.x, box.y, (int16_t)(box.w / 2), box.h};
+      wins[nw++] = CydRect{(int16_t)(box.x + box.w / 2), box.y, (int16_t)(box.w - box.w / 2), box.h};
+      wins[nw++] = CydRect{box.x, (int16_t)(box.y + box.h / 3), box.w, (int16_t)(box.h / 3)};
+      wins[nw++] = CydRect{(int16_t)(d.cx - 3), 0, 7, (int16_t)h};
+      wins[nw++] = CydRect{0, (int16_t)(d.cy - 2), (int16_t)w, 5};
+      wins[nw++] = CydRect{(int16_t)(d.cx - 40), (int16_t)(d.cy - 50), 17, 23};
+      wins[nw++] = CydRect{(int16_t)(d.cx + 11), (int16_t)(d.cy + 9), 31, 13};
+      wins[nw++] = CydRect{0, 0, 0, 0};  // empty
+      for (int k = 0; k < nw; k++) {
+        const CydRect clip = cydRectClip(wins[k], w, h);
+        fill(gWinA, w * h, INK_JUNK);
+        RamSink ka = {w, h, 0, h, 0, 0, w, w, gWinA};
+        cydRaSmoothArc(ka, d.cx, d.cy, d.r, d.ir, (uint32_t)a0, (uint32_t)(a0 + SEG_DIAL_LIT_DEG), INK_LEVEL[1], INK_BG,
+                       cydArcWindow(box, clip));
+        for (int y = clip.y; y < clip.y + clip.h; y++)
+          for (int x = clip.x; x < clip.x + clip.w; x++) assert(gWinA[y * w + x] == gWinB[y * w + x]);
+      }
+    }
+    // Spans the dial never draws: one that wraps through 0 (the recursive call carries the window), quarter and
+    // three-quarter rings, a full ring, each ink, against one-column and one-row windows on and beside the centre.
+    const int spans[][2] = {{350, 10}, {300, 60}, {0, 90}, {170, 190}, {45, 315}, {0, 360}};
+    for (int s = 0; s < (int)(sizeof(spans) / sizeof(spans[0])); s++) {
+      const uint16_t ink = INK_LEVEL[s % 3];
+      const uint32_t a0 = (uint32_t)spans[s][0], a1 = (uint32_t)spans[s][1];
+      const CydRect box = cydArcBox(d.cx, d.cy, d.r, d.ir, spans[s][0], spans[s][1]);
+      fill(gWinB, w * h, INK_JUNK);
+      RamSink kb = {w, h, 0, h, 0, 0, w, w, gWinB};
+      cydRaSmoothArc(kb, d.cx, d.cy, d.r, d.ir, a0, a1, ink, INK_BG);
+      CydRect wins[16];
+      int nw = 0;
+      for (int dx = -1; dx <= 1; dx++) wins[nw++] = CydRect{(int16_t)(d.cx + dx), 0, 1, (int16_t)h};
+      for (int dy = -1; dy <= 1; dy++) wins[nw++] = CydRect{0, (int16_t)(d.cy + dy), (int16_t)w, 1};
+      wins[nw++] = CydRect{(int16_t)(d.cx - 2), (int16_t)(d.cy + d.ir - 3), 5, 12};
+      wins[nw++] = CydRect{(int16_t)(d.cx - 2), (int16_t)(d.cy - d.r - 2), 5, 12};
+      for (int y = 0; y < h; y += bandH) wins[nw++] = CydRect{0, (int16_t)y, (int16_t)w, (int16_t)bandH};
+      for (int k = 0; k < nw; k++) {
+        const CydRect clip = cydRectClip(wins[k], w, h);
+        fill(gWinA, w * h, INK_JUNK);
+        RamSink ka = {w, h, 0, h, 0, 0, w, w, gWinA};
+        cydRaSmoothArc(ka, d.cx, d.cy, d.r, d.ir, a0, a1, ink, INK_BG, cydArcWindow(box, clip));
+        for (int y = clip.y; y < clip.y + clip.h; y++)
+          for (int x = clip.x; x < clip.x + clip.w; x++) assert(gWinA[y * w + x] == gWinB[y * w + x]);
+      }
+    }
+  }
+}
+
+// Host timing of the dial draw for one segment's box (not gated, and not a whole step: no wide flips, fills or
+// pushes; the bench on the panel is the gate), each segment in turn, with and without the window.
+#include <chrono>
+static void stepTiming() {
+  for (int land = 0; land < 2; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    int w, h;
+    panelSize(land != 0, &w, &h);
+    const int bandH = cydBandRows(w);
+    for (int pass = 0; pass < 2; pass++) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int rep = 0; rep < 200; rep++)
+        for (int seg = 0; seg < SEG_DIAL_COUNT; seg++) {
+          const CydRect r = cydRectClip(cydDialSegBox(d.cx, d.cy, d.r, d.ir, seg, seg + 1), w, h);
+          int oy = r.y;
+          if (oy + bandH > h) oy = h - bandH;
+          RamSink k = {w, h, r.y, r.y + r.h, oy, r.x, r.x + r.w, w, gBand};
+          const Scene s = {land != 0, seg + 1, 1, 70, 90, 0, -1};
+          renderDial(k, s, 0.0f, &r, 1, pass ? &r : nullptr);
+        }
+      const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+      printf("cyd_band_test: %s dial segment step %s window: %.1f us on this host\n", land ? "landscape" : "portrait",
+             pass ? "with" : "without", us / (200.0 * SEG_DIAL_COUNT));
+    }
+  }
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   shape();
@@ -700,10 +830,13 @@ int main() {
   plans();
   textBoxes();
   arcBoxes();
+  memos();
   lineBoxes();
   blends();
   coverage();
   raster();
+  windowed();
+  stepTiming();
   printf("cyd_band_test: ok\n");
   return 0;
 }

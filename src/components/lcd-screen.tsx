@@ -18,7 +18,7 @@ import { feedState, hasReset } from "@/lib/tile-layout";
 import type { DeviceFeed, DevicePayload } from "@/lib/types";
 
 /**
- * Twin of the firmware 0.5.1 renderer: portrait 240×320, landscape 320×240.
+ * Twin of the firmware 0.5.3 renderer: portrait 240×320, landscape 320×240.
  * One roster page in layout A (one full-width row per feed, the rows filling
  * the content area, every window side by side as code, bar and percent, no
  * threshold ticks, quiet unlit cells), then one detail screen per feed. A

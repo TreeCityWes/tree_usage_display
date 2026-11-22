@@ -324,15 +324,19 @@ static void status() {
   char t[32];
   const CydRaWin oc[3] = {{"5H", 299, false, ""}, {"W", 1080, false, ""}, {"M", 22022, false, ""}};
   CHECK(cydRaStatusText(t, sizeof(t), por, CYD_STATE_NONE, oc, 3, "", kFont2) == CYD_RA_STATUS_RESET);
-  CHECK(!strcmp(t, "5H 4H 59M"));
+  CHECK(!strcmp(t, "RESET 4H 59M"));
   cydRaStatusText(t, sizeof(t), tgt, CYD_STATE_NONE, oc, 3, "", kFont2);
-  CHECK(!strcmp(t, "5H 4H 59M"));
+  CHECK(!strcmp(t, "4H 59M"));  // the word misses the 84 px landscape column
+  CydRaPage plain = por;
+  plain.resetWord = false;
+  cydRaStatusText(t, sizeof(t), plain, CYD_STATE_NONE, oc, 3, "", kFont2);
+  CHECK(!strcmp(t, "4H 59M"));  // a page that dropped the word
   cydRaStatusText(t, sizeof(t), one, CYD_STATE_NONE, oc, 3, "", kFont2);
   CHECK(!strcmp(t, "4H"));  // short rows: the single-unit form
   // Claude's idle 5H: the weekly's reset.
   const CydRaWin cl[2] = {{"5H", -1, true, ""}, {"W", 5100, false, ""}};
   cydRaStatusText(t, sizeof(t), por, CYD_STATE_NONE, cl, 2, "", kFont2);
-  CHECK(!strcmp(t, "W 3D 13H"));
+  CHECK(!strcmp(t, "RESET 3D 13H"));
   // BAL: the dollar text instead of a reset.
   const CydRaWin bal[1] = {{"BAL", -1, false, "$8.85"}};
   CHECK(cydRaStatusText(t, sizeof(t), stk, CYD_STATE_NONE, bal, 1, "$8.85", kFont2) == CYD_RA_STATUS_BAL);
@@ -345,7 +349,7 @@ static void status() {
   // A BAL window with no dollar text at all falls through to the other windows.
   const CydRaWin balMix[2] = {{"BAL", -1, false, ""}, {"M", 600, false, ""}};
   CHECK(cydRaStatusText(t, sizeof(t), por, CYD_STATE_NONE, balMix, 2, "", kFont2) == CYD_RA_STATUS_RESET);
-  CHECK(!strcmp(t, "M 10H 0M"));
+  CHECK(!strcmp(t, "RESET 10H 0M"));
   // Long forms fall back before anything is cut: `$999.99 LEFT` is 90 px, the landscape column 84.
   const CydRaWin balWide[1] = {{"BAL", -1, false, "$999.99"}};
   cydRaStatusText(t, sizeof(t), stk, CYD_STATE_NONE, balWide, 1, "", kFont2);
@@ -487,14 +491,16 @@ static void livePayload() {
       {"FABLE", {{"W", 5100, false, ""}, {"", -1, false, ""}, {"", -1, false, ""}}, {25, 0, 0}, 1, ""},
       {"GROK API", {{"BAL", -1, false, "$8.85"}, {"", -1, false, ""}, {"", -1, false, ""}}, {89, 0, 0}, 1, "$8.85"},
   };
-  const char* expect[6] = {"5H 4H 59M", "W 3D 13H", "W 2D 11H", "W 1D 15H", "W 3D 13H", "$8.85 LEFT"};
+  // Portrait has room for the RESET word; the landscape column does not.
+  const char* expect[2][6] = {{"RESET 4H 59M", "RESET 3D 13H", "RESET 2D 11H", "RESET 1D 15H", "RESET 3D 13H", "$8.85 LEFT"},
+                              {"4H 59M", "3D 13H", "2D 11H", "1D 15H", "3D 13H", "$8.85 LEFT"}};
   for (int s = 0; s < 2; s++) {
     const Screen& sc = kScreens[s];
     const CydRaPage p = cydRaPage(sc.w, sc.h, 6, 2);
     for (int i = 0; i < 6; i++) {
       char st[32], name[24];
       cydRaStatusText(st, sizeof(st), p, CYD_STATE_NONE, f[i].w, f[i].n, f[i].pd, kFont2);
-      CHECK(!strcmp(st, expect[i]));
+      CHECK(!strcmp(st, expect[s][i]));
       cydFitText(f[i].name, cydRaNameRoom(p, kFont2(st)), kFont2, name, sizeof(name));
       CHECK(!strcmp(name, f[i].name));  // no name is cut
       const bool idle[3] = {f[i].w[0].idle, f[i].w[1].idle, f[i].w[2].idle};
@@ -608,6 +614,11 @@ static const Fx kLive[6] = {
     {"LIVE4", "FABLE", 0, 0, "", 1, {{"W", 25, 5100, false, ""}, FX_NONE, FX_NONE}},
     {"LIVE5", "GROK API", 0, 0, "$8.85", 1, {{"BAL", 89, -1, false, "$8.85"}, FX_NONE, FX_NONE}},
 };
+// The RESET word's page rules (Day 9): a 19-letter name it would cut, and a name too wide for FONT4 either way.
+static const Fx kLong[2] = {
+    {"LONG0", "OPENAI PLATFORM ORG", 0, 0, "", 1, {{"W", 10, 5100, false, ""}, FX_NONE, FX_NONE}},
+    {"LONG1", "ANTIGRAVITY 3P", 0, 0, "", 1, {{"W", 40, 5100, false, ""}, FX_NONE, FX_NONE}},
+};
 
 // A fixture after main.cpp's parse. Holds pointers into itself: parse in place, never copy.
 struct FxParsed {
@@ -684,6 +695,12 @@ static void emitPage(const Screen& sc, const char* label, const Fx* const* fx, i
   }
   CydRaRowOut rows[CYD_RA_FEEDS_MAX];
   const CydRaPage p = cydRaLayout(sc.w, sc.h, n, in, rows, kFont2, kFont4);
+  // RESET on every reset row or none, and a row carries it only on a page that kept the word.
+  int worded = 0, plainResets = 0;
+  for (int i = 0; i < n; i++)
+    if (rows[i].statusKind == CYD_RA_STATUS_RESET) (!strncmp(rows[i].status, "RESET ", 6) ? worded : plainResets)++;
+  CHECK(!(worded && plainResets));
+  CHECK(!worded || p.resetWord);
   outf("page %s %s n=%d font=%d mode=%s transparent=%d inner=%d barH=%d nameX=%d slots=%d-%d\n",
        p.land ? "landscape" : "portrait", label, n, p.font, modeName(p.mode), p.transparent ? 1 : 0, p.innerMin, p.barH,
        p.nameX, p.slotX0, p.slotX1);
@@ -707,6 +724,7 @@ static void emitGolden() {
   for (int i = 0; i < 8; i++) emitFixture(kMix[i]);
   for (int i = 0; i < 8; i++) emitFixture(kShort[i]);
   for (int i = 0; i < 6; i++) emitFixture(kLive[i]);
+  for (int i = 0; i < 2; i++) emitFixture(kLong[i]);
   for (int s = 0; s < 2; s++) {
     for (int n = 2; n <= 8; n++) {
       const Fx* mix[8];
@@ -728,6 +746,10 @@ static void emitGolden() {
     const Fx* live[6];
     for (int i = 0; i < 6; i++) live[i] = &kLive[i];
     emitPage(kScreens[s], "live-6", live, 6);
+    const Fx* longPage[6] = {&kLong[0], &kShort[0], &kShort[1], &kShort[2], &kShort[3], &kShort[4]};
+    emitPage(kScreens[s], "long-6", longPage, 6);
+    const Fx* widePage[2] = {&kLong[1], &kShort[0]};
+    emitPage(kScreens[s], "wide-2", widePage, 2);
   }
 }
 
@@ -822,13 +844,15 @@ static void layoutChecks() {
     }
     CydRaRowOut rows[6];
     const CydRaPage p = cydRaLayout(kScreens[s].w, kScreens[s].h, 6, in, rows, kFont2, kFont4);
-    const char* expect[6] = {"5H 4H 59M", "W 3D 13H", "W 2D 11H", "W 1D 15H", "W 3D 13H", "$8.85 LEFT"};
+    const char* expect[2][6] = {
+        {"RESET 4H 59M", "RESET 3D 13H", "RESET 2D 11H", "RESET 1D 15H", "RESET 3D 13H", "$8.85 LEFT"},
+        {"4H 59M", "3D 13H", "2D 11H", "1D 15H", "3D 13H", "$8.85 LEFT"}};
     for (int i = 0; i < 6; i++) {
-      CHECK(!strcmp(rows[i].status, expect[i]));
+      CHECK(!strcmp(rows[i].status, expect[s][i]));
       CHECK(!strcmp(rows[i].name, kLive[i].name));
       const CydRect r = cydRaRow(kScreens[s].w, kScreens[s].h, 6, i);
       CHECK(rows[i].row.y == r.y && rows[i].row.h == r.h && rows[i].top == r.y + 1);
-      CHECK(rows[i].statusW == kFont2(expect[i]) && rows[i].statusX == cydRaStatusLeft(p, rows[i].statusW));
+      CHECK(rows[i].statusW == kFont2(expect[s][i]) && rows[i].statusX == cydRaStatusLeft(p, rows[i].statusW));
       CHECK(rows[i].nSlots == kLive[i].nW);
     }
     // Claude: the idle 5H is `idle` over an empty bar; the weekly lights ceil(47% of its cells).

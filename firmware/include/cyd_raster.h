@@ -11,10 +11,14 @@
 // full panel as the clip window (what a direct full-screen draw does). Only the final write goes through the
 // sink, which translates it into the band and drops what falls outside the band or the region. The draw order,
 // the square ends, the explicit background blend and the blend maths (fastBlend / alphaBlend) are the library's,
-// line for line. The one addition is a row skip that cannot change a written pixel: drawArc's rows that land
+// line for line. The additions are scan limits that cannot change a pixel inside them: drawArc's rows that land
 // outside the sink's rows are not scanned (nothing in a ring row carries over to the next except xs, which is
 // still advanced), and drawWedgeLine stops scanning once its rows have left the sink's rows (rows before that
-// are still scanned, because xs carries over).
+// are still scanned, because xs carries over). Day 9: drawArc also takes a scan window (panel rect, exclusive
+// ends; the caller passes the segment's box cut to the dirty region). Its rows are cut to the window, and its
+// columns to the hull of the window's x range mirrored into each quadrant, so a pixel inside the window gets
+// exactly the value the full scan gives; pixels outside it may be left unwritten (callers push only the region).
+// Without a window (CYD_RA_ALL) the scan is the unwindowed one.
 //
 // Validated against bodmer/TFT_eSPI 2.5.43 (pinned in platformio.ini). Host-checked by
 // firmware/tests/cyd_band_test.cpp: full frame vs strips vs dirty boxes at arbitrary origins, both dials.
@@ -104,6 +108,28 @@ static inline uint8_t cydSqrtFraction(uint32_t num) {
   return (uint8_t)(fpr >> osh);
 }
 
+// sinf and cosf of a whole-degree angle, as the library takes them: the same float expression (deg * DEG2RAD),
+// read from a table filled on first use for 0-360, so the values are bit-identical to calling sinf/cosf there.
+// Day 9 bench: a dial step asked for the same 31 segment ends about 370 times. Any other angle is computed.
+static inline void cydRaSinCos(uint32_t deg, float* s, float* c) {
+  static float ts[361], tc[361];
+  static bool ready = false;
+  if (deg > 360) {
+    *s = sinf(deg * CYD_RA_DEG2RAD);
+    *c = cosf(deg * CYD_RA_DEG2RAD);
+    return;
+  }
+  if (!ready) {
+    for (uint32_t d = 0; d <= 360; d++) {
+      ts[d] = sinf(d * CYD_RA_DEG2RAD);
+      tc[d] = cosf(d * CYD_RA_DEG2RAD);
+    }
+    ready = true;
+  }
+  *s = ts[deg];
+  *c = tc[deg];
+}
+
 static inline bool cydRaRowIn(int32_t lo, int32_t hi, int32_t y) { return y >= lo && y < hi; }
 
 // TFT_eSPI::wedgeLineDistance.
@@ -113,10 +139,21 @@ static inline float cydWedgeDistance(float xpax, float ypay, float bax, float ba
   return sqrtf(dx * dx + dy * dy) + h * dr;
 }
 
+// The part of the panel a scan has to visit, [x0, x1) x [y0, y1) in panel coordinates. The whole panel by default.
+// The caller passes the arc's box (cydArcBox, which holds every pixel the arc writes: cyd_band_test coverage)
+// clipped to the region: pixels inside it come out exactly as with no window, pixels outside it may be skipped
+// (the caller pushes only the region; Day 9: a dial step scanned the whole ring once per segment).
+struct CydRaWindow {
+  int32_t x0, y0, x1, y1;
+};
+static const CydRaWindow CYD_RA_ALL = {INT32_MIN / 2, INT32_MIN / 2, INT32_MAX / 2, INT32_MAX / 2};
+
 // TFT_eSPI::drawWedgeLine with a background colour (never the 0x00FFFFFF read-back), in panel coordinates.
+// A wedge whose clipped box misses the window is skipped whole (every pixel it writes is inside that box);
+// otherwise it scans as the library does.
 template <typename S>
 void cydRaWedgeLine(S& out, float ax, float ay, float bx, float by, float ar, float br, uint32_t fg_color,
-                    uint32_t bg_color) {
+                    uint32_t bg_color, CydRaWindow win = CYD_RA_ALL) {
   if ((ar < 0.0) || (br < 0.0)) return;
   if ((fabsf(ax - bx) < 0.01f) && (fabsf(ay - by) < 0.01f)) bx += 0.01f;  // Avoid divide by zero
 
@@ -134,6 +171,8 @@ void cydRaWedgeLine(S& out, float ax, float ay, float bx, float by, float ar, fl
   if (y1 > out.panelH) y1 = out.panelH - 1;
   // Nothing of the box lands in the sink's rows: no pixel is written, so the scan can be skipped whole.
   if (y1 < out.rowLo || y0 >= out.rowHi) return;
+  // The box (inclusive ends) misses the window (exclusive ends): nothing it writes is inside the window.
+  if (x1 < win.x0 || x0 >= win.x1 || y1 < win.y0 || y0 >= win.y1) return;
 
   int32_t ys = ay;
   if ((ax - ar) > (bx - br)) ys = by;
@@ -201,10 +240,10 @@ void cydRaWideLine(S& out, float ax, float ay, float bx, float by, float wd, uin
 }
 
 // TFT_eSPI::drawArc, smooth (anti-aliased sides), in panel coordinates; an integer centre, so it is the same at
-// any origin, and the row skip only saves time.
+// any origin, and the row and column skips (the sink's rows, the window) only save time.
 template <typename S>
 void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t startAngle, uint32_t endAngle,
-              uint32_t fg_color, uint32_t bg_color, bool smooth = true) {
+              uint32_t fg_color, uint32_t bg_color, bool smooth = true, CydRaWindow win = CYD_RA_ALL) {
   if (endAngle > 360) endAngle = 360;
   if (startAngle > 360) startAngle = 360;
   if (startAngle == endAngle) return;
@@ -216,7 +255,7 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
   if (r <= 0 || ir < 0) return;
 
   if (endAngle < startAngle) {
-    if (startAngle < 360) cydRaArc(out, x, y, r, ir, startAngle, 360, fg_color, bg_color, smooth);
+    if (startAngle < 360) cydRaArc(out, x, y, r, ir, startAngle, 360, fg_color, bg_color, smooth, win);
     if (endAngle == 0) return;
     startAngle = 0;
   }
@@ -237,8 +276,10 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
 
   const float minDivisor = 1.0f / 0x8000;
 
-  float fabscos = fabsf(cosf(startAngle * CYD_RA_DEG2RAD));
-  float fabssin = fabsf(sinf(startAngle * CYD_RA_DEG2RAD));
+  float sn, cs;
+  cydRaSinCos(startAngle, &sn, &cs);
+  float fabscos = fabsf(cs);
+  float fabssin = fabsf(sn);
   uint32_t slope = (uint32_t)((fabscos / (fabssin + minDivisor)) * (float)(1UL << 16));
 
   if (startAngle <= 90) {
@@ -254,8 +295,9 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
     startSlope[3] = slope;
   }
 
-  fabscos = fabsf(cosf(endAngle * CYD_RA_DEG2RAD));
-  fabssin = fabsf(sinf(endAngle * CYD_RA_DEG2RAD));
+  cydRaSinCos(endAngle, &sn, &cs);
+  fabscos = fabsf(cs);
+  fabssin = fabsf(sn);
   slope = (uint32_t)((fabscos / (fabssin + minDivisor)) * (float)(1UL << 16));
 
   if (endAngle <= 90) {
@@ -271,6 +313,28 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
     endSlope[3] = slope;
   }
 
+  // The rows a write can land in: the sink's, inside the window.
+  const int32_t rowLo = out.rowLo > win.y0 ? out.rowLo : win.y0;
+  const int32_t rowHi = out.rowHi < win.y1 ? out.rowHi : win.y1;
+  if (win.x0 >= win.x1 || rowLo >= rowHi) return;  // nothing to get right: no row or no column
+  // The column skip. A ring pixel at cx sits d = r - cx from the centre column: x - d (left quadrants) or x + d
+  // (right). The cx to scan are the hull of those whose left or right pixel is inside the window's columns.
+  int32_t dLo = INT32_MAX, dHi = INT32_MIN;
+  if (win.x0 <= x) {  // left pixels: x - d in [x0, x1)
+    const int32_t lo = x - win.x1 + 1, hi = x - win.x0;
+    if (lo < dLo) dLo = lo;
+    if (hi > dHi) dHi = hi;
+  }
+  if (win.x1 - 1 >= x) {  // right pixels: x + d in [x0, x1)
+    const int32_t lo = win.x0 - x, hi = win.x1 - 1 - x;
+    if (lo < dLo) dLo = lo;
+    if (hi > dHi) dHi = hi;
+  }
+  if (dLo < 1) dLo = 1;  // cx < r: d is at least 1
+  if (dHi < dLo) dHi = dLo - 1;  // no column in the window: every row scans nothing (the axis lines still run)
+  const int32_t cxFrom = r - dHi;  // cx from max(xs, r - dHi) (dHi >= 0) ...
+  const int32_t cxTo = r - dLo + 1;                  // ... to r - dLo, exclusive end
+
   for (int32_t cy = r - 1; cy > 0; cy--) {
     uint32_t len[4] = {0, 0, 0, 0};
     int32_t xst[4] = {-1, -1, -1, -1};
@@ -280,9 +344,12 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
 
     // The row skip: this ring row writes only panel rows yb (bottom quadrants) and yt (top quadrants).
     const int32_t yb = y - cy + r, yt = y + cy - r;
-    if (!cydRaRowIn(out.rowLo, out.rowHi, yb) && !cydRaRowIn(out.rowLo, out.rowHi, yt)) continue;
+    if (!cydRaRowIn(rowLo, rowHi, yb) && !cydRaRowIn(rowLo, rowHi, yt)) continue;
 
-    for (int32_t cx = xs; cx < r; cx++) {
+    // Inside the window's columns the solid run of each quadrant stays one run (the window cuts an interval
+    // out of it), so the hline it ends with covers exactly the run's pixels in the window.
+    const int32_t cxEnd = cxTo < r ? cxTo : r;
+    for (int32_t cx = xs > cxFrom ? xs : cxFrom; cx < cxEnd; cx++) {
       uint32_t hyp = (r - cx) * (r - cx) + dy2;
       if (hyp > r2) {
         alpha = ~cydSqrtFraction(hyp);
@@ -335,27 +402,30 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
 // then the ring.
 template <typename S>
 void cydRaSmoothArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t startAngle, uint32_t endAngle,
-                    uint32_t fg_color, uint32_t bg_color) {
+                    uint32_t fg_color, uint32_t bg_color, CydRaWindow win = CYD_RA_ALL) {
   if (endAngle != startAngle && (startAngle != 0 || endAngle != 360)) {
-    float sx = -sinf(startAngle * CYD_RA_DEG2RAD);
-    float sy = +cosf(startAngle * CYD_RA_DEG2RAD);
-    float ex = -sinf(endAngle * CYD_RA_DEG2RAD);
-    float ey = +cosf(endAngle * CYD_RA_DEG2RAD);
+    float sn, cs;
+    cydRaSinCos(startAngle, &sn, &cs);
+    float sx = -sn;
+    float sy = +cs;
+    cydRaSinCos(endAngle, &sn, &cs);
+    float ex = -sn;
+    float ey = +cs;
 
     float asx = sx * ir + x;
     float asy = sy * ir + y;
     float aex = sx * r + x;
     float aey = sy * r + y;
-    cydRaWedgeLine(out, asx, asy, aex, aey, (float)0.3, (float)0.3, fg_color, bg_color);
+    cydRaWedgeLine(out, asx, asy, aex, aey, (float)0.3, (float)0.3, fg_color, bg_color, win);
 
     asx = ex * ir + x;
     asy = ey * ir + y;
     aex = ex * r + x;
     aey = ey * r + y;
-    cydRaWedgeLine(out, asx, asy, aex, aey, (float)0.3, (float)0.3, fg_color, bg_color);
+    cydRaWedgeLine(out, asx, asy, aex, aey, (float)0.3, (float)0.3, fg_color, bg_color, win);
 
-    cydRaArc(out, x, y, r, ir, startAngle, endAngle, fg_color, bg_color);
+    cydRaArc(out, x, y, r, ir, startAngle, endAngle, fg_color, bg_color, true, win);
   } else {
-    cydRaArc(out, x, y, r, ir, 0, 360, fg_color, bg_color);
+    cydRaArc(out, x, y, r, ir, 0, 360, fg_color, bg_color, true, win);
   }
 }

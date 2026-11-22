@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdint.h>
 #include "cyd_motion.h"
+#include "cyd_raster.h"
 
 #define CYD_BAND_PX 15360       // 240x64 = 320x48 pixels, 30,720 B at 16 bits (TFT_eSprite adds one spare pixel)
 #define CYD_BAND_MAX_STRIPS 8   // the tallest panel side (320) in the shortest band (48): 7 strips
@@ -239,6 +240,45 @@ static inline CydRect cydArcBox(int cx, int cy, int r, int ir, int a0, int a1) {
   const int ix1 = (int)ceilf(x1) + 3, iy1 = (int)ceilf(y1) + 3;
   const CydRect box = {(int16_t)ix0, (int16_t)iy0, (int16_t)(ix1 - ix0), (int16_t)(iy1 - iy0)};
   return box;
+}
+
+// cydArcBox remembered: it is a pure function of its six ints, and every band draw asks for all 30 dial segment
+// boxes again (Day 9 bench: about 6 draws a dial step, each box four to six sinf/cosf pairs). Direct-mapped, 64
+// slots; a miss computes the box and takes the slot. Always the same rect cydArcBox returns.
+struct CydArcBoxSlot {
+  int32_t cx, cy, r, ir, a0, a1;
+  CydRect box;
+  bool used;
+};
+#define CYD_ARC_BOX_SLOTS 64
+static inline uint32_t cydArcBoxSlot(int cy, int r, int a0, int a1) {
+  return ((uint32_t)a0 * 7u + (uint32_t)a1 * 3u + (uint32_t)r + (uint32_t)cy) & (CYD_ARC_BOX_SLOTS - 1);
+}
+static inline CydRect cydArcBoxMemo(int cx, int cy, int r, int ir, int a0, int a1) {
+  static CydArcBoxSlot slots[CYD_ARC_BOX_SLOTS];
+  CydArcBoxSlot& s = slots[cydArcBoxSlot(cy, r, a0, a1)];
+  if (s.used && s.cx == cx && s.cy == cy && s.r == r && s.ir == ir && s.a0 == a0 && s.a1 == a1) return s.box;
+  s = {cx, cy, r, ir, a0, a1, cydArcBox(cx, cy, r, ir, a0, a1), true};
+  return s.box;
+}
+
+// The scan window for an arc whose box is `box`, drawn into `clip`: the two intersected (empty when they miss).
+static inline CydRaWindow cydArcWindow(const CydRect& box, const CydRect& clip) {
+  const int32_t x0 = box.x > clip.x ? box.x : clip.x, y0 = box.y > clip.y ? box.y : clip.y;
+  const int32_t bx1 = box.x + box.w, cx1 = clip.x + clip.w, by1 = box.y + box.h, cy1 = clip.y + clip.h;
+  const CydRaWindow w = {x0, y0, bx1 < cx1 ? bx1 : cx1, by1 < cy1 ? by1 : cy1};
+  return w;
+}
+
+// The window for a band draw with dirty rects: only the rects are pushed (and filled), so the arc needs the
+// pixels of its box inside the hull of the rects its box meets, not the whole group clip (a wide flip's group can
+// span the ring). Without rects, the clip itself. The rects lie inside the clip.
+static inline CydRaWindow cydArcRectsWindow(const CydRect& box, const CydRect& clip, const CydRect* rects, int n) {
+  if (!rects) return cydArcWindow(box, clip);
+  CydRect hull = {0, 0, 0, 0};
+  for (int i = 0; i < n; i++)
+    if (cydRectMeets(rects[i], box)) hull = cydRectUnion(hull, rects[i]);
+  return cydArcWindow(box, hull);
 }
 
 // A drawWideLine box: both ends, half the width each way for the round caps, 2 px more for the anti-aliasing.
