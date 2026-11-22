@@ -47,12 +47,18 @@
 
 // --- Optional: LED + backlight overrides (defaults suit stock CYD boards) ---
 
-// Rear RGB status LED: crit = red, warn = amber, ok/connected = blue.
+// Rear RGB status LED: crit = red, warn = amber, ok = the theme's `glow` colour.
 // #define STATUS_LED 0            // disable entirely
 // #define LED_R_PIN 4             // stock CYD wiring, active-low
 // #define LED_G_PIN 16
 // #define LED_B_PIN 17
 // #define LED_ACTIVE_LOW 0        // if your LED is wired active-high
+// Per-die gains on the linear 12-bit duty (after the gamma table), for LED packages
+// whose red, green and blue dies differ in strength. 1.0 = unchanged; values above
+// 1.0 clip at full duty. The light sensor never scales the LED.
+// #define LED_GAIN_R 1.0f
+// #define LED_GAIN_G 0.8f
+// #define LED_GAIN_B 1.0f
 
 // Ambient auto-dim from the onboard light sensor (GPIO34 on stock boards).
 // #define AUTO_DIM 0              // pin the backlight at full brightness

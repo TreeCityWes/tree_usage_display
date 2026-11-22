@@ -28,4 +28,6 @@ jobs:
           /tmp/touch-navigation-test
           g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_layout_test.cpp -o /tmp/cyd-layout-test -lm
           /tmp/cyd-layout-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_motion_test.cpp -o /tmp/cyd-motion-test -lm
+          /tmp/cyd-motion-test
       - run: npm run build
