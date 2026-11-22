@@ -545,6 +545,350 @@ static void manualHold() {
   assert(!cydHoldActive(on, 0x90000000u, 0x10000000u, 30000) && !on);
 }
 
+// Day 8 item 1: needs stepping, busy and finishes, on a pending, a started and a committed track.
+static void predicates() {
+  const uint32_t key = cydTrackKey("claude", "5H", 70, 90, CYD_STATE_NONE);
+  const CydTrack rest = cydRestingTrack(key, 58, 70, 90);
+  const uint32_t t0 = 5000;
+  // A demo tween created at t0 that starts 850 ms later (poll at +150, start at +1000).
+  CydTrack pend = cydRetarget(&rest, key, 74, 70, 90, t0, false, false, t0 + 850);
+  assert(pend.moving && pend.startMs == t0 + 850 && cydTrackPending(pend, t0));
+  assert(cydTrackNeedsStep(pend) && !cydTrackBusy(pend, t0) && !cydTrackBusy(pend, t0 + 849));
+  assert(!cydTrackFinishes(pend, t0, false) && cydTrackFinishes(pend, t0, true));  // routine keeps, cancel snaps
+  assert(!cydTrackDue(pend, t0 + 849) && !cydTrackOverdue(pend, t0 + 849));
+  CydSample s = cydSampleTrack(pend, t0 + 849);
+  assert(near(s.shown, 58) && !s.idle && near(s.frac, 0));  // holds the old value until its start
+  // Started.
+  assert(cydTrackNeedsStep(pend) && cydTrackBusy(pend, t0 + 850) && cydTrackFinishes(pend, t0 + 850, false));
+  assert(cydTrackFinishes(pend, t0 + 850, true));
+  // Committed.
+  CydTrack done = pend;
+  assert(cydCommitTrack(done));  // 58 -> 74 crosses wa: the flash flag comes back
+  assert(!cydTrackNeedsStep(done) && !cydTrackBusy(done, t0 + 900));
+  assert(!cydTrackFinishes(done, t0 + 900, false) && !cydTrackFinishes(done, t0 + 900, true));
+  // A cancel snaps the pending track to its target, as a commit does.
+  CydTrack cancelled = pend;
+  cydCommitTrack(cancelled);
+  assert(near(cydSampleTrack(cancelled, t0).shown, 74) && cydSampleTrack(cancelled, t0).idle);
+  // An invalid slot is none of the three.
+  CydTrack none = rest;
+  none.valid = false;
+  none.moving = true;
+  assert(!cydTrackNeedsStep(none) && !cydTrackBusy(none, t0) && !cydTrackFinishes(none, t0, true));
+
+  // Fable carry-forward 9 on the demo path: a poll that lands while a track is still pending.
+  // Same target: the pending tween survives untouched (its start and flash kept).
+  CydTrack again = cydRetarget(&pend, key, 74, 70, 90, t0 + 300, false, false, t0 + 1300);
+  assert(again.startMs == t0 + 850 && again.flash && near(again.from, 58));
+  // A new target: the tween re-forms from what is shown (still the old value), at the new start.
+  CydTrack moved = cydRetarget(&pend, key, 84, 70, 90, t0 + 300, false, false, t0 + 1300);
+  assert(moved.moving && near(moved.from, 58) && moved.startMs == t0 + 1300 && moved.flash && moved.base == 0);
+  // An interrupt mid-tween from 58 -> 74: tweens on from the shown value; the crossing already passed counts.
+  CydTrack mid = cydRetarget(&pend, key, 93, 70, 90, t0 + 850 + 225, false, false, t0 + 850 + 225);
+  assert(near(mid.from, 58 + 16 * 0.875f, 0.01f) && mid.base == 0 && mid.flash);
+
+  // Day 8 fix 12: fetchDevice's order. Its routine finish commits a started tween before the retarget, so the
+  // next tween (here at the 700 ms cap, in the flash tail) eases from the committed target, not from `shown`.
+  CydTrack capped = pend;
+  const uint32_t capAt = t0 + 850 + 225;  // mid-tween, for the arithmetic; on the device the cap lands after 450 ms
+  assert(cydTrackFinishes(capped, capAt, false));
+  cydCommitTrack(capped);
+  CydTrack after = cydRetarget(&capped, key, 84, 70, 90, capAt, false, false, capAt);
+  assert(after.moving && near(after.from, 74) && after.startMs == capAt);
+
+  // Day 8 fix 18: the three predicates across the 2^32 wrap. A tween created just before the wrap starts after it.
+  const uint32_t w0 = 0xFFFFFE00u;
+  CydTrack wp = cydRetarget(&rest, key, 74, 70, 90, w0, false, false, w0 + 850);
+  assert(wp.startMs < w0 && wp.startMs == (uint32_t)(w0 + 850));
+  assert(cydTrackPending(wp, w0) && cydTrackPending(wp, w0 + 849) && !cydTrackPending(wp, w0 + 850));
+  assert(!cydTrackBusy(wp, w0 + 849) && cydTrackBusy(wp, w0 + 850) && cydTrackBusy(wp, w0 + 2000));
+  assert(!cydTrackFinishes(wp, w0 + 849, false) && cydTrackFinishes(wp, w0 + 849, true));
+  assert(cydTrackFinishes(wp, w0 + 850, false));
+  // Day 8 fix 4: a charge row waiting for its stagger is busy; the same pending tween without a charge is not.
+  assert(cydTrackBusy(wp, w0, true) && cydTrackBusy(wp, w0 + 849, true) && !cydTrackBusy(wp, w0, false));
+  assert(cydTrackBusy(pend, t0, true) && !cydTrackBusy(done, t0, true) && !cydTrackBusy(none, t0, true));
+
+  // Day 8 fix 18: cydRetargetWindows on a pending track. The dial's target is unchanged (cydRetarget keeps the
+  // pending tween), but the other windows' targets moved: the windows re-form from where they are drawn (still
+  // their old values, frac 0), the dial still holds its old value, and the up-crossing is kept.
+  CydTrack pw = pend;
+  pw.nW = 2;
+  pw.wSig = 0x1234;
+  pw.wFrom[0] = 58;
+  pw.wTo[0] = 74;
+  pw.wFrom[1] = 20;
+  pw.wTo[1] = 30;
+  const float pcts[2] = {74, 40};
+  CydTrack keptDial = cydRetarget(&pw, key, 74, 70, 90, t0 + 300, false, false, t0 + 1300);
+  assert(keptDial.startMs == t0 + 850);
+  CydTrack rw = cydRetargetWindows(keptDial, &pw, pcts, 2, 0x1234, t0 + 300, false, t0 + 1300);
+  assert(rw.moving && near(rw.from, 58) && near(rw.to, 74) && rw.flash);
+  assert(near(rw.wFrom[0], 58) && near(rw.wFrom[1], 20) && near(rw.wTo[1], 40));
+  assert(near(cydSampleTrack(rw, t0 + 300).shown, 58));
+  // Nothing new (same dial target, same window targets): the pending windows carry on untouched.
+  const float same[2] = {74, 30};
+  CydTrack rs = cydRetargetWindows(keptDial, &pw, same, 2, 0x1234, t0 + 300, false, t0 + 1300);
+  assert(rs.startMs == t0 + 850 && near(rs.wFrom[1], 20) && near(rs.wTo[1], 30));
+}
+
+// Day 8 fixes 11 and 18: the pure helpers main.cpp's flash wiring calls.
+static void flashGlue() {
+  // A flash starts only for an unsnapped commit, with the flash switch on, a live panel, on the page, unmuted.
+  assert(cydFlashEligible(false, false, true, true, false));
+  assert(!cydFlashEligible(true, false, true, true, false));   // a forced commit (snapped)
+  assert(!cydFlashEligible(false, true, true, true, false));   // CYD_SNAP_FLASH
+  assert(!cydFlashEligible(false, false, false, true, false)); // no sprite, asleep, under an overlay
+  assert(!cydFlashEligible(false, false, true, false, false)); // another page's feed
+  assert(!cydFlashEligible(false, false, true, true, true));   // stale, ghost, link down
+  // The shared brackets: TEXT > OFF > LEVEL > NONE, whatever the order; the worst level among LEVEL feeds.
+  const uint8_t lv[4] = {1, 2, 0, 2};
+  const uint8_t r1[2] = {CYD_FLASH_LEVEL, CYD_FLASH_TEXT};
+  CydBracket b = cydBracketRole(r1, lv, 2);
+  assert(b.role == CYD_FLASH_TEXT && b.level == -1);
+  const uint8_t r2[2] = {CYD_FLASH_TEXT, CYD_FLASH_LEVEL};
+  assert(cydBracketRole(r2, lv, 2).role == CYD_FLASH_TEXT);
+  const uint8_t r3[3] = {CYD_FLASH_LEVEL, CYD_FLASH_OFF, CYD_FLASH_NONE};
+  b = cydBracketRole(r3, lv, 3);
+  assert(b.role == CYD_FLASH_OFF && b.level == -1);
+  const uint8_t r4[3] = {CYD_FLASH_LEVEL, CYD_FLASH_LEVEL, CYD_FLASH_NONE};  // warn + crit: crit
+  b = cydBracketRole(r4, lv, 3);
+  assert(b.role == CYD_FLASH_LEVEL && b.level == 2);
+  const uint8_t r5[4] = {CYD_FLASH_LEVEL, CYD_FLASH_NONE, CYD_FLASH_LEVEL, CYD_FLASH_NONE};  // warn + nominal
+  b = cydBracketRole(r5, lv, 4);
+  assert(b.role == CYD_FLASH_LEVEL && b.level == 1);
+  const uint8_t r6[2] = {CYD_FLASH_NONE, CYD_FLASH_NONE};
+  b = cydBracketRole(r6, lv, 2);
+  assert(b.role == CYD_FLASH_NONE && b.level == -1);
+  assert(cydBracketRole(r6, lv, 0).role == CYD_FLASH_NONE);
+}
+
+// Day 8 fix 9: a payload that moves the logical page, followed by feed identity.
+static void pageMoves() {
+  assert(!cydPageMoved(-2, "", -1, ""));         // first data: not a page entry (the self-test covers boot)
+  assert(!cydPageMoved(-1, "", -2, ""));         // into cold start: no page drawn
+  assert(!cydPageMoved(-1, "", -1, ""));         // the roster stays the roster
+  assert(cydPageMoved(-1, "", 0, "claude"));     // the roster shrank to one feed
+  assert(cydPageMoved(0, "claude", -1, ""));     // a pinned single feed became a roster
+  assert(!cydPageMoved(0, "claude", 2, "claude"));  // a reorder that keeps the feed keeps its page
+  assert(cydPageMoved(1, "claude", 1, "codex"));    // the selected feed went: the same slot, another feed
+  assert(!cydPageMoved(0, nullptr, 0, ""));
+}
+
+// Day 8 item 2: the flash phase function, and its end.
+static void flashPhases() {
+  struct Row {
+    int32_t ms;
+    int phase;
+    uint8_t role;
+  };
+  const Row rows[] = {
+      {0, -1, CYD_FLASH_NONE},       {449, -1, CYD_FLASH_NONE},   {450, 0, CYD_FLASH_TEXT},
+      {509, 0, CYD_FLASH_TEXT},      {510, 1, CYD_FLASH_OFF},     {569, 1, CYD_FLASH_OFF},
+      {570, 2, CYD_FLASH_TEXT},      {629, 2, CYD_FLASH_TEXT},    {630, 3, CYD_FLASH_LEVEL},
+      {689, 3, CYD_FLASH_LEVEL},     {690, 4, CYD_FLASH_NONE},    {5000, 4, CYD_FLASH_NONE},
+      {-5, -1, CYD_FLASH_NONE},
+  };
+  for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    assert(cydFlashPhase(rows[k].ms) == rows[k].phase);
+    assert(cydFlashRole(cydFlashPhase(rows[k].ms)) == rows[k].role);
+  }
+  assert(CYD_FLASH_END_MS == 690);
+  // Marks: text and off override; the level phase draws the marks' own colours (only the brackets differ).
+  assert(cydFlashMarkInk(CYD_FLASH_TEXT) == CYD_FLASH_TEXT && cydFlashMarkInk(CYD_FLASH_OFF) == CYD_FLASH_OFF);
+  assert(cydFlashMarkInk(CYD_FLASH_LEVEL) == CYD_FLASH_NONE && cydFlashMarkInk(CYD_FLASH_NONE) == CYD_FLASH_NONE);
+  // Timed from the tween's start, across the 2^32 wrap.
+  const uint32_t w0 = 0xFFFFFF00u;
+  assert(cydFlashRoleAt(w0 + 449, w0) == CYD_FLASH_NONE && cydFlashRoleAt(w0 + 450, w0) == CYD_FLASH_TEXT);
+  assert((uint32_t)(w0 + 510) < w0 && cydFlashRoleAt(w0 + 510, w0) == CYD_FLASH_OFF);
+  assert(cydFlashRoleAt(w0 + 690, w0) == CYD_FLASH_NONE);
+  // The LED double blink (Day 7) runs the same four 60 ms phases from its own start.
+  assert(cydBlinkPhase(0) == CYD_BLINK_ON && cydBlinkPhase(60) == CYD_BLINK_OFF && cydBlinkPhase(120) == CYD_BLINK_ON);
+  assert(cydBlinkPhase(180) == CYD_BLINK_STATE);
+}
+
+// Day 8 item 3: the roster stagger, the 50 ms rule, and a charge from 0.
+static void charge() {
+  for (int k = 0; k < 8; k++) {
+    assert(cydChargeRowStart(k) == (uint32_t)(30 * k));
+    assert(cydChargeRowEnd(k) == (uint32_t)(450 + 30 * k));
+  }
+  assert(cydChargeRowEnd(7) == 660);  // 8 rows finish at 660 ms
+  // Day 8 fix 7: §4's "any case over 33 ms" makes roster entry static, whatever the fallback cadence.
+  assert(cydRosterChargeOn(1, 33) && !cydRosterChargeOn(1, 40) && !cydRosterChargeOn(1, 50));
+  assert(!cydRosterChargeOn(1, 66) && !cydRosterChargeOn(0, 33));
+  // Day 8 fix 8: page entry is static when its page's snap switch is set (detail: CYD_SNAP_DIAL, roster:
+  // CYD_SNAP_ROSTER), and the roster also when its charge is off.
+  assert(cydEntryChargeOn(false, 1, 33, 0, 0) && !cydEntryChargeOn(false, 1, 33, 1, 0));
+  assert(cydEntryChargeOn(false, 0, 50, 0, 1));  // detail entry ignores the roster's switches and cadence
+  assert(cydEntryChargeOn(true, 1, 33, 1, 0) && !cydEntryChargeOn(true, 1, 33, 0, 1));
+  assert(!cydEntryChargeOn(true, 0, 33, 0, 0) && !cydEntryChargeOn(true, 1, 50, 0, 0));
+  // This build, whatever its cadence and switches (the configured result, not an unconditional "on").
+  assert(cydEntryChargeOn(true, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER) ==
+         (CYD_SNAP_ROSTER == 0 && CYD_ROSTER_CHARGE != 0 && CYD_STEP_MS <= 33u));
+  assert(cydEntryChargeOn(false, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER) == (CYD_SNAP_DIAL == 0));
+  // Day 8 fix 6: the stagger is by visual row. The landscape 5-8 roster has two cells a row (i / 2): eight feeds
+  // finish at 540 ms; portrait, and landscape up to four feeds, stagger by feed (eight finish at 660 ms).
+  assert(cydChargeRow(7, true, 8) == 3 && cydChargeRowEnd(cydChargeRow(7, true, 8)) == 540);
+  assert(cydChargeRow(6, true, 8) == 3 && cydChargeRow(1, true, 5) == 0 && cydChargeRow(4, true, 5) == 2);
+  assert(cydChargeRow(7, false, 8) == 7 && cydChargeRowEnd(cydChargeRow(7, false, 8)) == 660);
+  assert(cydChargeRow(3, true, 4) == 3);
+
+  const uint32_t key = cydTrackKey("claude", "5H", 70, 90, CYD_STATE_NONE);
+  const uint32_t t0 = 2000;
+  CydTrack t = cydRestingTrack(key, 93, 70, 90);
+  t.nW = 2;
+  t.wTo[0] = 93;
+  t.wTo[1] = 37;
+  t.wFrom[0] = 93;
+  t.wFrom[1] = 37;
+  bool charged = false;
+  assert(!cydChargeTrack(t, 0, t0 + 60, &charged) && charged);  // row 2 of a roster
+  assert(t.moving && near(t.from, 0) && near(t.to, 93) && !t.flash && t.base == 0);
+  assert(cydTrackPending(t, t0) && near(cydSampleTrack(t, t0).shown, 0));  // the zero frame
+  assert(near(cydSampleTrack(t, t0 + 60 + 225).shown, 93 * 0.875f, 0.01f));
+  assert(cydTrackDue(t, t0 + 60 + 450) && !cydTrackDue(t, t0 + 60 + 449));
+  assert(near(cydWindowShown(t, cydSampleTrack(t, t0 + 100), 1, 37), 37));  // other windows rest (detail)
+  CydTrack bars = t;
+  cydChargeWindows(bars);  // the roster: every bar of the feed charges
+  assert(near(cydWindowShown(bars, cydSampleTrack(bars, t0), 1, 37), 0));
+  assert(near(cydWindowShown(bars, cydSampleTrack(bars, t0 + 60 + 225), 1, 37), 37 * 0.875f, 0.01f));
+  assert(near(cydWindowShown(bars, cydSampleTrack(bars, t0 + 60 + 450), 1, 37), 37));
+  assert(!cydCommitTrack(t));  // a charge to crit never flashes
+  // A moving track commits first, and its up-crossing is reported (the caller blinks).
+  const CydTrack rest = cydRestingTrack(key, 58, 70, 90);
+  CydTrack mv = cydRetarget(&rest, key, 74, 70, 90, t0, false, false, t0);
+  assert(cydChargeTrack(mv, 0, t0 + 100, &charged) && charged && near(mv.to, 74) && !mv.flash);
+  // Day 8 fix 18: a pending demo up-crossing (58 -> 74, starting later) is committed by the charge, and its
+  // crossing reported; the charge then runs from 0 to the committed target.
+  CydTrack pd = cydRetarget(&rest, key, 74, 70, 90, t0, false, false, t0 + 850);
+  assert(cydTrackPending(pd, t0) && pd.flash);
+  assert(cydChargeTrack(pd, 0, t0 + 10, &charged) && charged);
+  assert(pd.moving && near(pd.from, 0) && near(pd.to, 74) && pd.startMs == t0 + 10 && !pd.flash);
+  // Nothing to charge: a target of 0, or no track.
+  CydTrack z = cydRestingTrack(key, 0, 70, 90);
+  assert(!cydChargeTrack(z, 0, t0, &charged) && !charged && !z.moving);
+  CydTrack inv = z;
+  inv.valid = false;
+  assert(!cydChargeTrack(inv, 0, t0, &charged) && !charged);
+}
+
+// Day 8 items 5 and 6: story time, the pin window, the demo poll grid and the tween start.
+static void showreelClock() {
+  const int64_t d0 = 1763700000000LL;  // a 2025 epoch in ms: 41 bits
+  // Story time and the pin window.
+  assert(cydStoryMs(d0 + 3999, d0) == 3999 && !cydPinWindow(3999));
+  assert(cydStoryMs(d0 + 4000, d0) == 4000 && cydPinWindow(4000));
+  assert(cydPinWindow(43999) && !cydPinWindow(44000));
+  assert(cydStoryMs(d0 + 64000, d0) == 0 && cydStoryPass(d0 + 64000, d0) == 1);  // the wrap
+  assert(cydStoryMs(d0 + 64000 + 4000, d0) == 4000 && cydStoryPass(d0 + 63999, d0) == 0);
+  assert(cydStoryMs(d0 - 1, d0) == -1);  // before `do`: not started
+  const CydPinPark none = cydPinParkNone();
+  assert(!cydPinActive(d0 + 3999, d0, none, false) && cydPinActive(d0 + 4000, d0, none, false));
+  assert(cydPinActive(d0 + 43999, d0, none, false) && !cydPinActive(d0 + 44000, d0, none, false));
+  assert(cydPinActive(d0 + 64000 * 5 + 10000, d0, none, false));
+  assert(!cydPinActive(d0 + 10000, d0, none, true));  // a manual hold
+  assert(!cydPinActive(d0 + 10000, 0, none, false));  // no `do`: no showreel
+  assert(!cydPinActive(d0 - 60000, d0, none, false));
+
+  // Day 8 fix 1: the park, keyed to (origin, pass). A tap parks every pass whose 4-44 s window its 30 s hold
+  // touches: a tap inside the window, or a hold still running when the window opens.
+  const uint32_t hold = 30000;
+  // A tap at t = 10 s parks this pass; the next pass pins again.
+  CydPinPark k = cydPinParkTap(none, d0 + 10000, d0, hold);
+  assert(k.origin == d0 && k.lo == 0 && k.hi == 0);
+  assert(!cydPinActive(d0 + 40001, d0, k, false) && cydPinActive(d0 + 64000 + 4000, d0, k, false));
+  // t = 1 s and t = 3.9 s: the hold runs into the window, so this pass is parked (no pin snapping in at 31 s).
+  k = cydPinParkTap(none, d0 + 1000, d0, hold);
+  assert(k.lo == 0 && k.hi == 0 && !cydPinActive(d0 + 31001, d0, k, false));
+  k = cydPinParkTap(none, d0 + 3900, d0, hold);
+  assert(k.lo == 0 && k.hi == 0 && !cydPinActive(d0 + 33901, d0, k, false));
+  // A tap before 4 s whose hold ends before 4 s parks nothing.
+  k = cydPinParkTap(none, d0 + 1000, d0, 2000);
+  assert(k.hi < k.lo && cydPinActive(d0 + 4000, d0, k, false));
+  k = cydPinParkTap(none, d0 + 1000, d0, 3000);  // the hold ends exactly at 4 s: the window opens unheld
+  assert(k.hi < k.lo);
+  // t = 40 s: the hold runs to the next pass's t = 6 s, so both passes are parked (no pin at the next t = 6 s).
+  k = cydPinParkTap(none, d0 + 40000, d0, hold);
+  assert(k.lo == 0 && k.hi == 1 && !cydPinActive(d0 + 64000 + 6001, d0, k, false));
+  assert(cydPinActive(d0 + 128000 + 4000, d0, k, false));
+  // t = 50 s: this pass's window is over; the hold reaches the next pass's t = 16 s, so that pass is parked.
+  k = cydPinParkTap(none, d0 + 50000, d0, hold);
+  assert(k.lo == 1 && k.hi == 1 && !cydPinActive(d0 + 64000 + 16001, d0, k, false));
+  assert(cydPinActive(d0 + 128000 + 4000, d0, k, false));
+  // Taps merge: a later tap in the same pass widens the range; one passes later replaces it.
+  k = cydPinParkTap(cydPinParkTap(none, d0 + 10000, d0, hold), d0 + 40000, d0, hold);
+  assert(k.lo == 0 && k.hi == 1);
+  k = cydPinParkTap(k, d0 + 64000 * 3 + 10000, d0, hold);
+  assert(k.lo == 3 && k.hi == 3);
+  // An origin change (a new take) clears the override: the old park never applies to the new `do`.
+  k = cydPinParkTap(none, d0 + 10000, d0, hold);
+  const int64_t d1 = d0 + 5000;
+  assert(!cydPinParked(k, d1, 0) && cydPinActive(d1 + 10000, d1, k, false));
+  k = cydPinParkTap(k, d1 + 20000, d1, hold);
+  assert(k.origin == d1 && k.lo == 0 && k.hi == 0);
+  // No `do`: nothing parked, nothing pins.
+  assert(cydPinParkTap(none, d0 + 10000, 0, hold).hi < 0);
+  // serverNow before `do`: a tap 10 s early holds into pass 0's window (parked); one 60 s early parks nothing.
+  k = cydPinParkTap(none, d0 - 10000, d0, hold);
+  assert(k.lo == 0 && k.hi == 0 && !cydPinActive(d0 + 15000, d0, k, false));
+  k = cydPinParkTap(none, d0 - 60000, d0, hold);
+  assert(k.hi < k.lo && cydPinActive(d0 + 4000, d0, k, false));
+  // The loop's sample: a hold running while t is inside the window parks the pass (outside it, nothing).
+  k = cydPinParkHeld(none, d0 + 64000 + 4000, d0, true);
+  assert(k.lo == 1 && k.hi == 1 && !cydPinActive(d0 + 64000 + 20000, d0, k, false));
+  assert(cydPinParkHeld(none, d0 + 2000, d0, true).hi < 0);
+  assert(cydPinParkHeld(none, d0 + 10000, d0, false).hi < 0);
+  assert(cydPinParkHeld(none, d0 - 1000, d0, true).hi < 0);
+
+  // Demo polls: do + 8000k + 150, the next k, strictly after now and the last slot.
+  assert(cydDemoNextPoll(d0, d0, 0) == d0 + 150);
+  assert(cydDemoNextPoll(d0 + 150, d0, 0) == d0 + 8150);  // exactly on a slot: the next one
+  assert(cydDemoNextPoll(d0 + 149, d0, 0) == d0 + 150);
+  assert(cydDemoNextPoll(d0 + 7000, d0, 0) == d0 + 8150);
+  assert(cydDemoNextPoll(d0 + 8100, d0, d0 + 8150) == d0 + 16150);  // a wobble back never repeats a slot
+  assert(cydDemoNextPoll(d0 - 3000, d0, 0) == d0 + 150);  // `do` in the future: its first slot
+  assert(cydDemoNextPoll(d0 - 9000, d0, 0) == d0 - 7850);
+  const int64_t big = d0 + 64000LL * 1000000 + 8000 * 3 + 200;  // a large epoch, deep in the story
+  assert(cydDemoNextPoll(big, d0, 0) == d0 + 64000LL * 1000000 + 8000 * 4 + 150);
+  assert(cydDemoWaitMs(d0 + 8150, d0 + 8000) == 150 && cydDemoWaitMs(d0, d0 + 5) == 0);
+  assert(cydDemoWaitMs(d0 + 100000, d0) == 16000);  // capped at two steps
+
+  // The tween start: do + 8000·global(e) + 1000, global counting up to 500 ms early as the next step.
+  assert(cydShowreelGlobal(d0 + 8150, d0) == 1 && cydShowreelGlobal(d0 + 7500, d0) == 1);
+  assert(cydShowreelGlobal(d0 + 7499, d0) == 0 && cydShowreelGlobal(d0 - 20000, d0) == 0);  // never below 0
+  assert(cydDemoTweenStart(d0 + 8150, d0) == d0 + 9000);
+  assert(cydDemoTweenStart(d0 + 24150, d0) == d0 + 25000);
+  assert(cydDemoStartDelay(d0 + 9000, d0 + 8200) == 800);  // landed at +200: waits 800 ms
+  assert(cydDemoStartDelay(d0 + 9000, d0 + 9300) == 0);    // landed after the start: at once
+  assert(cydDemoStartDelay(d0 + 9000, d0 + 9000) == 0);
+  // `do` in the future: global 0, so the start is do + 1000; the wait is capped at 1.5 s, as the phone caps it.
+  assert(cydDemoTweenStart(d0 - 3000, d0) == d0 + 1000);
+  assert(cydDemoStartDelay(cydDemoTweenStart(d0 - 3000, d0), d0 - 3000) == 1500);
+  // Day 8 fix 18: the 500 ms early boundary. At d0 + 7500 the poll counts as step 1 (start d0 + 9000: 1500 ms,
+  // at the cap); 1 ms earlier it is step 0, whose start (d0 + 1000) has passed: at once.
+  assert(cydDemoTweenStart(d0 + 7500, d0) == d0 + 9000 && cydDemoStartDelay(d0 + 9000, d0 + 7500) == 1500);
+  assert(cydDemoTweenStart(d0 + 7499, d0) == d0 + 1000);
+  assert(cydDemoStartDelay(cydDemoTweenStart(d0 + 7499, d0), d0 + 7499) == 0);
+  // A large epoch: exact in 64-bit.
+  assert(cydDemoTweenStart(big, d0) == d0 + 64000LL * 1000000 + 8000 * 3 + 1000);
+  assert(cydDemoStartDelay(cydDemoTweenStart(big, d0), big) == 800);
+  assert(cydFloorDiv(-1, 8000) == -1 && cydFloorDiv(-8000, 8000) == -1 && cydFloorDiv(7999, 8000) == 0);
+  assert(cydFloorMod(-1, 64000) == 63999);
+}
+
+// Day 8 item 7.5: what an ArduinoOTA error does to fwResult.
+static void fwResults() {
+  assert(!cydOtaErrorWritesResult(false, ""));        // refused before onStart: nothing
+  assert(!cydOtaErrorWritesResult(false, "ok"));
+  assert(cydOtaErrorWritesResult(true, ""));          // a transfer that took the panel failed
+  assert(cydOtaErrorWritesResult(true, nullptr));
+  assert(!cydOtaErrorWritesResult(true, "ok"));       // an undelivered boot-check result stays
+  assert(!cydOtaErrorWritesResult(true, "rolled-back"));
+  assert(!cydOtaErrorWritesResult(true, "err:auth")); // an undelivered web-update result stays
+  assert(!cydOtaErrorWritesResult(true, "err:too-big"));
+  assert(cydOtaErrorWritesResult(true, "err:ota-receive"));  // an older ArduinoOTA result is replaced
+}
+
 int main() {
   easing();
   tween();
@@ -564,6 +908,13 @@ int main() {
   severity();
   pwm();
   manualHold();
+  predicates();
+  flashPhases();
+  charge();
+  showreelClock();
+  flashGlue();
+  pageMoves();
+  fwResults();
   printf("cyd_motion_test: ok\n");
   return 0;
 }

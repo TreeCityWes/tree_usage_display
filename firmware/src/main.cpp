@@ -283,7 +283,16 @@ TFT_eSprite spr = TFT_eSprite(&tft);
 bool sprOk = false;
 bool pushedValid = false;  // the panel shows the sprite's last full render (§4 tween engine)
 bool sprFrame = false;     // the sprite holds that frame (a new sprite is blank until rendered into)
+// The panel shows the current page as last rendered, sprite or direct (Fable carry-forward 6). Every draw
+// straight over the panel clears it (panelDirty); every full render sets it. A sprite drop leaves it alone:
+// the panel keeps its pixels while the sprite is freed around a poll.
+bool panelCurrent = false;
+void panelDirty() {
+  pushedValid = false;
+  panelCurrent = false;
+}
 void animFinish(bool push);
+void animCancel(bool push);
 
 // Runtime panel size — the server's `o` flag (0 portrait, 1 landscape) swaps
 // these at the next poll; boot/portal screens run on the portrait defaults.
@@ -332,6 +341,27 @@ uint32_t manualHoldStart = 0;
 // §4 rule 3: a poll that came due while a tween ran, and when.
 bool pollDue = false;
 uint32_t pollDueMs = 0;
+// §4 demo clock (Day 8): in the showreel, polls land at do + 8000k + 150 on the server clock (cydDemoNextPoll).
+bool demoPollArmed = false;
+uint32_t demoPollAtMs = 0;   // the next grid poll, in millis()
+int64_t demoLastSlot = 0;    // the last slot scheduled (server ms), so a clock wobble never repeats a slot
+int64_t lastPayloadE = 0;    // the last payload's `e`: it picks the showreel step whose tween starts at +1000
+// Buffer rule 7 (Day 8): the showreel pins the first feed's detail page for story t 4-44 s. A manual hold that
+// overlaps a pass's window (a tap or BOOT inside it, or a hold still running as it opens) parks that pass's pin,
+// keyed to (origin, pass) (cydPinParkTap); the next unparked pass pins again. Exit at 44 s enters the roster.
+bool pinActive = false;
+CydPinPark pinPark = cydPinParkNone();
+// §4 self-test (Day 8): armed for the boot poll only; its first page renders as a page-entry charge.
+bool bootSelfTest = false;
+// An OTA failure line (Fable carry-forward 5): drawn once, cleared by the loop after OTA_FAIL_SHOW_MS.
+#define OTA_FAIL_SHOW_MS 3000
+bool otaFailShown = false;
+uint32_t otaFailAt = 0;
+
+// Server epoch ms now (valid once srvBaseMs is set), and whether the showreel's clock can be used: a live
+// link, a synced clock and a showreel origin.
+int64_t serverNowMs() { return (int64_t)(esp_timer_get_time() / 1000) + srvBaseMs; }
+bool demoClock() { return linkUp && demoOriginMs > 0 && srvBaseMs != 0; }
 
 int8_t lastBoot = HIGH;
 uint32_t bootDownMs = 0;
@@ -435,6 +465,7 @@ void applyOrientation(bool land) {
   scrW = land ? SCR_H : SCR_W;
   scrH = land ? SCR_W : SCR_H;
   tft.fillScreen(COL_BG);
+  panelDirty();  // a blank panel: the next render is a full one
   lastClock[0] = 0;
 }
 
@@ -689,6 +720,19 @@ void updateBlTier(int bright) {
 CydTrack tracks[MAX_FEEDS];
 CydSample samp[MAX_FEEDS];
 CydSample drawn[MAX_FEEDS];
+// Day 8 up-crossing flash, per feed slot: on, timed from its tween's start (cydFlashRoleAt), and the role
+// sampled with samp[] (sampleAll), so one frame draws one role throughout.
+bool flashOn[MAX_FEEDS];
+uint32_t flashT0[MAX_FEEDS];
+uint8_t flashRole[MAX_FEEDS];
+// Day 8 page-entry charge, per feed slot: the detail page's dial and digits, or the roster's bars (the digits
+// then stay at their value). Cleared when the charge commits and on every retarget.
+#define CHARGE_NONE 0
+#define CHARGE_DETAIL 1
+#define CHARGE_BARS 2
+uint8_t chargeKind[MAX_FEEDS];
+uint8_t drawnDialInk = CYD_FLASH_NONE;  // the detail dial's flash ink as drawn on the panel
+uint16_t drawnBracketCol = 0;           // the L-brackets' colour as drawn on the panel
 // Dirty-rect geometry, saved by the last full render so a step can redraw one bar or one digit box into the
 // sprite without re-rendering the page (fix 8). Every bar of a tracked feed is recorded (the dial window and,
 // since fix 7, the other windows too) with what it shows now; a step updates lit/lv as it redraws.
@@ -701,6 +745,7 @@ struct BarGeom {
   uint8_t restLv;
   int8_t lit;           // the marks lit now on the panel
   uint8_t lv;           // the level colour they are drawn in
+  uint8_t ink;          // the flash ink they are drawn in (CYD_FLASH_NONE, _TEXT or _OFF)
 };
 #define MAX_BARS (MAX_FEEDS * 3)
 BarGeom barGeoms[MAX_BARS];
@@ -723,22 +768,35 @@ DigitGeom dgeom[MAX_FEEDS];
 // The drawn reading of feed i: the tween's sample while it has a track, else the static value. Digits follow
 // the track only while `rest` is its target (the roster's worst `p` is the dial window's percent).
 float shownPct(int i, int rest) { return tracks[i].valid ? samp[i].shown : (float)rest; }
-bool digitsTracked(int i, int rest) { return tracks[i].valid && cydRound(tracks[i].to) == rest; }
+// A roster charge moves the bars only: its digits stay at their value (§4 page entry).
+bool digitsTracked(int i, int rest) {
+  return tracks[i].valid && chargeKind[i] != CHARGE_BARS && cydRound(tracks[i].to) == rest;
+}
 int shownValue(int i, int rest) { return digitsTracked(i, rest) ? samp[i].value : rest; }
 int shownCells(int i, int rest) { return digitsTracked(i, rest) ? samp[i].minCells : 0; }
-// The level colour while moving follows `shown` (it changes as the needle passes a tick); at rest it is the
-// server's `lv`, exactly as Day 6 drew it.
-uint8_t sampleLevel(const CydSample &s, bool valid, uint8_t restLv) { return valid && !s.idle ? s.level : restLv; }
+// One level source for a tracked mark (Fable carry-forward 8): the thresholds, at rest and while moving. While
+// moving the level follows `shown` (it changes as the needle passes a tick); at rest it is the target's level
+// (cydSampleTrack), as the phone draws LEVELS[sample.level]. The server's `lv` colours only untracked marks
+// and the labels, so a commit can never change colour for a frame.
+uint8_t sampleLevel(const CydSample &s, bool valid, uint8_t restLv) { return valid ? s.level : restLv; }
 uint8_t shownLevel(int i, uint8_t restLv) { return sampleLevel(samp[i], tracks[i].valid, restLv); }
+// The digits' level: a roster charge holds them at their value, so they keep the target's level too.
+uint8_t digitLevel(int i, uint8_t restLv) {
+  if (tracks[i].valid && chargeKind[i] == CHARGE_BARS) return cydLevelIndex(tracks[i].to, tracks[i].wa, tracks[i].ca);
+  return shownLevel(i, restLv);
+}
 // A non-dial window k of feed i (fix 7): it eases on the feed track's fraction from where it was drawn to its
 // new percent, so every bar of a feed moves together. Its level colour follows its own eased value.
 float shownWin(int i, int k, int rest) {
   return tracks[i].valid ? cydWindowShown(tracks[i], samp[i], k, rest) : (float)rest;
 }
 uint8_t shownWinLevel(int i, int k, int rest, uint8_t restLv) {
-  if (!tracks[i].valid || samp[i].idle) return restLv;
-  return cydLevelIndex(shownWin(i, k, rest), tracks[i].wa, tracks[i].ca);
+  if (!tracks[i].valid) return restLv;
+  return cydLevelIndex(shownWin(i, k, rest), tracks[i].wa, tracks[i].ca);  // the thresholds, at rest too (item 8)
 }
+// The flash ink of feed i's marks now: text or off during the flash's first three phases, else none. Muted and
+// waiting marks never flash (no flash starts on them; this keeps a draw honest regardless).
+uint8_t flashInk(int i, bool quiet) { return quiet ? CYD_FLASH_NONE : cydFlashMarkInk(flashRole[i]); }
 
 // ---- §3 glyphs -------------------------------------------------------------
 // Shapes come from segments.h and positions from cyd_layout.h; both are checked on the host.
@@ -793,15 +851,19 @@ int drawDigits(D &dev, int right, int top, int h, int value, bool waiting, uint1
 // cells take the level colour and the last lit cell (the needle) is `text`; muted (stale, tracked) draws
 // every lit mark and both ticks in `dim`. Waiting is an empty track with `dim` ticks (no reading, no level
 // colour; phone glyphInk). The needle is repainted over the ticks, so a high threshold on a short bar
-// cannot hide it; the ticks keep their 2 px overhangs.
+// cannot hide it; the ticks keep their 2 px overhangs. ink is the Day 8 up-crossing flash (phone motionInk):
+// text turns every lit mark `text`, off draws them unlit (`line`, ticks left uncovered).
 template <typename D>
-void drawBar(D &dev, int x, int y, int w, int h, float pct, bool waiting, uint16_t col, bool muted, int wa, int ca) {
+void drawBar(D &dev, int x, int y, int w, int h, float pct, bool waiting, uint16_t col, bool muted, int wa, int ca,
+             uint8_t ink = CYD_FLASH_NONE) {
   const int cell = segBarCell(w);
   const int trim = segBarTrim(w);
   const int lit = waiting ? 0 : cydLitAt(pct, SEG_BAR_CELLS);  // a float during a tween
   const bool quiet = muted || waiting;
-  const uint16_t litCol = quiet ? COL_DIM : col;
-  const uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+  uint16_t litCol = quiet ? COL_DIM : col;
+  uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+  if (!quiet && ink == CYD_FLASH_TEXT) litCol = COL_TEXT;
+  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_LINE;
   for (int i = 0; i < SEG_BAR_CELLS; i++) {
     const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
     dev.fillRect(x + i * (cell + SEG_BAR_GAP), y, cell, h, c);
@@ -810,7 +872,7 @@ void drawBar(D &dev, int x, int y, int w, int h, float pct, bool waiting, uint16
   const int tickH = h + 2 * SEG_TICK_BAR_OVERHANG;
   dev.fillRect(x + segBarTickX(wa, trim), tickY, SEG_TICK_W, tickH, quiet ? COL_DIM : COL_WARN);
   dev.fillRect(x + segBarTickX(ca, trim), tickY, SEG_TICK_W, tickH, quiet ? COL_DIM : COL_CRIT);
-  if (lit > 0) dev.fillRect(x + (lit - 1) * (cell + SEG_BAR_GAP), y, cell, h, needle);
+  if (lit > 0 && (quiet || ink != CYD_FLASH_OFF)) dev.fillRect(x + (lit - 1) * (cell + SEG_BAR_GAP), y, cell, h, needle);
 }
 
 // What bar g shows at the current sample: its percent and level colour.
@@ -821,11 +883,13 @@ float barShown(const BarGeom &g) {
 uint8_t barLevel(const BarGeom &g) {
   return g.dial ? shownLevel(g.feed, g.restLv) : shownWinLevel(g.feed, g.win, g.rest, g.restLv);
 }
+// Only a feed's dial-window bar flashes (the roster bar of §4's up-crossing row); row bars never do.
+uint8_t barInk(const BarGeom &g) { return g.dial ? flashInk(g.feed, g.waiting || g.muted) : CYD_FLASH_NONE; }
 template <typename D>
 void drawBarGeom(D &dev, const BarGeom &g) {
   const FeedData &f = feeds[g.feed];
   drawBar(dev, g.x, g.y, g.w, g.h, barShown(g), g.waiting, g.waiting ? COL_LINE : levelColor(barLevel(g)), g.muted,
-          f.wa, f.ca);
+          f.wa, f.ca, barInk(g));
 }
 
 // One window's bar of feed i (window win, the dial window if dial), drawn at the current sample and recorded
@@ -840,6 +904,7 @@ void drawWinBar(D &dev, int i, int win, bool dial, int x, int y, int w, int h, b
   g.restLv = win >= 0 ? f.w[win].lv : 0;
   g.lit = (int8_t)(g.waiting ? 0 : cydLitAt(barShown(g), SEG_BAR_CELLS));
   g.lv = barLevel(g);
+  g.ink = barInk(g);
   drawBarGeom(dev, g);
   if (nBars < MAX_BARS) barGeoms[nBars++] = g;
 }
@@ -889,6 +954,28 @@ void drawBrackets(D &dev, uint16_t col) {
   dev.drawFastVLine(0, b - a + 1, a, col);
   dev.drawFastHLine(r - a + 1, b, a, col);
   dev.drawFastVLine(r, b - a + 1, a, col);
+}
+
+// The brackets' colour (§4 up-crossing row): `line`, or during a flash on this page text, off (`bg`), text,
+// then the level colour. Every flashing feed on the page counts, by cydBracketRole: TEXT > OFF > LEVEL > NONE,
+// so array order never decides, and in the LEVEL phase the worst level among the flashing feeds wins (a warn and
+// a crit flash at once end in crit), then `line` (Day 8 fix 11).
+int animPage();
+uint16_t bracketInk() {
+  const int page = animPage();
+  uint8_t roles[MAX_FEEDS], levels[MAX_FEEDS];
+  for (int i = 0; i < feedCount; i++) {
+    const bool onPage = page != -2 && (page < 0 || page == i);
+    roles[i] = flashOn[i] && onPage ? flashRole[i] : (uint8_t)CYD_FLASH_NONE;
+    levels[i] = cydLevelIndex(tracks[i].to, tracks[i].wa, tracks[i].ca);
+  }
+  const CydBracket b = cydBracketRole(roles, levels, feedCount);
+  switch (b.role) {
+    case CYD_FLASH_TEXT: return COL_TEXT;
+    case CYD_FLASH_OFF: return COL_BG;
+    case CYD_FLASH_LEVEL: return levelColor((uint8_t)b.level);
+    default: return COL_LINE;
+  }
 }
 
 // Footer: rule at H-25; `DEMO` on the left; one pip per screen in the centre (none for a single feed);
@@ -977,7 +1064,7 @@ void drawValueText(D &dev, int i, int right, int top, bool waiting, bool muted) 
   if (waiting) snprintf(value, sizeof(value), "--");
   else cydPctText(value, sizeof(value), shownValue(i, f.worst));
   dev.setTextDatum(TR_DATUM);
-  dev.setTextColor(waiting || muted ? COL_DIM : levelColor(shownLevel(i, f.lv)), COL_BG);
+  dev.setTextColor(waiting || muted ? COL_DIM : levelColor(digitLevel(i, f.lv)), COL_BG);
   dev.drawString(value, right, top, 2);
   DigitGeom &g = dgeom[i];
   g.kind = DIGITS_TEXT;
@@ -994,7 +1081,7 @@ int drawFeedDigits(D &dev, int i, int right, int top, int h2, int h3, bool waiti
   const FeedData &f = feeds[i];
   const int v = shownValue(i, f.worst), mc = shownCells(i, f.worst);
   const int h = cydDigitH(h2, h3, v, waiting, mc);
-  const int left = drawDigits(dev, right, top, h, v, waiting, muted ? COL_DIM : levelColor(shownLevel(i, f.lv)), mc);
+  const int left = drawDigits(dev, right, top, h, v, waiting, muted ? COL_DIM : levelColor(digitLevel(i, f.lv)), mc);
   DigitGeom &g = dgeom[i];
   g.kind = DIGITS_SEG;
   g.right = (int16_t)right, g.top = (int16_t)top, g.h2 = (uint8_t)h2, g.h3 = (uint8_t)h3;
@@ -1170,7 +1257,8 @@ template <typename D>
 void drawRosterScreen(D &dev) {
   dev.fillScreen(COL_BG);
   drawHeader(dev, clockStr, !linkUp);
-  drawBrackets(dev, COL_LINE);
+  drawnBracketCol = bracketInk();
+  drawBrackets(dev, drawnBracketCol);
   if (feedCount == 0) {
     const int mid = (CYD_CONTENT_TOP + cydContentBottom(scrH)) / 2;
     dev.setTextDatum(MC_DATUM);
@@ -1197,10 +1285,14 @@ void drawRosterScreen(D &dev) {
 // wa < 0 skips the ticks (cold start knows no thresholds). Every segment is painted, so a repaint clears old
 // ink. Square ends throughout (§3 buffer rule 6).
 // Dial segments [lo, hi) at `lit` lit marks (a step redraws only the flipped ones; a full draw all 30).
+// ink: the Day 8 flash, as drawBar (text: every lit segment `text`; off: drawn unlit).
 template <typename D>
-void drawDialSegs(D &dev, const CydDetail &d, int lit, int lo, int hi, bool quiet, uint16_t col) {
-  const uint16_t litCol = quiet ? COL_DIM : col;
-  const uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+void drawDialSegs(D &dev, const CydDetail &d, int lit, int lo, int hi, bool quiet, uint16_t col,
+                  uint8_t ink = CYD_FLASH_NONE) {
+  uint16_t litCol = quiet ? COL_DIM : col;
+  uint16_t needle = quiet ? COL_DIM : COL_TEXT;
+  if (!quiet && ink == CYD_FLASH_TEXT) litCol = COL_TEXT;
+  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_LINE;
   for (int i = lo; i < hi; i++) {
     const uint32_t a0 = segDialStartDeg(i);
     const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
@@ -1209,10 +1301,11 @@ void drawDialSegs(D &dev, const CydDetail &d, int lit, int lo, int hi, bool quie
 }
 
 template <typename D>
-void drawDial(D &dev, const CydDetail &d, float pct, bool waiting, uint16_t col, bool muted, int wa, int ca) {
+void drawDial(D &dev, const CydDetail &d, float pct, bool waiting, uint16_t col, bool muted, int wa, int ca,
+              uint8_t ink = CYD_FLASH_NONE) {
   const int lit = waiting ? 0 : cydLitAt(pct, SEG_DIAL_COUNT);  // a float during a tween
   const bool quiet = muted || waiting;
-  drawDialSegs(dev, d, lit, 0, SEG_DIAL_COUNT, quiet, col);
+  drawDialSegs(dev, d, lit, 0, SEG_DIAL_COUNT, quiet, col, ink);
   if (wa < 0) return;
   // Ticks sit outside the ring (r+2 to r+8), so nothing has to be repainted over them.
   const int marks[2] = {wa, ca};
@@ -1269,9 +1362,11 @@ void drawDetailScreen(D &dev, int idx) {
 
   dev.fillScreen(COL_BG);
   drawHeader(dev, clockStr, !linkUp);
-  drawBrackets(dev, COL_LINE);
+  drawnBracketCol = bracketInk();
+  drawBrackets(dev, drawnBracketCol);
   drawDetailName(dev, d, f.name, textInk());
-  drawDial(dev, d, shownPct(idx, pct), waiting, col, muted, f.wa, f.ca);
+  drawnDialInk = flashInk(idx, muted || waiting);
+  drawDial(dev, d, shownPct(idx, pct), waiting, col, muted, f.wa, f.ca, drawnDialInk);
   drawDetailDigits(dev, d, shownValue(idx, pct), waiting, col, shownCells(idx, pct));
   if (dw) {
     dev.setTextDatum(MC_DATUM);
@@ -1352,6 +1447,7 @@ void drawColdStart(D &dev) {
   const CydDetail d = cydDetail(landscape);
   dev.fillScreen(COL_BG);
   drawHeader(dev, clockStr, !linkUp);
+  drawnBracketCol = COL_LINE;
   drawBrackets(dev, COL_LINE);
   dev.setTextDatum(TL_DATUM);
   dev.setTextColor(COL_WARN, COL_BG);
@@ -1401,15 +1497,8 @@ bool stepSnapLogged = false;  // a step over CYD_STEP_SNAP_MS is logged once
 uint8_t lastStepKind = STEP_NONE;
 uint32_t lastStepUs = 0;
 uint32_t rectPushes = 0;  // dirty rects pushed since boot (a step compares before and after)
-
-// Day 8 hook: a tween ended with an up-crossing (the on-screen flash goes here). snapped = a forced commit
-// (animFinish before a sprite drop, OTA, link loss, quiet entry or a page change; the 700 ms deadline; a
-// slow step; a snapped retarget): no screen flash can run there, so Day 8 ignores those. Day 7 only blinks
-// the LED, which the caller does.
-void onTweenUpCrossing(int feedIdx, bool snapped) {
-  (void)feedIdx;
-  (void)snapped;
-}
+uint32_t fullPushes = 0;  // full sprite pushes since boot (the bench checks a charge's zero frame)
+uint32_t digitRedraws = 0;  // digit boxes redrawn by a step since boot (the bench checks roster digits hold)
 
 // The page on screen: -2 cold start (nothing animates), -1 the roster, else the detail page's feed index.
 int animPage() {
@@ -1419,14 +1508,59 @@ int animPage() {
   return -1;
 }
 
-void sampleAll(uint32_t now) {
-  for (int i = 0; i < feedCount; i++)
-    if (tracks[i].valid) samp[i] = cydSampleTrack(tracks[i], now);
+// Something can animate on the panel: a sprite, awake, and no overlay (reset countdown, OTA failure line).
+bool animLive() { return sprOk && !displayAsleep() && !resetCountdown && !otaFailShown; }
+
+// The up-crossing flash (§4, Day 8): a tween that ended with an up-crossing at a normal commit (snapped false)
+// flashes its feed's marks and the brackets, if the feed is on the page: the detail page's dial, or its roster
+// bar. Phases run from the tween's start (startMs), 450-690 ms, the LED's double blink beside it. A forced
+// commit (snapped: a finish or cancel, the 700 ms deadline, a slow step, a snapped retarget) never flashes, and
+// CYD_SNAP_FLASH 1 turns the flash off.
+void onTweenUpCrossing(int i, bool snapped, uint32_t startMs) {
+  if (i < 0 || i >= feedCount) return;
+  const int page = animPage();
+  const bool onPage = page != -2 && (page < 0 || page == i);
+  if (!cydFlashEligible(snapped, CYD_SNAP_FLASH != 0, animLive(), onPage, marksMuted(feedState(feeds[i])))) return;
+  flashOn[i] = true;
+  flashT0[i] = startMs;
 }
 
+void sampleAll(uint32_t now) {
+  for (int i = 0; i < feedCount; i++) {
+    if (tracks[i].valid) samp[i] = cydSampleTrack(tracks[i], now);
+    flashRole[i] = flashOn[i] ? cydFlashRoleAt(now, flashT0[i]) : CYD_FLASH_NONE;
+    // Past 690 ms the flash is over; this sample (role none) is the frame that restores the marks.
+    if (flashOn[i] && cydFlashPhase((int32_t)(now - flashT0[i])) > 3) flashOn[i] = false;
+  }
+}
+
+// The three predicates (Day 8 item 1; cyd_motion.h holds the per-track rules):
+//   needs stepping  a moving track, pending ones included (the loop wakes when a demo tween's start comes);
+//   busy            a started, moving track: rule 3's poll deferral and the 50 ms snap apply to these only;
+//   finishes        animFinish commits started tracks (and charges); animCancel commits pending ones too.
 bool anyMoving() {
   for (int i = 0; i < feedCount; i++)
-    if (tracks[i].valid && tracks[i].moving) return true;
+    if (cydTrackNeedsStep(tracks[i])) return true;
+  return false;
+}
+// A charge row waiting for its stagger counts as busy (Day 8 fix 4): its zero frame is on screen, so a due poll
+// waits for the charge (up to the cap) instead of snapping rows that have not moved yet.
+bool anyBusy(uint32_t now) {
+  for (int i = 0; i < feedCount; i++)
+    if (cydTrackBusy(tracks[i], now, chargeKind[i] != CHARGE_NONE)) return true;
+  return false;
+}
+bool flashBusy() {
+  for (int i = 0; i < feedCount; i++)
+    if (flashOn[i]) return true;
+  return false;
+}
+// A flash phase changed since the last sample: step on this pass, so each phase lands on its 60 ms edge.
+bool flashDue(uint32_t now) {
+  for (int i = 0; i < feedCount; i++)
+    if (flashOn[i] && (cydFlashRoleAt(now, flashT0[i]) != flashRole[i] ||
+                       cydFlashPhase((int32_t)(now - flashT0[i])) > 3))
+      return true;
   return false;
 }
 
@@ -1438,21 +1572,43 @@ bool anyDue(uint32_t now) {
   return false;
 }
 
-// A tween is on screen: the step loop runs and a due poll waits (rule 3). Nothing animates without the
-// sprite, asleep, or under the reset countdown, so then nothing is busy.
-bool animBusy() { return sprOk && !displayAsleep() && !resetCountdown && anyMoving(); }
+// Busy: a started tween, a charge (pending stagger rows included) or a flash is on screen, so a due poll waits
+// (rule 3). Nothing animates without the sprite, asleep, or under an overlay, so then nothing is busy. A pending
+// demo tween is not busy: the poll grid never lands inside one, and a poll that did would keep it (animFinish).
+bool animBusy() { return animLive() && (anyBusy(millis()) || flashBusy()); }
+// The sampler runs: anything moving (pending included) or flashing.
+bool animNeedsStep() { return animLive() && (anyMoving() || flashBusy()); }
+// The loop's gate: every CYD_STEP_MS, and on any pass where a track commits, passes its deadline, or a flash
+// phase turns.
+bool animGate(uint32_t now) {
+  return animNeedsStep() && (now - lastStepMs >= CYD_STEP_MS || anyDue(now) || flashDue(now));
+}
 
-// Commit every moving track (a forced commit); an up-crossing bumps the LED blink counter and raises the
-// Day 8 hook as snapped.
-bool commitAll() {
+// Commit the tracks that finish (cydTrackFinishes): with cancel every moving one, else the started ones; a
+// page-entry charge always lands. An up-crossing bumps the LED blink counter and raises the hook as snapped.
+bool commitTracks(bool cancel, uint32_t now) {
   bool any = false;
   for (int i = 0; i < MAX_FEEDS; i++) {
-    if (!tracks[i].valid || !tracks[i].moving) continue;
+    if (!cydTrackFinishes(tracks[i], now, cancel || chargeKind[i] != CHARGE_NONE)) continue;
     any = true;
+    chargeKind[i] = CHARGE_NONE;
+    const uint32_t start = tracks[i].startMs;  // read before the commit zeroes it (a forced commit never flashes)
     if (cydCommitTrack(tracks[i])) {
       ledBlink();
-      onTweenUpCrossing(i, true);
+      onTweenUpCrossing(i, true, start);
     }
+  }
+  return any;
+}
+bool commitAll() { return commitTracks(true, millis()); }
+
+// End every flash at once (a finish or cancel): the caller's render restores the marks and brackets.
+bool endFlashes() {
+  bool any = false;
+  for (int i = 0; i < MAX_FEEDS; i++) {
+    any = any || flashOn[i];
+    flashOn[i] = false;
+    flashRole[i] = CYD_FLASH_NONE;
   }
   return any;
 }
@@ -1540,13 +1696,13 @@ uint32_t labelSig() {
 uint32_t markSig() {
   uint32_t h = 2166136261u;
   for (int b = 0; b < nBars; b++) {
-    const int32_t v[4] = {barGeoms[b].feed, barGeoms[b].win, barGeoms[b].lit, barGeoms[b].lv};
+    const int32_t v[5] = {barGeoms[b].feed, barGeoms[b].win, barGeoms[b].lit, barGeoms[b].lv, barGeoms[b].ink};
     h = cydFnv(h, v, sizeof(v));
   }
   for (int i = 0; i < feedCount; i++) {
     const DigitGeom &g = dgeom[i];
     if (g.kind == DIGITS_NONE) continue;
-    const int32_t v[4] = {i, shownValue(i, g.rest), shownCells(i, g.rest), shownLevel(i, g.restLv)};
+    const int32_t v[4] = {i, shownValue(i, g.rest), shownCells(i, g.rest), digitLevel(i, g.restLv)};
     h = cydFnv(h, v, sizeof(v));
   }
   const int ap = animPage();
@@ -1554,10 +1710,12 @@ uint32_t markSig() {
     const FeedData &f = feeds[ap];
     const WinData *dw = dialWin(f);
     const int pct = dw ? dw->pct : 0;
-    const int32_t v[4] = {dw ? cydLitAt(shownPct(ap, pct), SEG_DIAL_COUNT) : 0, shownLevel(ap, dw ? dw->lv : f.lv),
-                          shownValue(ap, pct), shownCells(ap, pct)};
+    const int32_t v[5] = {dw ? cydLitAt(shownPct(ap, pct), SEG_DIAL_COUNT) : 0, shownLevel(ap, dw ? dw->lv : f.lv),
+                          shownValue(ap, pct), shownCells(ap, pct), drawnDialInk};
     h = cydFnv(h, v, sizeof(v));
   }
+  const int32_t bc = ap == -2 ? COL_LINE : drawnBracketCol;  // the flash's bracket colour (Day 8)
+  h = cydFnv(h, &bc, sizeof(bc));
   return h;
 }
 
@@ -1581,10 +1739,13 @@ void paintClock() {
 
 // Render the current page at the current sample. With the sprite it always lands in the sprite; it is pushed
 // in full unless rebuildOnly and the panel already shows that frame (layout, labels and marks all match):
-// rule 1's rebuild without a push, for a tween's start frame and for a sprite reallocated after a poll.
-void renderCurrent(bool rebuildOnly = false) {
+// rule 1's rebuild without a push, for a tween's start frame and for a sprite reallocated after a poll. now is
+// the sample time: a poll passes retargetAll's own `now`, so the start frame is the retarget's frame (Fable
+// carry-forward 7). A full render replaces any OTA failure line.
+void renderAt(bool rebuildOnly, uint32_t now) {
   if (!sprOk) commitAll();  // rule 1: without the sprite, render direct and nothing animates
-  sampleAll(millis());
+  sampleAll(now);
+  otaFailShown = false;
   if (sprOk) {
     renderScreen(spr);
     sprFrame = true;
@@ -1592,10 +1753,12 @@ void renderCurrent(bool rebuildOnly = false) {
     const uint32_t fs = frameSig(), ls = labelSig(), ms = markSig();
     if (rebuildOnly && pushedValid && fs == pushedSig && ls == pushedLabelSig && ms == pushedMarkSig) {
       linkFrameShown = !linkUp;
+      panelCurrent = true;
       paintClock();  // the panel's clock patch is the only part that moves on its own
       return;
     }
     spr.pushSprite(0, 0);
+    fullPushes++;
     pushedSig = fs;
     pushedLabelSig = ls;
     pushedMarkSig = ms;
@@ -1605,17 +1768,19 @@ void renderCurrent(bool rebuildOnly = false) {
     pushedValid = false;
     for (int i = 0; i < feedCount; i++) drawn[i] = samp[i];
   }
+  panelCurrent = true;
   linkFrameShown = !linkUp;
   strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
 }
+void renderCurrent(bool rebuildOnly = false) { renderAt(rebuildOnly, millis()); }
 
 // A failed poll. The current page re-renders muted (or cold start, without a last good payload), pushed once
 // per transition rather than on every failed poll; cold start also re-pushes when its printed reason changes.
 // In quiet hours nothing is pushed: the BOOT wake renders it. Under the reset countdown nothing is drawn over
 // the overlay; releasing or cancelling it repaints.
 void showLinkDown(const char *msg) {
-  animFinish(false);  // rule 2: the tween lands; the render below is the one full push (fix 12)
+  animCancel(false);  // rule 2: the tween lands, pending ones too; the render below is the one full push (fix 12)
   const bool wasUp = linkUp;
   const bool reasonChanged = strcmp(msg, linkDownMsg) != 0;
   linkUp = false;
@@ -1647,6 +1812,15 @@ void repaint() {
   renderCurrent();
 }
 
+// A tap or BOOT while the OTA failure line shows dismisses it and repaints the usage frame (Day 8 fix 15), as
+// its 3 s timeout does; the page change, if any, follows in enterScreen.
+void dismissOtaFail() {
+  if (!otaFailShown) return;
+  otaFailShown = false;
+  lastFrameSig = "";
+  if (!displayAsleep() && !resetCountdown) repaint();
+}
+
 // A quiet-hours wake: one static render, then the ramp up to BL_LOW (frame first, so the pre-quiet frame never
 // shows). The panel stays static for the 30 s: no auto-rotate; polls and the clock still update it.
 void startWake() {
@@ -1658,23 +1832,33 @@ void startWake() {
 
 // ---- §4 tween: retarget, step, finish -------------------------------------------------
 
-// Snap every moving track to its target; with push (and a panel to push to), one full render (rule 2:
-// before dropSprite, OTA, link loss, quiet entry and a page change). Without push the caller's own full
-// render follows.
-void animFinish(bool push) {
-  if (!commitAll()) return;
-  sampleAll(millis());
+// Rule 2: land the motion, end every flash, and with push (and a panel to push to) render once in full. Without
+// push the caller's own full render follows. Two strengths (Day 8 item 1):
+//   animFinish  routine: started tracks and charges commit; a pending demo tween survives (the poll that made
+//               it, a sprite drop inside a fetch, an orientation flip, the deadline and slow-step snaps);
+//   animCancel  everything commits, pending tracks snap to their targets: a page change (tap, BOOT,
+//               auto-rotate, the pin), link loss, quiet entry, the reset countdown, OTA and a web update.
+void animLand(bool cancel, bool push) {
+  const uint32_t now = millis();
+  const bool committed = commitTracks(cancel, now);
+  const bool flashed = endFlashes();
+  if (!committed && !flashed) return;
+  sampleAll(now);
   if (push && sprOk && !displayAsleep() && !resetCountdown && !otaActive) renderCurrent();
-  else pushedValid = false;  // the panel still shows a mid-tween frame; the next render is a full one
+  else panelDirty();  // the panel still shows a mid-tween frame; the next render is a full one
 }
+void animFinish(bool push) { animLand(false, push); }
+void animCancel(bool push) { animLand(true, push); }
 
 // New readings: each feed's dial window retargets its track (matched by key, so a reordered roster keeps
 // its tweens), and the feed's other windows ride the same track (fix 7). relink snaps without an LED blink;
 // snap (no sprite, asleep, quiet hours, the reset countdown) and the page's snap switch snap, but an
-// up-crossing on the same key still blinks the LED (fix 3). startAtMs is the Day 8 demo start (pass now).
+// up-crossing on the same key still blinks the LED (fix 3). startAtMs is the tween's start: now, or the demo
+// clock's do + 8000k + 1000 (a pending tween, which a retarget to the same target keeps as it is).
 void retargetAll(uint32_t now, bool relink, bool snap, uint32_t startAtMs) {
   CydTrack old[MAX_FEEDS];
   memcpy(old, tracks, sizeof(old));
+  for (int i = 0; i < MAX_FEEDS; i++) chargeKind[i] = CHARGE_NONE;  // slots may move: a charge never carries over
   const bool pageSnap = animPage() == -1 ? CYD_SNAP_ROSTER : CYD_SNAP_DIAL;
   const bool snapIt = relink || snap || pageSnap;
   for (int i = 0; i < MAX_FEEDS; i++) {
@@ -1693,7 +1877,7 @@ void retargetAll(uint32_t now, bool relink, bool snap, uint32_t startAtMs) {
     const float to = (float)dw->pct;
     if (snapIt && !relink && cydSnapUpCrossing(prev, key, to, f.wa, f.ca, now, muted)) {
       ledBlink();
-      onTweenUpCrossing(i, true);
+      onTweenUpCrossing(i, true, now);
     }
     const CydTrack t = cydRetarget(prev, key, to, f.wa, f.ca, now, snapIt, muted, startAtMs);
     const int n = f.nWins < 3 ? f.nWins : 3;
@@ -1708,21 +1892,63 @@ void retargetAll(uint32_t now, bool relink, bool snap, uint32_t startAtMs) {
   sampleAll(now);
 }
 
-// Day 8 entry point (roster charge): tween feed i's dial from `from` up to its current target, starting at
-// startAtMs. A moving track commits first, so its up-crossing still blinks (fix 19). Not called on Day 7.
-void animChargeFeed(int i, float from, uint32_t startAtMs) {
-  if (i < 0 || i >= feedCount || !tracks[i].valid || from == tracks[i].to) return;
-  CydTrack &t = tracks[i];
-  if (t.moving && cydCommitTrack(t)) {
+// Page-entry charge (§4): tween feed i from 0 up to its target, starting at startAtMs. kind CHARGE_DETAIL moves
+// the dial and digits; CHARGE_BARS moves every bar of the feed and holds its digits at their value. A moving
+// track commits first, so its up-crossing still blinks (fix 19); a charge itself never flashes. A muted feed
+// (stale, tracked, link lost) is not charged: its dim marks would read as live motion. Returns whether it charges.
+bool animChargeFeed(int i, uint8_t kind, uint32_t startAtMs) {
+  if (i < 0 || i >= feedCount || !tracks[i].valid || marksMuted(feedState(feeds[i]))) return false;
+  bool charged = false;
+  if (cydChargeTrack(tracks[i], 0.0f, startAtMs, &charged)) {
     ledBlink();
-    onTweenUpCrossing(i, true);
+    onTweenUpCrossing(i, true, startAtMs);
   }
-  cydRestWindows(t);  // a charge moves the dial window only; the others rest at their targets
-  t.moving = true;
-  t.from = from;
-  t.startMs = startAtMs;
-  t.base = cydLevelIndex(from, t.wa, t.ca);
-  t.flash = false;  // a charge is an entry animation, not an up-crossing
+  if (!charged) return false;
+  if (kind == CHARGE_BARS) cydChargeWindows(tracks[i]);
+  chargeKind[i] = kind;
+  return true;
+}
+
+// Page entry (§4): the zero frame is pushed in full, then the page charges over 450 ms: a detail page's dial
+// and digits, or the roster's bars, each visual row 30 ms after the one above (cydChargeRow: the landscape 5-8
+// roster staggers by i / 2). cydEntryChargeOn decides whether this page charges at all: CYD_ROSTER_CHARGE 0, a
+// sampler slower than 33 ms or CYD_SNAP_ROSTER makes roster entry static; CYD_SNAP_DIAL makes detail entry (and
+// the boot detail self-test) static. Nothing charges without a live panel, on a lost link, in quiet hours or on
+// cold start. Without a charge this is one plain full render, with no zero frame. The caller has cancelled any
+// motion (animCancel) or knows nothing moves. Returns whether a charge runs; lastStepMs is then its start.
+bool pageEnterRender(uint32_t now) {
+  const int page = animPage();
+  bool any = false;
+  if (animLive() && linkUp && !quietHours && page != -2 &&
+      cydEntryChargeOn(page == -1, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER)) {
+    if (page >= 0) {
+      any = animChargeFeed(page, CHARGE_DETAIL, now);
+    } else {
+      for (int i = 0; i < feedCount; i++)
+        any = animChargeFeed(i, CHARGE_BARS, now + cydChargeRowStart(cydChargeRow(i, landscape, feedCount))) || any;
+    }
+  }
+  renderAt(false, now);  // the zero frame: every charging mark at 0, the rest of the page as it stands
+  if (!any) return false;
+  // A full push is ~46 ms of SPI: the charge's 450 ms run from when the zero frame is up, not from before it.
+  const uint32_t t = millis();
+  for (int i = 0; i < feedCount; i++) {
+    if (chargeKind[i] == CHARGE_DETAIL) tracks[i].startMs = t;
+    else if (chargeKind[i] == CHARGE_BARS) tracks[i].startMs = t + cydChargeRowStart(cydChargeRow(i, landscape, feedCount));
+  }
+  lastStepMs = t;
+  return true;
+}
+
+// A page change (tap, BOOT, auto-rotate, the pin, a payload that moved the page): motion is cancelled (a pending
+// demo tween snaps to its target), and the new page enters with its charge. An OTA failure line is dismissed
+// first, so the entry is live (Day 8 fix 15).
+void enterScreen(int next) {
+  otaFailShown = false;
+  animCancel(false);
+  screen = next;
+  makeSprite();
+  pageEnterRender(millis());
 }
 
 // One dirty rect from the sprite, clipped to the panel and clear of the clock patch.
@@ -1741,14 +1967,32 @@ void stepBars() {
     if (g.waiting || !tracks[g.feed].valid) continue;
     const int lit = cydLitAt(barShown(g), SEG_BAR_CELLS);
     const uint8_t lv = barLevel(g);
+    const uint8_t ink = barInk(g);
     int lo, hi;
-    if (cydFlipRange(g.lit, lit, lv != g.lv, &lo, &hi)) {
+    // A flash phase recolours every lit mark, as a level change does.
+    if (cydFlipRange(g.lit, lit, lv != g.lv || ink != g.ink, &lo, &hi)) {
       drawBarGeom(spr, g);
       pushRect(cydBarCellsBox(g.x, g.y, g.h, segBarCell(g.w), lo, hi));
     }
     g.lit = (int8_t)lit;
     g.lv = lv;
+    g.ink = ink;
   }
+}
+
+// The four L-bracket corners (8x8 each), pushed when a flash phase changes their colour. They sit below the
+// header rule, clear of the clock patch.
+void stepBrackets() {
+  const uint16_t bc = bracketInk();
+  if (bc == drawnBracketCol) return;
+  drawBrackets(spr, bc);
+  const int16_t a = CYD_BRACKET_ARM, top = CYD_CONTENT_TOP, bot = (int16_t)cydContentBottom(scrH);
+  const int16_t r = (int16_t)(scrW - a);
+  pushRect({0, top, a, a});
+  pushRect({r, top, a, a});
+  pushRect({0, (int16_t)(bot - a), a, a});
+  pushRect({r, (int16_t)(bot - a), a, a});
+  drawnBracketCol = bc;
 }
 
 // Roster step: no page render. Dirty bars as above; each digit box whose integer, reserved cells or level
@@ -1764,6 +2008,7 @@ void stepRoster() {
     if (!cydDigitsChanged(a, b) && la == lb) continue;
     const uint16_t col = g.muted ? COL_DIM : levelColor(lb);
     CydRect box;
+    digitRedraws++;
     if (g.kind == DIGITS_SEG) {
       const int h = cydDigitH(g.h2, g.h3, b.value, false, b.minCells);
       const int w = cydDigitGroupW(h, b.value, false, b.minCells);
@@ -1806,17 +2051,20 @@ void stepDetail(int idx) {
   const uint16_t col = muted ? COL_DIM : levelColor(lb);
   const int litA = waiting ? 0 : cydLitAt(a.shown, SEG_DIAL_COUNT);
   const int litB = waiting ? 0 : cydLitAt(b.shown, SEG_DIAL_COUNT);
+  const uint8_t ink = flashInk(idx, muted || waiting);
   int lo, hi;
-  if (cydFlipRange(litA, litB, la != lb, &lo, &hi)) {
-    drawDialSegs(spr, d, litB, lo, hi, muted || waiting, col);
+  if (cydFlipRange(litA, litB, la != lb || ink != drawnDialInk, &lo, &hi)) {
+    drawDialSegs(spr, d, litB, lo, hi, muted || waiting, col, ink);
     pushRect(cydDialSegBox(d.cx, d.cy, d.r, d.ir, lo, hi));
   }
+  drawnDialInk = ink;
   if (digitsTracked(idx, pct) && (cydDigitsChanged(a, b) || la != lb)) {
     const CydRect box = cydRectUnion(cydDetailDigitBox(d, a.value, waiting, a.minCells),
                                      cydDetailDigitBox(d, b.value, waiting, b.minCells));
     spr.fillRect(box.x, box.y, box.w, box.h, COL_BG);
     drawDetailDigits(spr, d, b.value, waiting, col, b.minCells);
     pushRect(box);
+    digitRedraws++;
   }
 }
 
@@ -1833,32 +2081,47 @@ void animStep(uint32_t now) {
   for (int i = 0; i < feedCount; i++)
     if (tracks[i].valid && cydTrackOverdue(tracks[i], now)) overdue = true;
   if (page == -2) {
-    animFinish(false);  // cold start: nothing animates
+    animCancel(false);  // cold start: nothing animates
   } else if (overdue) {
     Serial.println("tween: past the 700 ms deadline, snapped");
     animFinish(true);
     kind = STEP_SNAP;
   } else {
+    // A roster charge row that commits keeps CHARGE_BARS until this step has drawn it (Day 8 fix 5): its digits
+    // were drawn at their value in the zero frame, and clearing it first would make stepRoster see the last
+    // mid-charge sample against the target and erase and push every committed row's digit box.
+    uint32_t barsLanded = 0;
     for (int i = 0; i < feedCount; i++) {
-      if (tracks[i].valid && cydTrackDue(tracks[i], now) && cydCommitTrack(tracks[i])) {
-        ledBlink();
-        onTweenUpCrossing(i, false);
+      if (!tracks[i].valid || !cydTrackDue(tracks[i], now)) continue;
+      const uint32_t start = tracks[i].startMs;  // the flash is timed from the tween's start
+      if (chargeKind[i] == CHARGE_BARS) barsLanded |= 1u << i;
+      else chargeKind[i] = CHARGE_NONE;
+      if (cydCommitTrack(tracks[i])) {
+        ledBlink();  // the LED's double blink starts at this commit; the screen flash's phase 0 is now too
+        onTweenUpCrossing(i, false, start);
       }
     }
     sampleAll(now);
     if (!pushedValid || !sprFrame || frameSig() != pushedSig) {
-      renderCurrent();  // rule 5: the layout changed (or the panel holds no sprite frame): one full push
+      for (int i = 0; i < feedCount; i++)
+        if (barsLanded & (1u << i)) chargeKind[i] = CHARGE_NONE;  // a full render redraws every digit anyway
+      renderAt(false, now);  // rule 5: the layout changed (or the panel holds no sprite frame): one full push
       kind = STEP_FULL;
     } else {
       if (page == -1) stepRoster();
       else stepDetail(page);
+      stepBrackets();
       for (int i = 0; i < feedCount; i++) drawn[i] = samp[i];
+      for (int i = 0; i < feedCount; i++)
+        if (barsLanded & (1u << i)) chargeKind[i] = CHARGE_NONE;  // drawn, so the mark signature sees it at rest
       pushedMarkSig = markSig();
+      panelCurrent = true;
       kind = rectPushes != pushes0 ? STEP_RECTS : STEP_NONE;
     }
   }
   uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
-  if (stepSnapEnabled && kind != STEP_FULL && kind != STEP_SNAP && us > CYD_STEP_SNAP_MS * 1000u && anyMoving()) {
+  if (stepSnapEnabled && kind != STEP_FULL && kind != STEP_SNAP && us > CYD_STEP_SNAP_MS * 1000u &&
+      (anyBusy(now) || flashBusy())) {
     if (!stepSnapLogged) {
       stepSnapLogged = true;
       Serial.printf("tween: a step took %lu us (> %u ms), snapped\n", (unsigned long)us, CYD_STEP_SNAP_MS);
@@ -1906,7 +2169,7 @@ void factoryReset() {
   prefs.end();
   Serial.println("factory reset: nvs wiped, rebooting into portal");
   ledSetMode(CYD_LED_OFF, false);
-  pushedValid = false;
+  panelDirty();
   tft.fillScreen(COL_BG);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(COL_CRIT, COL_BG);
@@ -1916,7 +2179,7 @@ void factoryReset() {
 }
 
 void drawResetCountdown(int secsLeft) {
-  pushedValid = false;  // drawn straight to the panel, over the last sprite frame
+  panelDirty();  // drawn straight to the panel, over the last sprite frame
   int bx = scrW / 2 - 100, by = scrH / 2 - 40;
   tft.fillRect(bx, by, 200, 80, COL_PANEL);
   tft.drawRect(bx, by, 200, 80, COL_CRIT);
@@ -2150,10 +2413,12 @@ void startPortal(const char *note, bool retrySaved) {
 // ---- OTA --------------------------------------------------------------------
 
 // An OTA that failed after it took the panel (ArduinoOTA, or a web update that started its transfer): one
-// FONT2 `warn` line, OTA FAILED and a short reason, for about 3 s; the caller then restores the usage frame.
-// It never calls showLinkDown: a failed transfer says nothing about the link.
+// FONT2 `warn` line, OTA FAILED and a short reason. It no longer blocks (Fable carry-forward 5): the line is
+// a timed overlay, and the loop restores the usage frame after OTA_FAIL_SHOW_MS (a tap or BOOT press restores
+// it sooner, as any full render does). While it shows, nothing steps, rotates, paints the clock or polls. It
+// never calls showLinkDown: a failed transfer says nothing about the link.
 void showOtaFailed(const char *reason) {
-  pushedValid = false;  // drawn straight to the panel
+  panelDirty();  // drawn straight to the panel
   char line[40];
   snprintf(line, sizeof(line), "OTA FAILED %s", reason);
   const int y = scrH / 2 + 35;
@@ -2162,7 +2427,8 @@ void showOtaFailed(const char *reason) {
   tft.setTextColor(COL_WARN, COL_BG);
   drawFitted(tft, line, scrW / 2, y, scrW - 2 * CYD_EDGE, 2);
   Serial.printf("ota failed: %s\n", reason);
-  delay(3000);
+  otaFailShown = true;
+  otaFailAt = millis();
 }
 
 void setupOta() {
@@ -2178,11 +2444,12 @@ void setupOta() {
   }
   ArduinoOTA.setPassword(pw);
   ArduinoOTA.onStart([]() {
-    animFinish(false);  // rule 2: the tween lands; the OTA screen below overdraws the panel at once (fix 12)
+    animCancel(false);  // rule 2: the tween lands; the OTA screen below overdraws the panel at once (fix 12)
     otaActive = true;
     ledSetMode(CYD_LED_OTA, quietHours);  // quiet hours keep the LED dark through OTA too (fix 4)
     linkFrameShown = false;  // the OTA screen replaces any link-lost frame, so a failed OTA must push one again
     dropSprite();
+    panelDirty();
     tft.fillScreen(COL_BG);
     drawHeader(tft, "--:--:--");
     tft.setTextDatum(MC_DATUM);
@@ -2212,14 +2479,16 @@ void setupOta() {
                          : err == OTA_RECEIVE_ERROR ? "receive"
                          : err == OTA_END_ERROR     ? "end"
                                                     : "ota";
-    snprintf(fwResult, sizeof(fwResult), "err:ota-%s", reason);  // reported on the next poll, as the web path does
-    if (!took) return;  // refused before the OTA screen (as the web path): reported, nothing drawn or restored
-    showOtaFailed(reason);  // fix 16: the failure is visible for ~3 s, then the restored frame
-    // C.4: a failed transfer says nothing about the link. Restore the usage LED and repaint the page as it
-    // was (muted only if the link was already down); the next poll judges the link.
+    // Reported on the next poll (Fable carry-forward 5): only a transfer that took the panel, and never over a
+    // result not yet delivered (a web update's, or the boot check's), except an older ArduinoOTA one. A refusal
+    // before onStart (a wrong password from anywhere on the LAN) sets nothing.
+    if (cydOtaErrorWritesResult(took, fwResult)) snprintf(fwResult, sizeof(fwResult), "err:ota-%s", reason);
+    if (!took) return;  // refused before the OTA screen (as the web path): nothing drawn or restored
+    showOtaFailed(reason);  // fix 16: the failure shows for ~3 s; the loop then restores the frame
+    // C.4: a failed transfer says nothing about the link. Restore the usage LED now; the loop repaints the page
+    // as it was (muted only if the link was already down) when the line has shown; the next poll judges the link.
     applyStatusLed();
     lastFrameSig = "";  // full repaint on the next poll
-    repaint();
   });
   ArduinoOTA.begin();
   otaReady = true;
@@ -2531,7 +2800,7 @@ void runWebUpdate() {
     fail = "err:too-big";
   } else {
     Serial.printf("web update: v%s, %lu bytes\n", fwOffer.ver, (unsigned long)fwOffer.size);
-    animFinish(true);  // rule 2
+    animCancel(true);  // rule 2: everything lands, pending tweens too, before the sprite goes
     otaActive = true;  // keeps ArduinoOTA and repaints out of the way
     ledSetMode(CYD_LED_OTA, quietHours);  // quiet hours keep the LED dark (fix 4)
     dropSprite();      // TLS + flash buffers need the heap
@@ -2556,9 +2825,13 @@ void runWebUpdate() {
   fwFailedAt = millis();
   Serial.printf("web update refused/failed: %s\n", fail);
   applyStatusLed();
-  if (took) showOtaFailed(strncmp(fail, "err:", 4) == 0 ? fail + 4 : fail);  // fix 16
   makeSprite();
   lastFrameSig = "";  // full repaint on the next poll
+  if (took) {
+    // fix 16: the line shows for ~3 s without blocking; the loop then repaints the page (carry-forward 5).
+    showOtaFailed(strncmp(fail, "err:", 4) == 0 ? fail + 4 : fail);
+    return;
+  }
   repaint();
 }
 
@@ -2659,8 +2932,16 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   }
   const int64_t epochMs = doc["e"] | (int64_t)0;
   if (epochMs > 0) noteServerClock(epochMs, getEndMs);
+  lastPayloadE = epochMs > 0 ? epochMs : 0;
   const int64_t origin = doc["do"] | (int64_t)0;
-  demoOriginMs = origin > 0 ? origin : 0;
+  const int64_t nextOrigin = origin > 0 ? origin : 0;
+  if (nextOrigin != demoOriginMs) {
+    // A new take, or the showreel ended (Day 8 fix 1): no override, grid slot or armed poll carries over.
+    demoOriginMs = nextOrigin;
+    pinPark = cydPinParkNone();
+    demoLastSlot = 0;
+    demoPollArmed = false;
+  }
   doc.remove("t");
   doc.remove("e");
   doc.remove("do");
@@ -2681,14 +2962,32 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   return FETCH_NEW;
 }
 
+// Whether the showreel pin may hold the page (rule 7): the demo clock, a roster to leave, and nothing over or
+// instead of the page (quiet hours, the reset countdown, an OTA failure line, a dark panel).
+bool pinAllowed() {
+  return demoClock() && cydRosterShown(feedCount) && feedCount > 0 && !quietHours && !resetCountdown && !otaFailShown &&
+         !displayAsleep();
+}
+
 bool fetchDevice() {
-  // Rule 2: a running tween lands (snap + full push) before the sprite goes.
+  // Rule 2: a running tween lands (snap + full push) before the sprite goes. A routine finish: a pending demo
+  // tween keeps its start (the poll grid never lands inside one; Day 8 item 1). At the 700 ms poll cap this
+  // commits a started tween, so the next tween eases from the committed target: §4's one exception to "an
+  // interrupting poll tweens on from shown". A tween is 450 ms, so a capped poll only ever lands in a flash
+  // or charge tail, after the reading's own tween has committed (Day 8 fix 12).
   animFinish(true);
+  // The logical page before the payload (Day 8 fix 9): a payload that moves it (the selected feed gone, the
+  // roster shrunk to one feed) is a page entry, followed by feed id across reorders.
+  const int pageWas = animPage();
+  char pageWasId[sizeof(feeds[0].id)] = "";
+  if (pageWas >= 0 && pageWas < feedCount) strlcpy(pageWasId, feeds[pageWas].id, sizeof(pageWasId));
   // The full-frame sprite is freed around the poll on purpose: TLS alone wants
   // ~45KB of heap, and even plain HTTP needs room for the TCP buffers. The panel keeps its frame (nothing
   // draws on it during the fetch unless the orientation flips), so a rebuilt sprite need not be pushed.
   const bool panelKept = pushedValid;
-  const bool panelStale = sprOk && !pushedValid;  // a sprite, but the panel shows something older than it
+  // The panel shows something other than the current page's last render (an overlay or a mid-tween frame),
+  // with or without a sprite before the fetch (Fable carry-forward 6).
+  const bool panelStale = !panelCurrent;
   const bool landWas = landscape;
   dropSprite();
   FetchResult r;
@@ -2718,7 +3017,9 @@ bool fetchDevice() {
   if (r == FETCH_SAME) {
     // Rule 1: the fresh sprite is rebuilt from the samples, not pushed (fix 11). Without a sprite a render
     // goes straight to the panel, which already shows this frame: draw nothing (as Day 6) unless it was stale.
-    if (paint && (sprOk || panelStale)) renderCurrent(true);
+    // A pending demo tween with no sprite back (Day 8 fix 10): nothing can step it, so renderAt commits it
+    // (commitAll without a sprite) and draws the target straight to the panel, once; it never stays on the old value.
+    if (paint && (sprOk || panelStale || anyMoving())) renderCurrent(true);
     applyStatusLed();
     applyBacklight();
     return true;
@@ -2726,10 +3027,34 @@ bool fetchDevice() {
   // A changed frame: the tracks retarget, then the tween's start frame (the old marks with the new labels) is
   // rendered into the sprite and pushed only if a label or the layout changed (fix 11); the step loop
   // animates from there. Relink, no sprite, asleep, quiet hours (a wake is static, fix 4) and the countdown
-  // snap.
+  // snap. In the showreel the tween starts at do + 8000k + 1000 on the server clock (k from the payload's `e`),
+  // or at once if the poll landed later; the phone starts its tween on the same instant (§4 demo clock).
   const uint32_t now = millis();
-  retargetAll(now, relink, !sprOk || displayAsleep() || quietHours || resetCountdown, now);
-  if (paint) renderCurrent(true);
+  uint32_t startAt = now;
+  if (demoClock()) {
+    const int64_t sn = serverNowMs();
+    startAt = now + cydDemoStartDelay(cydDemoTweenStart(lastPayloadE > 0 ? lastPayloadE : sn, demoOriginMs), sn);
+  }
+  // Booting inside the pin window (Day 8 fix 3): the self-test enters the pinned detail page itself, rather than
+  // charging the roster for the loop to cancel at once.
+  if (bootSelfTest && haveGood && pinAllowed() &&
+      cydPinActive(serverNowMs(), demoOriginMs, pinPark,
+                   cydHoldActive(manualHold, millis(), manualHoldStart, MANUAL_HOLD_MS))) {
+    screen = pageCount;
+    pinActive = true;
+  }
+  const int pageNow = animPage();
+  const bool moved = cydPageMoved(pageWas, pageWasId, pageNow, pageNow >= 0 && pageNow < feedCount ? feeds[pageNow].id : "");
+  retargetAll(now, relink, !sprOk || displayAsleep() || quietHours || resetCountdown, startAt);
+  if (paint && ((bootSelfTest && haveGood) || moved)) {
+    bootSelfTest = false;
+    if (moved) animCancel(false);  // a page change cancels (rule 2), as enterScreen does
+    pageEnterRender(now);  // §4 self-test, or a payload-driven page entry: the zero frame, then the charge
+  } else if (paint) {
+    renderAt(true, now);  // the retarget's own `now` (carry-forward 7)
+  } else {
+    panelDirty();  // nothing painted (asleep, the countdown): the model changed under the panel (Day 8 fix 16)
+  }
   applyStatusLed();
   applyBacklight();  // after the frame (fix 4): quiet exit lights the new frame, never the old one
   return true;
@@ -2739,10 +3064,23 @@ bool fetchDevice() {
 // link lost the pages still turn, muted (cold start has no pages to turn).
 void nextScreen() {
   const int next = cydNextScreen(screen, feedCount);
-  if (next == screen) return;
-  animFinish(false);  // rule 2: the tween lands; the repaint below is the full push
-  screen = next;
-  repaint();
+  if (next == screen) {
+    dismissOtaFail();  // a press on a single pinned page still dismisses the OTA failure line (Day 8 fix 15)
+    return;
+  }
+  enterScreen(next);  // rule 2 (a cancel), then the zero frame's full push and the page's charge
+}
+
+// A manual flip (tap or BOOT): park auto-rotate for MANUAL_HOLD_MS, and park the showreel pin (Day 8 fix 1).
+// The park is keyed to (origin, pass): every pass whose 4-44 s window the tap or its hold touches is parked,
+// so a 30 s hold never leaves a few seconds of pin, and a hold from t 40 or 50 s parks the next pass too. A tap
+// before 4 s whose hold ends before 4 s parks nothing. The loop's cydPinParkHeld covers a hold that is still
+// running when a window opens; a new origin clears the park (fetchWith).
+void noteManualFlip(uint32_t now) {
+  manualHold = true;
+  manualHoldStart = now;
+  lastCycleMs = now;
+  if (demoClock()) pinPark = cydPinParkTap(pinPark, serverNowMs(), demoOriginMs, MANUAL_HOLD_MS);
 }
 
 void handleTouch(uint32_t now) {
@@ -2757,10 +3095,11 @@ void handleTouch(uint32_t now) {
     Serial.println("touch: wake");
     return;
   }
-  if (!haveGood) return;
-  manualHold = true;
-  manualHoldStart = now;
-  lastCycleMs = now;
+  if (!haveGood) {
+    dismissOtaFail();  // no pages to turn yet, but the tap still clears the OTA failure line (Day 8 fix 15)
+    return;
+  }
+  noteManualFlip(now);
   nextScreen();
   Serial.printf("touch: screen=%d\n", screen);
 }
@@ -2775,8 +3114,13 @@ void handleTouch(uint32_t now) {
 //   full  the worst step of any kind (a rule 5 full push at commit is ~46 ms of SPI alone at 27 MHz);
 //   steps / pushed  every step, and the steps that pushed something.
 // A case that snaps, ends early, times out, takes no steps or has no sprite is INVALID, never a green 0 us.
-// The flash cases time Day 8's post-commit flash: two feeds' marks and the L-brackets recoloured through four
-// 60 ms phases (text, off, text, level), one timed step each. A build for measuring, not for the wall.
+// The flash cases are real tweens with up-crossings, run on through the engine's own flash (Day 8: marks and
+// L-brackets through four 60 ms phases, text, off, text, level, 450-690 ms after the start); "flash P 4" and
+// "flash L 8" cross twice at once. A flash case is INVALID unless every expected feed flashed through all its
+// roles, every phase edge pushed a rect, and the shared brackets showed the worst level, then `line`. The charge
+// cases are page entries: the zero frame's full push (untimed, as a poll's start frame), then the charge's
+// steps; INVALID unless the zero frame went out whole, the roster digits held, and the last row landed. A charge
+// this build makes static is skipped. Every case starts from animCancel. A build for measuring, not for the wall.
 uint8_t benchLevel(int pct) { return pct >= 90 ? 2 : (pct >= 70 ? 1 : 0); }
 
 // n feeds, each with a 5H window at pcts[i] (the dial window: a tie at 0 goes to the first) and a W at half
@@ -2803,6 +3147,7 @@ void benchSet(int n, const int *pcts) {
 struct BenchResult {
   uint32_t animUs, fullUs, steps, pushed;
   const char *invalid;  // nullptr = a valid measurement, else why not
+  bool skipped;         // not run by this build's settings (reported, not counted as invalid)
 };
 
 void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed) {
@@ -2814,6 +3159,7 @@ void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed) {
 
 // The static start state: n feeds at pcts on screen scr, rendered and pushed in full. False without a sprite.
 bool benchStart(int n, int scr, bool land, const int *pcts) {
+  animCancel(false);  // a clean start: nothing from the last case moving, flashing or charging (Day 8 fix 13)
   applyOrientation(land);
   makeSprite();
   if (!sprOk) return false;
@@ -2826,83 +3172,146 @@ bool benchStart(int n, int scr, bool land, const int *pcts) {
   return true;
 }
 
-BenchResult benchRun(int n, int scr, bool land, const int *from, const int *to) {
-  BenchResult r = {0, 0, 0, 0, nullptr};
-  if (!benchStart(n, scr, land, from)) {
-    r.invalid = "no sprite";
-    return r;
-  }
-  benchSet(n, to);
-  const uint32_t now = millis();
-  retargetAll(now, false, false, now);
-  renderCurrent(true);  // the tween's start frame, as fetchDevice draws it
+// The flash a case must show (Day 8 fix 13): the feeds expected to cross up (mask) and the worst level they
+// reach, which the shared brackets must show in the LEVEL phase before they end in `line`.
+struct BenchFlash {
+  uint32_t mask;
+  uint8_t level;
+};
+
+// The flash roles of the expected feeds, 4 bits a feed (0 = not flashing): a change is a phase edge.
+uint32_t benchRoleSig(uint32_t mask) {
+  uint32_t sig = 0;
+  for (int i = 0; i < feedCount; i++)
+    if ((mask & (1u << i)) && flashOn[i]) sig |= (uint32_t)(flashRole[i] + 1) << (4 * i);
+  return sig;
+}
+
+// The loop's own sampler (animGate) from `now` until nothing needs a step: tween, flash or charge. A case that
+// snaps, times out, takes no steps, or ends before minRunMs is INVALID. With a flash expected (fl.mask != 0)
+// it is also INVALID unless every expected feed flashed through text, off and level, every phase edge pushed
+// something, and the brackets showed the worst expected level in the LEVEL phase and ended in `line`.
+void benchSteps(BenchResult &r, uint32_t now, uint32_t minRunMs, const BenchFlash &fl) {
   lastStepMs = now;
-  bool snapped = false;
-  while (animBusy() && millis() - now < 2000) {
+  bool snapped = false, unpushed = false, levelSeen = false, levelWrong = false;
+  uint8_t roles[MAX_FEEDS] = {0};  // per feed: a bit per role seen
+  uint32_t sig = benchRoleSig(fl.mask);
+  while (animNeedsStep() && millis() - now < 2000) {
     const uint32_t t = millis();
-    if (t - lastStepMs >= CYD_STEP_MS || anyDue(t)) {  // the loop's own gate
+    if (animGate(t)) {
       lastStepMs = t;
       animStep(t);
       if (lastStepKind == STEP_SNAP) snapped = true;
       benchNote(r, lastStepUs, lastStepKind == STEP_FULL, lastStepKind != STEP_NONE);
+      if (fl.mask) {
+        const uint32_t s = benchRoleSig(fl.mask);
+        if (s != sig && lastStepKind == STEP_NONE) unpushed = true;
+        sig = s;
+        bool inLevel = false;
+        for (int i = 0; i < feedCount; i++) {
+          if (!(fl.mask & (1u << i)) || !flashOn[i]) continue;
+          roles[i] |= (uint8_t)(1u << flashRole[i]);
+          if (flashRole[i] == CYD_FLASH_LEVEL) inLevel = true;
+        }
+        bool anyTextOff = false;
+        for (int i = 0; i < feedCount; i++)
+          if ((fl.mask & (1u << i)) && flashOn[i] && (flashRole[i] == CYD_FLASH_TEXT || flashRole[i] == CYD_FLASH_OFF))
+            anyTextOff = true;
+        if (inLevel && !anyTextOff) {
+          if (drawnBracketCol == levelColor(fl.level)) levelSeen = true;
+          else levelWrong = true;
+        }
+      }
     }
     delay(1);
   }
   const uint32_t ran = millis() - now;
+  bool allRoles = true;
+  const uint8_t want = (1u << CYD_FLASH_TEXT) | (1u << CYD_FLASH_OFF) | (1u << CYD_FLASH_LEVEL);
+  for (int i = 0; i < feedCount; i++)
+    if ((fl.mask & (1u << i)) && (roles[i] & want) != want) allRoles = false;
   if (snapped) r.invalid = "snapped";
-  else if (animBusy()) r.invalid = "timeout";
+  else if (animNeedsStep()) r.invalid = "timeout";
   else if (r.steps == 0) r.invalid = "no steps";
-  else if (ran < CYD_TWEEN_MS) r.invalid = "ended early";
+  else if (fl.mask && !allRoles) r.invalid = "flash roles";
+  else if (fl.mask && unpushed) r.invalid = "phase unpushed";
+  else if (fl.mask && (!levelSeen || levelWrong)) r.invalid = "bracket level";
+  else if (fl.mask && drawnBracketCol != COL_LINE) r.invalid = "bracket end";
+  else if (ran < minRunMs) r.invalid = "ended early";
+}
+
+// A tween from `from` to `to`, its start frame rendered as fetchDevice draws it. A flash case's `to` makes
+// up-crossings, so the run goes on through the real on-screen flash (450-690 ms: marks and brackets). The
+// expected flashes are the feeds whose level rises (benchSet's thresholds, 70 and 90).
+BenchResult benchRun(int n, int scr, bool land, const int *from, const int *to, bool wantFlash) {
+  BenchResult r = {0, 0, 0, 0, nullptr, false};
+  if (!benchStart(n, scr, land, from)) {
+    r.invalid = "no sprite";
+    return r;
+  }
+  BenchFlash fl = {0, 0};
+  if (wantFlash) {
+    const int page = scr == 0 ? -1 : scr - 1;
+    for (int i = 0; i < n; i++) {
+      if (page >= 0 && page != i) continue;  // only the page's own feeds flash
+      if (benchLevel(to[i]) > benchLevel(from[i])) {
+        fl.mask |= 1u << i;
+        if (benchLevel(to[i]) > fl.level) fl.level = benchLevel(to[i]);
+      }
+    }
+    if (!fl.mask) {
+      r.invalid = "no crossing";
+      return r;
+    }
+  }
+  benchSet(n, to);
+  const uint32_t now = millis();
+  retargetAll(now, false, false, now);
+  renderAt(true, now);  // the tween's start frame, as fetchDevice draws it
+  benchSteps(r, now, wantFlash ? CYD_FLASH_END_MS : CYD_TWEEN_MS, fl);
   return r;
 }
 
-// Day 8's post-commit flash on feeds 0 and 1 of a static roster: each phase redraws their bars and digit
-// boxes into the sprite and pushes them with the four bracket corners. Phases: text, off, text, level.
-BenchResult benchFlash(int n, int scr, bool land, const int *pcts) {
-  BenchResult r = {0, 0, 0, 0, nullptr};
+// A page entry onto screen scr at rest: the zero frame's full push (not a step), then the charge's steps.
+// Cases this build makes static (CYD_ROSTER_CHARGE 0, a sampler over 33 ms, or a snap switch) are skipped, not
+// failed. A run is INVALID unless the zero frame went out as one full push with every charged mark at 0, the
+// roster digits stayed put (no digit box redrawn), and every charged row, the last included, landed on its value.
+BenchResult benchCharge(int n, int scr, bool land, const int *pcts) {
+  BenchResult r = {0, 0, 0, 0, nullptr, false};
   if (!benchStart(n, scr, land, pcts)) {
     r.invalid = "no sprite";
     return r;
   }
-  const int a = CYD_BRACKET_ARM, top = CYD_CONTENT_TOP, bot = cydContentBottom(scrH);
-  const CydRect corners[4] = {{0, (int16_t)top, (int16_t)a, (int16_t)a},
-                              {(int16_t)(scrW - a), (int16_t)top, (int16_t)a, (int16_t)a},
-                              {0, (int16_t)(bot - a), (int16_t)a, (int16_t)a},
-                              {(int16_t)(scrW - a), (int16_t)(bot - a), (int16_t)a, (int16_t)a}};
-  for (int ph = 0; ph < 4; ph++) {
-    const uint32_t due = millis() + CYD_FLASH_PHASE_MS;
-    while ((int32_t)(millis() - due) < 0) delay(1);
-    const int64_t t0 = esp_timer_get_time();
-    const bool lit = ph == 0 || ph == 2;
-    for (int b = 0; b < nBars; b++) {
-      const BarGeom &g = barGeoms[b];
-      if (g.feed > 1 || g.waiting) continue;
-      const FeedData &f = feeds[g.feed];
-      if (ph == 3) drawBarGeom(spr, g);
-      else drawBar(spr, g.x, g.y, g.w, g.h, lit ? barShown(g) : 0, false, COL_TEXT, false, f.wa, f.ca);
-      pushRect({g.x, (int16_t)(g.y - SEG_TICK_BAR_OVERHANG), g.w, (int16_t)(g.h + 2 * SEG_TICK_BAR_OVERHANG)});
-    }
-    for (int i = 0; i < 2 && i < n; i++) {
-      const DigitGeom &g = dgeom[i];
-      if (g.kind == DIGITS_NONE || g.waiting) continue;
-      const uint16_t col = lit ? COL_TEXT : (ph == 1 ? COL_LINE : levelColor(shownLevel(i, g.restLv)));
-      const int v = shownValue(i, g.rest), mc = shownCells(i, g.rest);
-      spr.fillRect(g.box.x, g.box.y, g.box.w, g.box.h, COL_BG);
-      if (g.kind == DIGITS_SEG) {
-        drawDigits(spr, g.right, g.top, cydDigitH(g.h2, g.h3, v, false, mc), v, false, col, mc);
-      } else {
-        char text[8];
-        cydPctText(text, sizeof(text), v);
-        spr.setTextDatum(TR_DATUM);
-        spr.setTextColor(col, COL_BG);
-        spr.drawString(text, g.right, g.top, 2);
-      }
-      pushRect(g.box);
-    }
-    drawBrackets(spr, lit ? COL_TEXT : (ph == 1 ? COL_BG : COL_LINE));
-    for (int k = 0; k < 4; k++) pushRect(corners[k]);
-    benchNote(r, (uint32_t)(esp_timer_get_time() - t0), false, true);
+  const bool roster = animPage() == -1;
+  if (!cydEntryChargeOn(roster, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER)) {
+    r.invalid = "charge off";
+    r.skipped = true;
+    return r;
   }
+  const uint32_t full0 = fullPushes;
+  if (!pageEnterRender(millis())) {
+    r.invalid = "no charge";
+    return r;
+  }
+  uint32_t charged = 0;
+  bool zeroOk = fullPushes == full0 + 1;
+  for (int i = 0; i < feedCount; i++) {
+    if (chargeKind[i] == CHARGE_NONE) continue;
+    charged |= 1u << i;
+    if (drawn[i].shown != 0.0f) zeroOk = false;
+  }
+  const uint32_t digits0 = digitRedraws;
+  const uint32_t runMs = roster ? cydChargeRowEnd(cydChargeRow(n - 1, land, n)) : CYD_TWEEN_MS;
+  benchSteps(r, lastStepMs, runMs, BenchFlash{0, 0});  // from the zero frame's own `t` (pageEnterRender)
+  if (r.invalid) return r;
+  bool landed = charged != 0;
+  for (int i = 0; i < feedCount; i++)
+    if ((charged & (1u << i)) &&
+        (tracks[i].moving || chargeKind[i] != CHARGE_NONE || drawn[i].shown != tracks[i].to))
+      landed = false;
+  if (!zeroOk) r.invalid = "zero frame";
+  else if (roster && digitRedraws != digits0) r.invalid = "digits moved";
+  else if (!landed) r.invalid = "not landed";
   return r;
 }
 
@@ -2915,20 +3324,27 @@ void runBench() {
     int n, scr;
     bool land;
     int from[MAX_FEEDS], to[MAX_FEEDS];
-    bool flash;  // a post-commit flash case: `to` is unused
+    uint8_t kind;  // BENCH_TWEEN, BENCH_FLASH (a tween with up-crossings, run through its flash), BENCH_CHARGE
   };
+#define BENCH_TWEEN 0
+#define BENCH_FLASH 1
+#define BENCH_CHARGE 2  // a page entry onto `scr` at `from`: `to` is unused
   static const Case cases[] = {
-      {"dial P 0>100", 2, 1, false, {0, 40}, {100, 40}, false},
-      {"dial P 100>0", 2, 1, false, {100, 40}, {0, 40}, false},
-      {"dial L 0>100", 2, 1, true, {0, 40}, {100, 40}, false},
-      {"dial L 100>0", 2, 1, true, {100, 40}, {0, 40}, false},
-      {"roster P 2", 2, 0, false, {10, 20}, {85, 95}, false},  // the largest digits, two bar lines a feed
-      {"roster P 4", 4, 0, false, {10, 20, 30, 40}, {85, 75, 95, 60}, false},
-      {"roster P 8", 8, 0, false, {10, 20, 30, 40, 50, 60, 5, 15}, {85, 75, 95, 60, 20, 99, 45, 70}, false},
-      {"roster L 4", 4, 0, true, {10, 20, 30, 40}, {85, 75, 95, 60}, false},
-      {"roster L 8", 8, 0, true, {10, 20, 30, 40, 50, 60, 5, 15}, {85, 75, 95, 60, 20, 99, 45, 70}, false},
-      {"flash P 4", 4, 0, false, {80, 95, 30, 40}, {0}, true},
-      {"flash L 8", 8, 0, true, {80, 95, 30, 40, 50, 20, 10, 5}, {0}, true},
+      {"dial P 0>100", 2, 1, false, {0, 40}, {100, 40}, BENCH_TWEEN},
+      {"dial P 100>0", 2, 1, false, {100, 40}, {0, 40}, BENCH_TWEEN},
+      {"dial L 0>100", 2, 1, true, {0, 40}, {100, 40}, BENCH_TWEEN},
+      {"dial L 100>0", 2, 1, true, {100, 40}, {0, 40}, BENCH_TWEEN},
+      {"roster P 2", 2, 0, false, {10, 20}, {85, 95}, BENCH_TWEEN},  // the largest digits, two bar lines a feed
+      {"roster P 4", 4, 0, false, {10, 20, 30, 40}, {85, 75, 95, 60}, BENCH_TWEEN},
+      {"roster P 8", 8, 0, false, {10, 20, 30, 40, 50, 60, 5, 15}, {85, 75, 95, 60, 20, 99, 45, 70}, BENCH_TWEEN},
+      {"roster L 4", 4, 0, true, {10, 20, 30, 40}, {85, 75, 95, 60}, BENCH_TWEEN},
+      {"roster L 8", 8, 0, true, {10, 20, 30, 40, 50, 60, 5, 15}, {85, 75, 95, 60, 20, 99, 45, 70}, BENCH_TWEEN},
+      // Two simultaneous up-crossings (warn and crit), so two flashes share every phase step.
+      {"flash P 4", 4, 0, false, {60, 85, 30, 40}, {80, 95, 30, 40}, BENCH_FLASH},
+      {"flash L 8", 8, 0, true, {60, 85, 30, 40, 50, 20, 10, 5}, {80, 95, 30, 40, 50, 20, 10, 5}, BENCH_FLASH},
+      {"flash dial P", 2, 1, false, {84, 40}, {93, 40}, BENCH_FLASH},  // the showreel's crossing, 84 > 93
+      {"charge ros P8", 8, 0, false, {85, 75, 95, 60, 20, 99, 45, 70}, {0}, BENCH_CHARGE},
+      {"charge dial L", 2, 1, true, {95, 40}, {0}, BENCH_CHARGE},
   };
   const int nc = sizeof(cases) / sizeof(cases[0]);
   BenchResult res[nc];
@@ -2938,16 +3354,19 @@ void runBench() {
   int invalid = 0;
   for (int c = 0; c < nc; c++) {
     const Case &k = cases[c];
-    res[c] = k.flash ? benchFlash(k.n, k.scr, k.land, k.from) : benchRun(k.n, k.scr, k.land, k.from, k.to);
+    res[c] = k.kind == BENCH_CHARGE ? benchCharge(k.n, k.scr, k.land, k.from)
+                                    : benchRun(k.n, k.scr, k.land, k.from, k.to, k.kind == BENCH_FLASH);
     const BenchResult &r = res[c];
-    if (r.invalid) invalid++;
-    else {
+    if (r.skipped) {
+    } else if (r.invalid) {
+      invalid++;
+    } else {
       if (r.animUs > worstAnim) worstAnim = r.animUs;
       if (r.fullUs > worstFull) worstFull = r.fullUs;
     }
     Serial.printf("CYD_BENCH %-13s anim %6lu us, full %6lu us, %lu steps, %lu pushed, %s%s\n", k.name,
                   (unsigned long)r.animUs, (unsigned long)r.fullUs, (unsigned long)r.steps, (unsigned long)r.pushed,
-                  r.invalid ? "INVALID: " : "ok", r.invalid ? r.invalid : "");
+                  r.skipped ? "skipped: " : (r.invalid ? "INVALID: " : "ok"), r.invalid ? r.invalid : "");
     delay(400);
   }
   // The gate (spec §4 frame budget): the anim maximum against CYD_STEP_MS. Rule 5 full pushes are reported only.
@@ -2964,16 +3383,18 @@ void runBench() {
   for (int c = 0; c < nc; c++) {
     const BenchResult &r = res[c];
     char line[48];
-    if (r.invalid) snprintf(line, sizeof(line), "%-12s INVALID %s", cases[c].name, r.invalid);
-    else snprintf(line, sizeof(line), "%-12s %6lu %6lu", cases[c].name, (unsigned long)r.animUs, (unsigned long)r.fullUs);
-    tft.setTextColor(!r.invalid && r.animUs <= CYD_STEP_MS * 1000u ? COL_GREEN : COL_CRIT, COL_BG);
-    tft.drawString(line, 4, 30 + c * 20, 2);
+    if (r.skipped) snprintf(line, sizeof(line), "%-13s skipped", cases[c].name);
+    else if (r.invalid) snprintf(line, sizeof(line), "%-13s INVALID %s", cases[c].name, r.invalid);
+    else snprintf(line, sizeof(line), "%-13s %6lu %6lu", cases[c].name, (unsigned long)r.animUs, (unsigned long)r.fullUs);
+    const bool good = r.skipped || (!r.invalid && r.animUs <= CYD_STEP_MS * 1000u);
+    tft.setTextColor(r.skipped ? COL_LINE : (good ? COL_GREEN : COL_CRIT), COL_BG);
+    tft.drawString(line, 4, 28 + c * 18, 2);  // 14 cases at 18 px fit the 320 px portrait panel
   }
   char line[48];
   snprintf(line, sizeof(line), "anim %lu / full %lu (gate %u ms)", (unsigned long)worstAnim, (unsigned long)worstFull,
            CYD_STEP_MS);
   tft.setTextColor(within ? COL_TEXT : COL_CRIT, COL_BG);
-  tft.drawString(line, 4, 30 + nc * 20 + 10, 2);
+  tft.drawString(line, 4, 28 + nc * 18 + 6, 2);
   for (;;) delay(1000);
 }
 #endif
@@ -3087,9 +3508,20 @@ void setup() {
   Serial.printf("wifi %s -> %s:%u\n", WiFi.localIP().toString().c_str(), cfgHost, (unsigned)cfgPort);
   setupOta();
   delay(400);
+  bootSelfTest = true;  // §4 self-test: the boot poll only; no data at boot means no self-test, ever
   if (!fetchDevice()) showHttpDown();
+  bootSelfTest = false;
   lastPoll = millis();
   lastCycleMs = millis();
+}
+
+// The next showreel poll on the server's grid (do + 8000k + 150, strictly after now and the last slot).
+void scheduleDemoPoll() {
+  const int64_t sn = serverNowMs();
+  const int64_t slot = cydDemoNextPoll(sn, demoOriginMs, demoLastSlot);
+  demoLastSlot = slot;
+  demoPollAtMs = millis() + cydDemoWaitMs(slot, sn);
+  demoPollArmed = true;
 }
 
 void loop() {
@@ -3152,12 +3584,19 @@ void loop() {
   }
   if (otaReady) ArduinoOTA.handle();
 
+  // An OTA failure line has shown long enough: restore the usage frame (Fable carry-forward 5).
+  if (otaFailShown && millis() - otaFailAt >= OTA_FAIL_SHOW_MS) {
+    otaFailShown = false;
+    lastFrameSig = "";
+    if (!displayAsleep() && !resetCountdown) repaint();
+  }
+
   // C.2: the quiet-hours wake window expiring (or quiet hours ending) is judged before BOOT and touch, so
   // an input in this pass meets the panel's real state: a press just after the 30 s wakes the dark panel
   // instead of turning its page. millis(), not nowMs: a wake started earlier in this pass has a start after
   // nowMs.
   if (wakeActive && (!quietHours || cydWakeOver(millis(), wakeStartMs))) {
-    if (quietHours) animFinish(true);  // rule 2: quiet entry, the tween lands before the panel fades
+    if (quietHours) animCancel(true);  // rule 2: quiet entry, the tween lands before the panel fades
     wakeActive = false;
   }
   {
@@ -3193,7 +3632,7 @@ void loop() {
     }
     if (nowMs - bootDownMs >= RESET_WARN_MS) {
       if (!resetCountdown) {
-        animFinish(true);  // rule 2: the tween lands before the countdown box covers the frame
+        animCancel(true);  // rule 2: the tween lands before the countdown box covers the frame
         resetCountdown = true;
         resetSecsShown = -1;
         if (longWasToggle) autoCycle = !autoCycle;  // undo the 900ms toggle
@@ -3211,11 +3650,9 @@ void loop() {
         resetCountdown = false;  // released mid-countdown: cancel, repaint
         repaint();
       } else if (!longFired && nowMs - bootDownMs >= 60) {
+        // A manual flip parks auto-rotate (and the showreel pin) so the screen doesn't jump away.
+        noteManualFlip(nowMs);
         nextScreen();
-        // A manual flip parks auto-rotate for a while so the screen doesn't jump away.
-        manualHold = true;
-        manualHoldStart = nowMs;
-        lastCycleMs = nowMs;
       }
     }
   }
@@ -3225,10 +3662,32 @@ void loop() {
   // set while auto-rotate was off still expires on time, and a stamp from handleTouch(millis()) is never ahead.
   const bool held = cydHoldActive(manualHold, millis(), manualHoldStart, MANUAL_HOLD_MS);
 
+  // Buffer rule 7: in the showreel the first feed's detail page holds from story t 4 s to 44 s, t = (e_now -
+  // do) mod 64 s on the server clock, so both screens show the climbing feed's dial for its flashes (t 8 and
+  // 24 s). Entering it is a page entry (a charge). It applies with auto-rotate on or off; a manual hold or a
+  // parked pass (noteManualFlip) keeps it off. At its end the 7 s cycle resumes from that moment.
+  // The park is keyed to (origin, pass) (Day 8 fix 1): a hold still running when a pass's window opens parks
+  // that pass too, so a hold from t 40 or 50 s never snaps the pin in mid-window after the flash.
+  // The pin's natural end, t = 44 s, enters the roster as a page entry (a roster charge) and the 7 s cycle
+  // resumes from there, so every 64 s loop shows the roster (Day 8 fix 2). An end by a tap (the page is the
+  // tap's), or by the pin losing its preconditions (quiet, link, OTA line, asleep), keeps the page.
+  {
+    if (demoClock()) pinPark = cydPinParkHeld(pinPark, serverNowMs(), demoOriginMs, held);
+    const bool pinOk = pinAllowed();
+    const bool pinNow = pinOk && cydPinActive(serverNowMs(), demoOriginMs, pinPark, held);
+    if (pinNow && screen != pageCount) enterScreen(pageCount);
+    if (pinActive && !pinNow) {
+      if (pinOk && !held && screen != 0) enterScreen(0);
+      lastCycleMs = nowMs;
+    }
+    pinActive = pinNow;
+  }
+
   // Auto-rotate only on a live link (a link-lost frame is pushed once), never for a single pinned feed, and
-  // never in quiet hours (a wake is a static render), and never over the reset countdown overlay (fix 5).
-  if (autoCycle && linkUp && !quietHours && !resetCountdown && cydRosterShown(feedCount) && feedCount > 0 && !held &&
-      nowMs - lastCycleMs >= CYCLE_MS) {
+  // never in quiet hours (a wake is a static render), never over the reset countdown overlay (fix 5) or an OTA
+  // failure line, and never while the showreel pin holds the page. Each turn is a page entry (a charge).
+  if (autoCycle && linkUp && !quietHours && !resetCountdown && !otaFailShown && !pinActive &&
+      cydRosterShown(feedCount) && feedCount > 0 && !held && nowMs - lastCycleMs >= CYCLE_MS) {
     lastCycleMs = nowMs;
     nextScreen();
   }
@@ -3240,7 +3699,7 @@ void loop() {
     clockTickMs = clockNow;
     displayClock.format(clockStr, sizeof(clockStr), clockNow);
     // The clock keeps ticking (in `dim`) on a link-lost frame; before the first sync it stays --:--:--.
-    if (!displayAsleep() && !resetCountdown) paintClock();
+    if (!displayAsleep() && !resetCountdown && !otaFailShown) paintClock();
   }
 
   // A wake or quiet hours ending in this pass (BOOT, touch, or the poll's dim flag) still ramps the backlight.
@@ -3252,9 +3711,10 @@ void loop() {
     }
   }
 
-  // §4 sampler: a step every CYD_STEP_MS while a tween is on screen, and on any pass where a track reached its
-  // 450 ms commit or the 700 ms deadline (fix 6), not only on the 33 ms gate.
-  if (animBusy() && (millis() - lastStepMs >= CYD_STEP_MS || anyDue(millis()))) {
+  // §4 sampler: a step every CYD_STEP_MS while anything moves (a pending demo tween included, so its start is
+  // met) or flashes, and on any pass where a track reached its 450 ms commit or the 700 ms deadline (fix 6) or
+  // a flash phase turns, not only on the 33 ms gate.
+  if (animGate(millis())) {
     lastStepMs = millis();
     animStep(lastStepMs);
   }
@@ -3274,12 +3734,21 @@ void loop() {
   }
 #endif
 
-  // Rule 3: a due poll waits for a running tween, at most CYD_POLL_DEFER_MS (fetchDevice then snaps it).
-  if (!pollDue && nowMs - lastPoll >= pollMs) {
-    pollDue = true;
-    pollDueMs = lastPoll + pollMs;  // the poll's real due time, not when this pass noticed it (fix 6)
+  // §4 demo clock: in the showreel, polls land on the server's grid at do + 8000k + 150, so each step's frame is
+  // in hand 850 ms before its tween starts; outside it (or before the clock syncs), the plain interval.
+  const bool grid = demoClock();
+  if (!grid) {
+    demoPollArmed = false;
+    demoLastSlot = 0;
+  } else if (!demoPollArmed) {
+    scheduleDemoPoll();
   }
-  if (pollDue && (!animBusy() || millis() - pollDueMs >= CYD_POLL_DEFER_MS)) {
+  // Rule 3: a due poll waits for a running tween or flash, at most CYD_POLL_DEFER_MS (fetchDevice then snaps it).
+  if (!pollDue && (grid ? (int32_t)(nowMs - demoPollAtMs) >= 0 : nowMs - lastPoll >= pollMs)) {
+    pollDue = true;
+    pollDueMs = grid ? demoPollAtMs : lastPoll + pollMs;  // the poll's real due time, not this pass (fix 6)
+  }
+  if (pollDue && !otaFailShown && (!animBusy() || millis() - pollDueMs >= CYD_POLL_DEFER_MS)) {
     pollDue = false;
     lastPoll = nowMs;
     if (WiFi.status() != WL_CONNECTED) {
@@ -3290,5 +3759,7 @@ void loop() {
     } else if (fwOffer.pending && !resetCountdown) {
       runWebUpdate();
     }
+    if (demoClock()) scheduleDemoPoll();  // the next slot, from this poll's fresh clock
+    else demoPollArmed = false;
   }
 }

@@ -8,6 +8,7 @@
 #pragma once
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 #include "segments.h"
 #include "cyd_layout.h"
 
@@ -312,7 +313,136 @@ static inline bool cydCommitTrack(CydTrack& t) {
   return up;
 }
 
-// ---- Dirty ranges (buffer rule 4) ------------------------------------------------------------------------
+// ---- Day 8: the three animation predicates -------------------------------------------------------------
+// A demo tween is created up to ~1 s before it starts (its startMs lies ahead), so "moving" splits three ways:
+//   needs stepping  moving, pending included: the step loop keeps running so it wakes when the start arrives;
+//   busy            started and moving, or a page-entry charge row (charging) still waiting for its stagger: rule
+//                   3's poll deferral, and the only tracks the 50 ms step snap hits. A charge's zero frame is
+//                   already on screen, so a poll must not snap its pending rows (Day 8 fix 4);
+//   finishes        what a finish commits. A routine finish (fetchDevice, before the poll's sprite drop) commits
+//                   the started tracks and keeps the pending ones, so a demo tween survives the next routine
+//                   finish; a cancel (a page change, link loss, quiet hours, OTA, a sprite drop outside a poll)
+//                   commits the pending ones too, snapping them to their targets. A charge always lands (the
+//                   caller passes cancel for it).
+static inline bool cydTrackNeedsStep(const CydTrack& t) { return t.valid && t.moving; }
+static inline bool cydTrackBusy(const CydTrack& t, uint32_t nowMs, bool charging = false) {
+  return t.valid && t.moving && (charging || !cydTrackPending(t, nowMs));
+}
+static inline bool cydTrackFinishes(const CydTrack& t, uint32_t nowMs, bool cancel) {
+  return t.valid && t.moving && (cancel || !cydTrackPending(t, nowMs));
+}
+
+// ---- Day 8: the up-crossing flash (§4) ------------------------------------------------------------------
+// At the end of a tween that crossed wa or ca upward, the lit marks and the L-brackets go text, off, text,
+// then the level colour, four 60 ms phases from 450 to 690 ms after the tween's start (motion.ts sampleTrack:
+// phase = floor((now - start - 450) / 60)). Timed from the tween's start, not from when the loop committed it,
+// so a late commit shortens phase 0 instead of shifting the flash off the phone's frame.
+#define CYD_FLASH_NONE 0   // no flash: the marks in their own colours, the brackets `line`
+#define CYD_FLASH_TEXT 1   // lit marks (needle included) and brackets in `text`
+#define CYD_FLASH_OFF 2    // lit marks drawn unlit (`line`), brackets off (`bg`)
+#define CYD_FLASH_LEVEL 3  // the marks in their own colours, the brackets in the level colour
+#define CYD_FLASH_END_MS (CYD_TWEEN_MS + CYD_FLASH_MS)  // 690
+// The phase at sinceStartMs after the tween's start: -1 before 450 ms, 0-3 during, 4 once it has ended.
+static inline int cydFlashPhase(int32_t sinceStartMs) {
+  if (sinceStartMs < (int32_t)CYD_TWEEN_MS) return -1;
+  const int32_t k = (sinceStartMs - (int32_t)CYD_TWEEN_MS) / (int32_t)CYD_FLASH_PHASE_MS;
+  return k > 3 ? 4 : (int)k;
+}
+// The colour role of a phase (FLASH_PHASES in motion.ts: text, off, text, level).
+static inline uint8_t cydFlashRole(int phase) {
+  switch (phase) {
+    case 0:
+    case 2:
+      return CYD_FLASH_TEXT;
+    case 1:
+      return CYD_FLASH_OFF;
+    case 3:
+      return CYD_FLASH_LEVEL;
+    default:
+      return CYD_FLASH_NONE;
+  }
+}
+// The role at nowMs of a flash whose tween started at startMs (signed elapsed, so a wrap cannot end it).
+static inline uint8_t cydFlashRoleAt(uint32_t nowMs, uint32_t startMs) {
+  return cydFlashRole(cydFlashPhase((int32_t)(nowMs - startMs)));
+}
+// The marks' override: text or off during those phases, else their own colours (the level phase included).
+static inline uint8_t cydFlashMarkInk(uint8_t role) {
+  return role == CYD_FLASH_TEXT || role == CYD_FLASH_OFF ? role : CYD_FLASH_NONE;
+}
+// Whether a commit's up-crossing starts a flash on screen (Day 8 fix 18): a normal commit (not snapped: a finish,
+// cancel, deadline, slow step or snapped retarget never flashes), the flash not switched off (CYD_SNAP_FLASH),
+// a live panel (sprite, awake, no overlay), the feed on the page (its detail page, or the roster), and its marks
+// not muted (stale, tracked, link lost).
+static inline bool cydFlashEligible(bool snapped, bool flashOff, bool live, bool onPage, bool muted) {
+  return !snapped && !flashOff && live && onPage && !muted;
+}
+// The page's one set of L-brackets during flashes (Day 8 fix 11). roles[i] is feed i's flash role (CYD_FLASH_NONE
+// for a feed with no flash, or one off the page) and levels[i] its target's level. Precedence TEXT > OFF > LEVEL >
+// NONE, so two flashes with staggered starts never let array order decide; among LEVEL feeds the worst level wins
+// (a warn and a crit flash together end in crit). level is -1 unless role is LEVEL.
+struct CydBracket {
+  uint8_t role;
+  int8_t level;
+};
+static inline CydBracket cydBracketRole(const uint8_t* roles, const uint8_t* levels, int n) {
+  CydBracket b = {CYD_FLASH_NONE, -1};
+  for (int i = 0; i < n; i++) {
+    const uint8_t r = roles[i];
+    if (r == CYD_FLASH_TEXT) b.role = CYD_FLASH_TEXT;
+    else if (r == CYD_FLASH_OFF && b.role != CYD_FLASH_TEXT) b.role = CYD_FLASH_OFF;
+    else if (r == CYD_FLASH_LEVEL && b.role == CYD_FLASH_NONE) b.role = CYD_FLASH_LEVEL;
+    if (r == CYD_FLASH_LEVEL && (int)levels[i] > b.level) b.level = (int8_t)levels[i];
+  }
+  if (b.role != CYD_FLASH_LEVEL) b.level = -1;
+  return b;
+}
+
+// ---- Day 8: page-entry charge (§4) ----------------------------------------------------------------------
+// Page entry pushes the zero frame, then charges over 450 ms. On the roster only the bars charge, row k
+// starting 30·k ms after the push, so 8 portrait rows finish at 660 ms. CYD_ROSTER_CHARGE 0, or any sampler
+// slower than 33 ms (the §4 frame budget's fallback: "any case over 33 ms"), makes roster entry static.
+#define CYD_CHARGE_STAGGER_MS 30u
+static inline bool cydRosterChargeOn(int rosterCharge, uint32_t stepMs) { return rosterCharge != 0 && stepMs <= 33u; }
+// Whether page entry charges (Day 8 fix 8). Detail entry (and the boot detail self-test) follows the dial's snap
+// switch: CYD_SNAP_DIAL makes it static, one full push with no zero frame. Roster entry follows the rule above and
+// the roster's snap switch (CYD_SNAP_ROSTER: the same "that effect snaps" outcome).
+static inline bool cydEntryChargeOn(bool roster, int rosterCharge, uint32_t stepMs, int snapDial, int snapRoster) {
+  if (!roster) return snapDial == 0;
+  return snapRoster == 0 && cydRosterChargeOn(rosterCharge, stepMs);
+}
+// The stagger row of roster feed i (Day 8 fix 6): its visual row. The landscape 5-8 roster has two columns, with
+// feed i in row i / 2 (cydLandscapeCellY), so 8 feeds finish at 3·30 + 450 = 540 ms; every other roster is one
+// column, row i (portrait 8 rows: 660 ms).
+static inline int cydChargeRow(int i, bool landscape, int nFeeds) { return landscape && nFeeds > 4 ? i / 2 : i; }
+static inline uint32_t cydChargeRowStart(int row) { return (uint32_t)row * CYD_CHARGE_STAGGER_MS; }
+static inline uint32_t cydChargeRowEnd(int row) { return cydChargeRowStart(row) + CYD_TWEEN_MS; }
+// Turn track t into a charge: from `from` (0) up to its target, starting at startMs. Its other windows rest at
+// their targets (a charge moves the dial window only) and it never flashes: a charge is an entry animation,
+// not an up-crossing (§4 is silent; the phone's self-test does not flash either). A moving track commits
+// first; returns whether that commit was an up-crossing, so the caller still blinks the LED (Day 7 fix 19).
+// *charged is false when there is nothing to charge (no track, or the target equals `from`).
+static inline bool cydChargeTrack(CydTrack& t, float from, uint32_t startMs, bool* charged) {
+  *charged = false;
+  if (!t.valid) return false;
+  const bool up = cydCommitTrack(t);
+  if (from == t.to) return up;
+  cydRestWindows(t);
+  t.moving = true;
+  t.from = from;
+  t.startMs = startMs;
+  t.base = cydLevelIndex(from, t.wa, t.ca);
+  t.flash = false;
+  *charged = true;
+  return up;
+}
+// The roster charge moves every bar of the feed ("only the bars charge"): its other windows rise from 0 on the
+// same fraction. Call after cydChargeTrack charged. The detail charge leaves them resting (dial and digits).
+static inline void cydChargeWindows(CydTrack& t) {
+  for (int k = 0; k < t.nW && k < 3; k++) t.wFrom[k] = 0.0f;
+}
+
+// ---- Dirty ranges (buffer rule 4)------------------------------------------------------------------------
 
 static inline int cydLitAt(float shown, int n) { return segLitCountF(shown, n); }
 // The needle is the last lit mark; -1 when nothing is lit.
@@ -749,4 +879,145 @@ static inline bool cydHoldActive(bool& active, uint32_t nowMs, uint32_t startMs,
     return false;
   }
   return true;
+}
+
+// ---- Day 8: the showreel clock (§4 phase and demo clock, buffer rule 7) ---------------------------------
+// Server epoch ms throughout (the CYD's is esp_timer ms + its `e` base). The constants are showreel.ts's and
+// motion.ts's.
+#define CYD_SHOWREEL_STEP_MS 8000
+#define CYD_SHOWREEL_EARLY_MS 500       // a poll up to 500 ms early counts as the next step (showreelStep)
+#define CYD_SHOWREEL_PERIOD_MS 64000    // 8 steps
+#define CYD_DEMO_POLL_OFFSET_MS 150     // polls go out at do + 8000k + 150
+#define CYD_DEMO_TWEEN_OFFSET_MS 1000   // tweens start at do + 8000k + 1000
+#define CYD_DEMO_MAX_WAIT_MS 1500       // DEMO_MAX_WAIT_MS: the longest a demo tween waits after its payload
+#define CYD_PIN_FROM_MS 4000            // rule 7: story t in [4 s, 44 s) pins the climbing feed's detail page
+#define CYD_PIN_TO_MS 44000
+
+// Floor division and modulo (C++ truncates toward zero; a story before `do` needs the floor).
+static inline int64_t cydFloorDiv(int64_t a, int64_t b) {
+  int64_t q = a / b;
+  if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
+  return q;
+}
+static inline int64_t cydFloorMod(int64_t a, int64_t b) { return a - cydFloorDiv(a, b) * b; }
+
+// showreelStep(now, origin).global: the step the server answers for, never below 0.
+static inline int64_t cydShowreelGlobal(int64_t nowMs, int64_t origin) {
+  const int64_t g = cydFloorDiv(nowMs - origin + CYD_SHOWREEL_EARLY_MS, CYD_SHOWREEL_STEP_MS);
+  return g < 0 ? 0 : g;
+}
+// The next demo poll slot, do + 8000k + 150, strictly after both serverNow and the slot last polled (nextPollAt
+// in motion.ts: an early wake or a clock-base wobble never polls one step twice). lastSlot 0 = none yet.
+static inline int64_t cydDemoNextPoll(int64_t serverNow, int64_t origin, int64_t lastSlot) {
+  const int64_t ref = lastSlot > serverNow ? lastSlot : serverNow;
+  const int64_t k = cydFloorDiv(ref - origin - CYD_DEMO_POLL_OFFSET_MS, CYD_SHOWREEL_STEP_MS) + 1;
+  return origin + CYD_SHOWREEL_STEP_MS * k + CYD_DEMO_POLL_OFFSET_MS;
+}
+// demoTweenStart: do + 8000·global(e) + 1000, from the payload's `e`.
+static inline int64_t cydDemoTweenStart(int64_t e, int64_t origin) {
+  return origin + CYD_SHOWREEL_STEP_MS * cydShowreelGlobal(e, origin) + CYD_DEMO_TWEEN_OFFSET_MS;
+}
+// How long after landing (serverNow) the tween waits for tweenAt: 0 when the fetch landed later (it starts at
+// once), capped at CYD_DEMO_MAX_WAIT_MS as the phone caps it (min(t1 + 1500, tweenAt - skew)).
+static inline uint32_t cydDemoStartDelay(int64_t tweenAt, int64_t serverNow) {
+  const int64_t d = tweenAt - serverNow;
+  if (d <= 0) return 0;
+  return d > CYD_DEMO_MAX_WAIT_MS ? (uint32_t)CYD_DEMO_MAX_WAIT_MS : (uint32_t)d;
+}
+// Local ms until a server-time slot (the poll timer): 0 if it has passed, capped at two steps so a bad base
+// can never park the poll.
+static inline uint32_t cydDemoWaitMs(int64_t slot, int64_t serverNow) {
+  const int64_t d = slot - serverNow;
+  if (d <= 0) return 0;
+  return d > 2 * CYD_SHOWREEL_STEP_MS ? (uint32_t)(2 * CYD_SHOWREEL_STEP_MS) : (uint32_t)d;
+}
+// Story time t = (now - do) mod 64 s, and which 64 s pass it is in. Before `do` the story has not started:
+// t is -1 (no pin).
+static inline int64_t cydStoryMs(int64_t serverNow, int64_t origin) {
+  if (serverNow < origin) return -1;
+  return cydFloorMod(serverNow - origin, CYD_SHOWREEL_PERIOD_MS);
+}
+static inline int64_t cydStoryPass(int64_t serverNow, int64_t origin) {
+  return cydFloorDiv(serverNow - origin, CYD_SHOWREEL_PERIOD_MS);
+}
+// Rule 7's window: story t in [4 s, 44 s).
+static inline bool cydPinWindow(int64_t storyMs) { return storyMs >= CYD_PIN_FROM_MS && storyMs < CYD_PIN_TO_MS; }
+
+// The pin override (Day 8 fix 1): passes lo..hi of the showreel that started at `origin` are parked. It is keyed to
+// the (origin, pass) pair, so a new take (a new `do`) or the showreel ending never inherits an old override.
+// origin 0 = nothing parked.
+struct CydPinPark {
+  int64_t origin;
+  int64_t lo, hi;
+};
+static inline CydPinPark cydPinParkNone() {
+  const CydPinPark k = {0, 0, -1};
+  return k;
+}
+static inline bool cydPinParked(const CydPinPark& k, int64_t origin, int64_t pass) {
+  return origin > 0 && k.origin == origin && pass >= k.lo && pass <= k.hi;
+}
+// Add passes lo..hi of origin to k. A different origin replaces k; ranges that touch or overlap merge; otherwise
+// the new range replaces the old (only the current pass and later ones can still pin).
+static inline CydPinPark cydPinParkAdd(CydPinPark k, int64_t origin, int64_t lo, int64_t hi) {
+  if (origin <= 0 || hi < lo) return k;
+  if (k.origin == origin && k.hi >= k.lo && k.hi + 1 >= lo && k.lo <= hi + 1) {
+    if (lo < k.lo) k.lo = lo;
+    if (hi > k.hi) k.hi = hi;
+    return k;
+  }
+  const CydPinPark n = {origin, lo, hi};
+  return n;
+}
+// A tap or BOOT press at serverNow starts a manual hold over [serverNow, serverNow + holdMs). The park rule: a
+// pass is parked when that hold overlaps its pin window [4 s, 44 s), that is when the press lands inside the
+// window, or when the hold is still running as the window opens (t crosses 4 s while held). Otherwise a hold
+// from t = 50 s, or from t = 1 s, would end mid-window and the pin would snap in after the flash. A press
+// whose hold ends before 4 s parks nothing; passes before `do` (story -1) never pin.
+static inline CydPinPark cydPinParkTap(CydPinPark k, int64_t serverNow, int64_t origin, uint32_t holdMs) {
+  if (origin <= 0) return k;
+  const int64_t end = serverNow + (int64_t)holdMs;
+  // Window p is [origin + 64000p + 4000, origin + 64000p + 44000): it overlaps [serverNow, end) when it ends
+  // after serverNow and starts before end.
+  int64_t lo = cydFloorDiv(serverNow - origin - CYD_PIN_TO_MS, CYD_SHOWREEL_PERIOD_MS) + 1;
+  const int64_t hi = cydFloorDiv(end - origin - CYD_PIN_FROM_MS - 1, CYD_SHOWREEL_PERIOD_MS);
+  if (lo < 0) lo = 0;
+  return cydPinParkAdd(k, origin, lo, hi);
+}
+// The same rule, sampled by the loop: a hold that is running while story t is inside the window parks that pass
+// (it covers a hold that began before the showreel's clock was usable).
+static inline CydPinPark cydPinParkHeld(CydPinPark k, int64_t serverNow, int64_t origin, bool held) {
+  if (!held || origin <= 0) return k;
+  const int64_t t = cydStoryMs(serverNow, origin);
+  if (t < 0 || !cydPinWindow(t)) return k;
+  const int64_t p = cydStoryPass(serverNow, origin);
+  return cydPinParkAdd(k, origin, p, p);
+}
+// Whether the pin holds: in its window, this (origin, pass) not parked, and no manual hold runs.
+static inline bool cydPinActive(int64_t serverNow, int64_t origin, const CydPinPark& park, bool held) {
+  if (origin <= 0 || held) return false;
+  const int64_t t = cydStoryMs(serverNow, origin);
+  return t >= 0 && cydPinWindow(t) && !cydPinParked(park, origin, cydStoryPass(serverNow, origin));
+}
+
+// Whether a payload moved the logical page (Day 8 fix 9): roster to detail or back, or a detail page onto a
+// different feed (feed identity, so a reorder that keeps the feed keeps its page). page is -2 cold start, -1 the
+// roster, else a detail page whose feed id is id. Leaving cold start is first data, not a page entry (the boot
+// self-test covers boot), and entering cold start draws no page.
+static inline bool cydPageMoved(int oldPage, const char* oldId, int newPage, const char* newId) {
+  if (oldPage == -2 || newPage == -2) return false;
+  if ((oldPage < 0) != (newPage < 0)) return true;
+  if (oldPage < 0) return false;
+  return strcmp(oldId ? oldId : "", newId ? newId : "") != 0;
+}
+
+// ---- Day 8: firmware results (Fable carry-forward 5) ---------------------------------------------------
+// Whether an ArduinoOTA error writes its `err:ota-<reason>` into fwResult. Only a transfer that took the panel
+// (onStart ran) is a result: a refused attempt (a wrong password, a refused begin) writes nothing. It never
+// replaces an undelivered result from the web updater or the boot check (`ok`, `rolled-back`, a web `err:`);
+// an older ArduinoOTA result is replaced.
+static inline bool cydOtaErrorWritesResult(bool took, const char* pending) {
+  if (!took) return false;
+  if (!pending || !pending[0]) return true;
+  return strncmp(pending, "err:ota-", 8) == 0;
 }
