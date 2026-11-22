@@ -157,6 +157,9 @@ export async function notifyAlerts(now = Date.now()): Promise<string[]> {
   return enqueueAlerts(async () => {
     const url = await credential("WEBHOOK_URL");
     const [store, configured] = await Promise.all([readStore(), configuredSources()]);
+    // Demo mode sends nothing, whoever asks (a collect that was already running, /api/ingest). The
+    // levels are left as they were, so a transition is picked up once demo is switched off.
+    if (store.demo) return [];
     const { alerts, pending } = alertTransitions(store, now, Boolean(url), configured);
 
     const failed = new Set<string>();
