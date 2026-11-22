@@ -245,15 +245,15 @@ describe("live collectors", () => {
     expect(result.feedId).toBeUndefined();
   });
 
-  it("collectClaude keeps an idle 5H (no session running) instead of dropping it", async () => {
+  it("collectClaude leaves out the 5H window when the plan sends no 5-hour meter", async () => {
     vi.stubEnv("CLAUDE_USAGE", "1");
     await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
     stubFetch({ five_hour: null, seven_day: { utilization: 41.6, resets_at: "2026-09-16T19:00:00Z" } });
 
     const { collectClaude } = await import("@/lib/collectors/claude");
     const result = await collectClaude();
-    expect(result.status).toEqual({ state: "ok", detail: "5h idle · week 42%" });
-    expect(result.windows?.hour).toEqual({ used: 0, code: "5H", idle: true });
+    expect(result.status).toEqual({ state: "ok", detail: "week 42%" });
+    expect(result.windows?.hour).toBeUndefined();
     expect(result.windows?.week).toMatchObject({ used: 41.6 });
   });
 

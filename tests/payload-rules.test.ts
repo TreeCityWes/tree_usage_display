@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
-import { feedThresholds, toDevicePayload } from "@/lib/quotas";
+import { feedThresholds, toDevicePayload, toSnapshot } from "@/lib/quotas";
 import { migrateStore } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS } from "@/lib/showreel";
 import { WINDOW_KEYS, type FeedConfig, type FeedState, type Store } from "@/lib/types";
@@ -114,5 +114,94 @@ describe("demo flags", () => {
     const kept = migrateStore(store([], {}, { demo: true, demoOrigin: T0 - 5 }), T0);
     expect(kept.demoOrigin).toBe(T0 - 5);
     expect(migrateStore(store([], {}, { demo: false }), T0).demoOrigin).toBeUndefined();
+  });
+});
+
+/** Only the given windows metered, each at `used` of 100. */
+function meters(used: number, keys: (typeof WINDOW_KEYS)[number][]): FeedState {
+  return { ...state(used), metered: keys };
+}
+
+describe("API feeds on the screens", () => {
+  const feeds = [feed("sub"), feed("api", { group: "api", unit: "usd" })];
+  const states = { sub: state(10), api: state(20) };
+
+  it("are shown by default and when switched on", () => {
+    expect(toDevicePayload(store(feeds, states), T0).f.map((f) => f.id)).toEqual(["sub", "api"]);
+    expect(toDevicePayload(store(feeds, states, { apiOnScreens: true }), T0).f.map((f) => f.id)).toEqual([
+      "sub",
+      "api",
+    ]);
+  });
+
+  it("stay off the device roster and its alert count when switched off", () => {
+    const payload = toDevicePayload(store(feeds, { sub: state(10), api: state(95) }, { apiOnScreens: false }), T0);
+    expect(payload.f.map((f) => f.id)).toEqual(["sub"]);
+    expect(payload.a).toBe(0);
+  });
+
+  it("still count on the dashboard badge when switched off, since the dashboard lists them", () => {
+    const hot = { sub: state(10), api: state(95) };
+    const hidden = toSnapshot(store(feeds, hot, { apiOnScreens: false }), T0);
+    expect(hidden.device.a).toBe(0);
+    expect(hidden.alerts).toBe(1);
+    expect(hidden.feeds.map((f) => f.id)).toEqual(["sub", "api"]);
+    // Shown: badge and device footer are the same count.
+    const shown = toSnapshot(store(feeds, hot), T0);
+    expect(shown.alerts).toBe(shown.device.a);
+    expect(shown.alerts).toBe(1);
+  });
+
+  it("still show in the full-roster demo with the switch off", () => {
+    const payload = toDevicePayload(
+      store(feeds, states, { apiOnScreens: false, demo: true, demoMode: "full", demoOrigin: T0 }),
+      T0,
+    );
+    expect(payload.f.map((f) => f.id)).toContain("api");
+  });
+});
+
+describe("one subscription's feeds stack", () => {
+  const configured = new Set(["claude", "claude-fable", "codex", "opencode", "antigravity", "antigravity-3p"] as const);
+  const src = (id: string, source: FeedConfig["source"]) => feed(id, { source });
+
+  it("puts Fable directly under Claude when Claude has no 5H meter", () => {
+    const feeds = [src("claude", "claude"), src("opencode", "opencode"), src("codex", "codex"), src("claude-fable", "claude-fable")];
+    const states = {
+      claude: meters(54, ["week"]),
+      opencode: meters(64, ["hour", "week"]),
+      codex: meters(51, ["week"]),
+      "claude-fable": meters(29, ["week"]),
+    };
+    const ids = toDevicePayload(store(feeds, states), T0, new Set(configured)).f.map((f) => f.id);
+    expect(ids).toEqual(["opencode", "claude", "claude-fable", "codex"]);
+  });
+
+  it("pulls Fable up from a lower tier when Claude has a 5H meter", () => {
+    const feeds = [src("claude", "claude"), src("codex", "codex"), src("claude-fable", "claude-fable")];
+    const states = {
+      claude: meters(10, ["hour", "week"]),
+      codex: meters(51, ["week"]),
+      "claude-fable": meters(29, ["week"]),
+    };
+    const ids = toDevicePayload(store(feeds, states), T0, new Set(configured)).f.map((f) => f.id);
+    expect(ids).toEqual(["claude", "claude-fable", "codex"]);
+  });
+
+  it("keeps a follower in place when its leader is not on the roster, and stacks Antigravity too", () => {
+    const feeds = [
+      src("codex", "codex"),
+      src("claude-fable", "claude-fable"),
+      src("antigravity-3p", "antigravity-3p"),
+      src("antigravity", "antigravity"),
+    ];
+    const states = {
+      codex: meters(51, ["week"]),
+      "claude-fable": meters(29, ["week"]),
+      "antigravity-3p": meters(5, ["hour", "week"]),
+      antigravity: meters(7, ["hour", "week"]),
+    };
+    const ids = toDevicePayload(store(feeds, states), T0, new Set(configured)).f.map((f) => f.id);
+    expect(ids).toEqual(["antigravity", "antigravity-3p", "codex", "claude-fable"]);
   });
 });

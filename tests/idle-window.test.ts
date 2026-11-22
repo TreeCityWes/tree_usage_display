@@ -30,14 +30,19 @@ function baseStore(): Store {
   };
 }
 
-/** The Claude store after one collect of a usage body. */
-function collected(body: unknown, now = NOW): Store {
-  const windows = parseClaudeWindows(body);
-  if (!windows) throw new Error("no windows");
-  return applyCollectorWindows(baseStore(), "claude", windows, now);
+/**
+ * A feed with an idle 5H beside a running weekly meter. Claude no longer reports one (plans without a
+ * 5-hour limit send no meter, and the window is left out), so the idle state is built directly: the
+ * store, alert and payload rules for idle windows stay in place for any collector that sends one.
+ */
+function idleStore(now = NOW): Store {
+  return applyCollectorWindows(
+    baseStore(),
+    "claude",
+    { hour: { used: 0, code: "5H", idle: true }, week: { used: 93, resetAt: WEEK_RESET } },
+    now,
+  );
 }
-
-const IDLE_BODY = { five_hour: null, seven_day: { utilization: 93, resets_at: new Date(WEEK_RESET).toISOString() } };
 
 function claudeDevice(store: Store, now = NOW): DeviceFeed {
   const feed = toDevicePayload(store, now, new Set(["claude"])).f.find((f) => f.id === "claude");
@@ -56,13 +61,23 @@ describe("parseClaudeWindows", () => {
     expect(w?.week).toMatchObject({ used: 40 });
   });
 
-  it("marks the 5H idle when five_hour is null, missing, or has no utilization", () => {
-    const idle = { used: 0, code: "5H", idle: true };
-    expect(parseClaudeWindows({ five_hour: null, seven_day: { utilization: 5 } })?.hour).toEqual(idle);
-    expect(parseClaudeWindows({ seven_day: { utilization: 5 } })?.hour).toEqual(idle);
-    expect(parseClaudeWindows({ five_hour: { utilization: null }, seven_day: { utilization: 5 } })?.hour).toEqual(idle);
-    // Idle never carries a reset.
-    expect(parseClaudeWindows({ five_hour: null, seven_day: { utilization: 5 } })?.hour).not.toHaveProperty("resetAt");
+  it("leaves the 5H out when five_hour is null, missing, or has no utilization", () => {
+    for (const body of [
+      { five_hour: null, seven_day: { utilization: 5 } },
+      { seven_day: { utilization: 5 } },
+      { five_hour: { utilization: null }, seven_day: { utilization: 5 } },
+    ]) {
+      const w = parseClaudeWindows(body);
+      expect(w).not.toHaveProperty("hour");
+      expect(w?.week).toMatchObject({ used: 5 });
+    }
+  });
+
+  it("puts Claude on the roster with its weekly row alone when the plan has no 5-hour limit", () => {
+    const body = { five_hour: null, seven_day: { utilization: 93, resets_at: new Date(WEEK_RESET).toISOString() } };
+    const store = applyCollectorWindows(baseStore(), "claude", parseClaudeWindows(body)!, NOW);
+    expect(store.state.claude.metered).toEqual(["week"]);
+    expect(claudeDevice(store).w.map((w) => w.k)).toEqual(["W"]);
   });
 
   it("returns null when neither meter is present", () => {
@@ -74,7 +89,7 @@ describe("parseClaudeWindows", () => {
 
 describe("idle window in the store", () => {
   it("stores the idle 5H as metered with used 0, no resetAt and no sample", () => {
-    const store = collected(IDLE_BODY);
+    const store = idleStore();
     const state = store.state.claude;
     expect(state.metered).toContain("hour");
     expect(state.windows.hour).toEqual({ used: 0, startedAt: NOW, code: "5H", idle: true });
@@ -83,7 +98,7 @@ describe("idle window in the store", () => {
   });
 
   it("drops the idle flag when the 5H meter starts again", () => {
-    const idle = collected(IDLE_BODY);
+    const idle = idleStore();
     const next = applyCollectorWindows(
       idle,
       "claude",
@@ -95,7 +110,7 @@ describe("idle window in the store", () => {
   });
 
   it("leaves the idle 5H out of the worst value, level and alert text", () => {
-    const store = collected(IDLE_BODY);
+    const store = idleStore();
     const snap = buildSnapshots(store, NOW, new Set(["claude"])).feeds.find((f) => f.id === "claude")!;
     expect(snap.windows.hour.idle).toBe(true);
     expect(snap.windows.hour.level).toBe("ok");
@@ -118,13 +133,13 @@ describe("idle window in the store", () => {
 
 describe("idle window on the device payload", () => {
   it("sends the idle 5H as u 0, p 0, lv ok and i 1, with no reset", () => {
-    const feed = claudeDevice(collected(IDLE_BODY));
+    const feed = claudeDevice(idleStore());
     const five = feed.w.find((w) => w.k === "5H");
     // No `r`: an idle window has no reset, and a countdown that slid forward every poll would read as one.
     expect(five).toEqual({ k: "5H", u: 0, l: 100, p: 0, lv: "ok", i: 1 });
     expect(five).not.toHaveProperty("r");
     // Later polls send the same thing: nothing counts down while the window stays idle.
-    const later = claudeDevice(collected(IDLE_BODY), NOW + 47 * 60_000).w.find((w) => w.k === "5H");
+    const later = claudeDevice(idleStore(), NOW + 47 * 60_000).w.find((w) => w.k === "5H");
     expect(later).toEqual(five);
     // The payload is JSON, so the key is absent on the wire too (firmware reads a missing `r` as -1, no reset).
     expect(JSON.stringify(five)).not.toContain('"r"');
@@ -148,7 +163,7 @@ describe("idle window on the device payload", () => {
   });
 
   it("the demo roster never carries an idle window", () => {
-    const store = collected(IDLE_BODY);
+    const store = idleStore();
     const demo = toDevicePayload({ ...demoStore(store, NOW), demo: true }, NOW, new Set(["claude"]));
     expect(demo.f.flatMap((f) => f.w).some((w) => w.i === 1)).toBe(false);
   });
@@ -294,12 +309,12 @@ describe("alerts for a feed whose every window is idle", () => {
   });
 
   it("is not all-idle while one window still reads, or before any window is metered", () => {
-    const mixed = buildSnapshots(collected(IDLE_BODY), NOW, SOURCES).feeds.find((f) => f.id === "claude")!;
+    const mixed = buildSnapshots(idleStore(), NOW, SOURCES).feeds.find((f) => f.id === "claude")!;
     expect(allIdle(mixed)).toBe(false);
     const waiting = buildSnapshots(baseStore(), NOW, SOURCES).feeds.find((f) => f.id === "claude")!;
     expect(allIdle(waiting)).toBe(false);
     // The idle 5H beside a crit week alerts on the week as before.
-    expect(pass(collected(IDLE_BODY), NOW).sent).toEqual(["AI Usage Monitor: Claude at 93% (W window)"]);
+    expect(pass(idleStore(), NOW).sent).toEqual(["AI Usage Monitor: Claude at 93% (W window)"]);
   });
 });
 

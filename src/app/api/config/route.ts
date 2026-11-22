@@ -111,6 +111,7 @@ async function configPayload(store: Store) {
     demoMode: store.demoMode ?? "showreel",
     quiet: store.quiet ?? null,
     orientation: store.orientation ?? "portrait",
+    apiOnScreens: store.apiOnScreens !== false,
     pollIntervalMs: store.pollIntervalMs,
     theme: store.theme ?? "phosphor",
     customBg: store.customBg ?? null,
@@ -145,6 +146,7 @@ export async function PATCH(request: Request) {
     demoMode?: unknown;
     quiet?: unknown;
     orientation?: unknown;
+    apiOnScreens?: unknown;
     pollIntervalMs?: unknown;
     theme?: unknown;
     customBg?: unknown;
@@ -228,6 +230,9 @@ export async function PATCH(request: Request) {
       if (body.orientation === "portrait" || body.orientation === "landscape") {
         next.orientation = body.orientation;
       }
+      // Stored only when off, so a default store stays as it was.
+      if (body.apiOnScreens === true) delete next.apiOnScreens;
+      else if (body.apiOnScreens === false) next.apiOnScreens = false;
       if (typeof body.pollIntervalMs === "number" && Number.isFinite(body.pollIntervalMs)) {
         next.pollIntervalMs = Math.round(clamp(body.pollIntervalMs, 5000, 10000));
       }

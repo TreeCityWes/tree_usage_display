@@ -135,6 +135,7 @@ type ConfigPayload = {
   demoMode?: "showreel" | "full";
   quiet: QuietHours | null;
   orientation: "portrait" | "landscape";
+  apiOnScreens?: boolean;
   pollIntervalMs: number;
   theme: string;
   customBg: string | null;
@@ -269,6 +270,7 @@ function ConfigForm() {
   const [demoFull, setDemoFull] = useState(false);
   const [quiet, setQuiet] = useState<QuietHours | null>(null);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [apiOnScreens, setApiOnScreens] = useState(true);
   const [pollSec, setPollSec] = useState(8);
   const [themeKey, setThemeKey] = useState("phosphor");
   const [customBg, setCustomBg] = useState("#040a12");
@@ -294,6 +296,7 @@ function ConfigForm() {
     setDemoFull(next.demoMode === "full");
     setQuiet(next.quiet);
     setOrientation(next.orientation ?? "portrait");
+    setApiOnScreens(next.apiOnScreens !== false);
     setPollSec(Math.round(next.pollIntervalMs / 1000));
     setThemeKey(next.theme ?? "phosphor");
     if (next.customBg) setCustomBg(next.customBg);
@@ -386,6 +389,7 @@ function ConfigForm() {
       demoMode?: "showreel" | "full";
       quiet?: QuietHours | null;
       orientation?: "portrait" | "landscape";
+      apiOnScreens?: boolean;
       pollIntervalMs?: number;
       theme?: string;
       customBg?: string;
@@ -490,6 +494,14 @@ function ConfigForm() {
     await flushQueuedSave();
     const ok = await saveConfig({ orientation: next });
     if (!ok && lastConfig.current) setOrientation(lastConfig.current.orientation ?? "portrait");
+  };
+
+  const onApiOnScreens = async (next: boolean) => {
+    if (next === apiOnScreens) return;
+    setApiOnScreens(next);
+    await flushQueuedSave();
+    const ok = await saveConfig({ apiOnScreens: next });
+    if (!ok && lastConfig.current) setApiOnScreens(lastConfig.current.apiOnScreens !== false);
   };
 
   const onTheme = async (next: string, bg = customBg, glow = customGlow) => {
@@ -1070,6 +1082,38 @@ function ConfigForm() {
               </div>
               <p className="text-[11px]" style={{ color: phosphor.dim }}>
                 The device rotates on its next poll — no reflash needed.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
+                API FEEDS ON SCREENS
+              </span>
+              <div className="flex gap-2" role="radiogroup" aria-label="API feeds on the screens">
+                {([true, false] as const).map((value) => {
+                  const active = apiOnScreens === value;
+                  return (
+                    <button
+                      key={String(value)}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={busy}
+                      onClick={() => void onApiOnScreens(value)}
+                      className="h-8 flex-1 rounded-sm text-[11px] tracking-[0.14em] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
+                      style={{
+                        background: active ? `${phosphor.glow}22` : "transparent",
+                        border: `1px solid ${active ? phosphor.glow : phosphor.line}`,
+                        color: active ? phosphor.glow : phosphor.dim,
+                      }}
+                    >
+                      {value ? "SHOW" : "HIDE"}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px]" style={{ color: phosphor.dim }}>
+                Hide keeps API balances off the CYD and phone display; the dashboard still lists them. Demo
+                mode always shows its own roster.
               </p>
             </div>
             <label className="flex flex-col gap-1">

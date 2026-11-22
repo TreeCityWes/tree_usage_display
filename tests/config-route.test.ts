@@ -542,6 +542,31 @@ describe("/api/config", () => {
     expect(after.orientation).toBe("landscape");
   });
 
+  it("PATCH hides API feeds from the screens, keeps it across a reload, and ignores junk", async () => {
+    const { GET, PATCH } = await importRoute();
+    const { readStore } = await import("../src/lib/store");
+    type WithApi = ConfigResponse & { apiOnScreens: boolean };
+
+    expect(((await (await GET(get())).json()) as WithApi).apiOnScreens).toBe(true);
+    const off = (await (await PATCH(patch({ apiOnScreens: false }))).json()) as WithApi;
+    expect(off.apiOnScreens).toBe(false);
+    expect((await readStore()).apiOnScreens).toBe(false);
+
+    // Junk and unrelated saves leave it alone.
+    await PATCH(patch({ apiOnScreens: "yes", title: "wes rig" }));
+    expect((await readStore()).apiOnScreens).toBe(false);
+
+    vi.resetModules();
+    const reloaded = await importRoute();
+    expect(((await (await reloaded.GET(get())).json()) as WithApi).apiOnScreens).toBe(false);
+
+    // Back on: the key is dropped, so the store matches one that never had it.
+    const on = (await (await reloaded.PATCH(patch({ apiOnScreens: true }))).json()) as WithApi;
+    expect(on.apiOnScreens).toBe(true);
+    const { readStore: reread } = await import("../src/lib/store");
+    expect(await reread()).not.toHaveProperty("apiOnScreens");
+  });
+
   it("PATCH moves a feed between device pages and POST honors the page choice", async () => {
     const { PATCH, POST } = await importRoute();
     const moved = (await (
