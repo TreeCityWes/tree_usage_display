@@ -37,7 +37,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.5.1"
+#define FW_VERSION "0.5.3"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -360,6 +360,17 @@ struct BandSink {
 // arcs and ticks are the cyd_raster.h port, scanned in panel coordinates and clipped only at the pixel write, so
 // a pixel never depends on the band's origin (fix A1). Other primitives are TFT_eSPI's, translated by -oy:
 // rects, lines and text are integer and translation-invariant.
+#ifdef CYD_BENCH
+// Where a step's time goes (Day 9, cyd-bench only): the dial's arcs (each cydRaSmoothArc with its two end caps),
+// the needles, the rest of each band draw, and the dirty-rect pushes. Zeroed at each step's start.
+uint32_t benchArcUs = 0, benchArcN = 0, benchLineUs = 0, benchDrawUs = 0, benchPushUs = 0;
+#define CYD_BENCH_T0 const int64_t benchT0 = esp_timer_get_time()
+#define CYD_BENCH_ADD(v) ((v) += (uint32_t)(esp_timer_get_time() - benchT0))
+#else
+#define CYD_BENCH_T0
+#define CYD_BENCH_ADD(v)
+#endif
+
 struct BandDev {
   TFT_eSprite &s;
   int16_t oy;              // the panel row of band row 0
@@ -414,14 +425,25 @@ struct BandDev {
   void drawSmoothArc(int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t a0, uint32_t a1, uint32_t fg, uint32_t bg,
                      bool roundEnds = false) {
     (void)roundEnds;
-    if (!live || !hits(cydArcBox(x, y, r, ir, (int)a0, (int)a1))) return;
+    if (!live) return;
+    const CydRect box = cydArcBox(x, y, r, ir, (int)a0, (int)a1);
+    if (!hits(box)) return;
     BandSink k = sink();
-    cydRaSmoothArc(k, x, y, r, ir, a0, a1, fg, bg);
+    CYD_BENCH_T0;
+    // Scan only the segment's own box inside the dirty rects it meets (Day 9 dial step: each segment used to scan
+    // the whole ring).
+    cydRaSmoothArc(k, x, y, r, ir, a0, a1, fg, bg, cydArcRectsWindow(box, clip, rects, nRects));
+    CYD_BENCH_ADD(benchArcUs);
+#ifdef CYD_BENCH
+    benchArcN++;
+#endif
   }
   void drawWideLine(float ax, float ay, float bx, float by, float wd, uint32_t fg, uint32_t bg) {
     if (!live || !hits(cydLineBox(ax, ay, bx, by, wd))) return;
     BandSink k = sink();
+    CYD_BENCH_T0;
     cydRaWideLine(k, ax, ay, bx, by, wd, fg, bg);
+    CYD_BENCH_ADD(benchLineUs);
   }
   // Rows first (font height and datum), so text above or below the clip is never measured (A4). The return value
   // is unused by the draw code.
@@ -2163,12 +2185,18 @@ void flushRects() {
       stripPushes += strips;
       continue;
     }
-    bandDraw(g.box.y, g.box, &stepRects[g.first], g.end - g.first);
+    {
+      CYD_BENCH_T0;
+      bandDraw(g.box.y, g.box, &stepRects[g.first], g.end - g.first);
+      CYD_BENCH_ADD(benchDrawUs);
+    }
+    CYD_BENCH_T0;
     for (int j = g.first; j < g.end; j++) {
       const CydRect &r = stepRects[j];
       spr.pushSprite(r.x, r.y, r.x, r.y - g.box.y, r.w, r.h);
       rectPushes++;
     }
+    CYD_BENCH_ADD(benchPushUs);
   }
   nStepRects = 0;
 }
@@ -2250,6 +2278,9 @@ void stepDetail(int idx) {
 // push does not, as it sets no motion cadence (spec §4 frame budget).
 void animStep(uint32_t now) {
   const int64_t t0 = esp_timer_get_time();
+#ifdef CYD_BENCH
+  benchArcUs = benchArcN = benchLineUs = benchDrawUs = benchPushUs = 0;
+#endif
   const uint32_t pushes0 = rectPushes, strips0 = stripPushes, regions0 = regionRenders;
   uint8_t kind = STEP_NONE;
   const int page = animPage();
@@ -3347,6 +3378,8 @@ struct BenchResult {
   uint32_t subrects, subMax, strips;  // region steps: subrects pushed (total, most in one step) and tall-rect strips
   const char *invalid;  // nullptr = a valid measurement, else why not
   bool skipped;         // not run by this build's settings (reported, not counted as invalid)
+  // The worst anim step's split (Day 9): band draws, of which arcs (count) and needles, and the rect pushes.
+  uint32_t wDraw, wArc, wArcN, wLine, wPush;
 };
 
 void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed, uint32_t regions, uint32_t subrects,
@@ -3361,7 +3394,14 @@ void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed, uint32_t reg
     if (subrects > r.subMax) r.subMax = subrects;
     r.strips += strips;
   }
-  if (!full && us > r.animUs) r.animUs = us;
+  if (!full && us > r.animUs) {
+    r.animUs = us;
+    r.wDraw = benchDrawUs;
+    r.wArc = benchArcUs;
+    r.wArcN = benchArcN;
+    r.wLine = benchLineUs;
+    r.wPush = benchPushUs;
+  }
   if (us > r.fullUs) r.fullUs = us;
 }
 
@@ -3637,6 +3677,10 @@ void runBench() {
                   rrMean10 % 10, (unsigned long)r.steps, (unsigned long)r.pushed, (unsigned long)r.subrects,
                   (unsigned long)r.subMax, (unsigned long)r.strips,
                   r.skipped ? "skipped: " : (r.invalid ? "INVALID: " : "ok"), r.invalid ? r.invalid : "");
+    Serial.printf("CYD_BENCH %-13s worst step split: band draws %lu us (arcs %lu us in %lu calls, needles %lu us), "
+                  "rect pushes %lu us\n",
+                  k.name, (unsigned long)r.wDraw, (unsigned long)r.wArc, (unsigned long)r.wArcN,
+                  (unsigned long)r.wLine, (unsigned long)r.wPush);
     delay(400);
   }
   // After every case: the deepest the loop task's stack went (band draw lists, layout, the signatures).

@@ -47,6 +47,11 @@ const LIVE: Fx[] = [
   { id: "LIVE4", name: "FABLE", w: [["W", 25, 5100]] },
   { id: "LIVE5", name: "GROK API", pd: "$8.85", w: [["BAL", 89, -1, false, "$8.85"]] },
 ];
+// The RESET word's page rules (Day 9): a 19-letter name it would cut, and a name too wide for FONT4 either way.
+const LONG: Fx[] = [
+  { id: "LONG0", name: "OPENAI PLATFORM ORG", w: [["W", 10, 5100]] },
+  { id: "LONG1", name: "ANTIGRAVITY 3P", w: [["W", 40, 5100]] },
+];
 
 /** A fixture as the server would send it: `r` -1 means "no reset" (the firmware's `| -1L`), sent here as NaN. */
 function deviceFeed(fx: Fx): DeviceFeed {
@@ -101,7 +106,7 @@ function pageLines(landscape: boolean, label: string, fx: Fx[]): string[] {
 
 /** The whole table, in the C++ test's order (emitGolden). */
 export function goldenLines(): string[] {
-  const out = [...MIX, ...SHORT, ...LIVE].map(fixtureLine);
+  const out = [...MIX, ...SHORT, ...LIVE, ...LONG].map(fixtureLine);
   for (const landscape of [false, true]) {
     for (let n = 2; n <= 8; n += 1) {
       out.push(...pageLines(landscape, `mix-${n}`, MIX.slice(0, n)));
@@ -109,6 +114,8 @@ export function goldenLines(): string[] {
       out.push(...pageLines(landscape, `short-${n}`, SHORT.slice(0, n)));
     }
     out.push(...pageLines(landscape, "live-6", LIVE));
+    out.push(...pageLines(landscape, "long-6", [LONG[0], ...SHORT.slice(0, 5)]));
+    out.push(...pageLines(landscape, "wide-2", [LONG[1], SHORT[0]]));
   }
   return out;
 }

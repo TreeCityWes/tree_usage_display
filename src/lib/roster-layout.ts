@@ -167,6 +167,8 @@ export type RosterPage = {
   statusRoom: number;
   statusRight: boolean;
   statusShort: boolean;
+  /** Offer `RESET 4H 59M` (rosterLayout clears it page-wide: a row misses it, or it costs FONT4 or a whole name). */
+  resetWord: boolean;
   slotX0: number;
   slotX1: number;
   slotDy: number;
@@ -179,7 +181,18 @@ export function rosterPage(w: number, h: number, n: number, font: TftFont): Rost
   const inner = innerMin(h, nn);
   const f: TftFont = font === 4 && font4Fits(inner) ? 4 : 2;
   const fh = FONT_H[f];
-  const base = { w, h, n: nn, land: w > h, font: f, innerMin: inner, barH: barHeight(inner), nameX: CYD_EDGE, slotX1: w - CYD_EDGE };
+  const base = {
+    w,
+    h,
+    n: nn,
+    land: w > h,
+    font: f,
+    innerMin: inner,
+    barH: barHeight(inner),
+    nameX: CYD_EDGE,
+    slotX1: w - CYD_EDGE,
+    resetWord: true,
+  };
   if (!base.land) {
     const free = Math.max(0, inner - fh - FONT_H[2]);
     const gap = Math.min(idiv(free, 3), P_GAP_MAX);
@@ -439,7 +452,7 @@ function dollarText(disp: string, pd: string, word: string): string | null {
 /**
  * cydRaStatusText: the state word, a live BAL window's dollar text, the
  * soonest reset (idle and BAL skipped), then the spend. Forms longest first,
- * the first that fits the page's status room wins (`5H 4H 59M`, `4H 59M`,
+ * the first that fits the page's status room wins (`RESET 4H 59M`, `4H 59M`,
  * `4H`; `$8.85 LEFT`, `$8.85`; `$2.10 SPENT`, `$2.10`); short-form pages skip
  * the long ones; if none fits, the shortest is cut with `.`.
  */
@@ -461,7 +474,7 @@ export function rosterStatusText(p: RosterPage, f: RosterFeedIn): { text: string
     } else if (soon >= 0) {
       kind = "reset";
       const full = durFull(f.w[soon].resetMin);
-      if (!p.statusShort) cand.push(`${f.w[soon].k} ${full}`, full);
+      if (!p.statusShort) cand.push(...(p.resetWord ? [`RESET ${full}`] : []), full);
       cand.push(durShort(f.w[soon].resetMin));
     } else if (f.pd) {
       kind = "spend";
@@ -524,11 +537,56 @@ export function rosterLayout(feeds: DeviceFeed[], landscape: boolean): RosterGeo
   const n = shown.length;
   const ins = shown.map(rosterFeedIn);
   let p = rosterPage(W, H, n, 2);
-  const statuses = ins.map((f) => rosterStatusText(p, f));
-  const statusW = statuses.map((s) => (s.text ? tw2(s.text) : 0));
   const names = ins.map((f) => f.name);
-  if (n > 0 && chooseFont(W, H, n, names, statusW) === 4) p = rosterPage(W, H, n, 4);
+  let statuses = ins.map((f) => rosterStatusText(p, f));
+  const resets = () => statuses.filter((s) => s.kind === "reset");
+  const withWord = () => resets().filter((s) => s.text.startsWith("RESET ")).length;
+  // The word is all or nothing on a page: one reset too long for it (`RESET
+  // 3D 13H` misses the 84 px landscape column, `RESET 32M` fits) drops it
+  // from every row. cydRaLayout.
+  if (withWord() > 0 && withWord() < resets().length) {
+    p = { ...p, resetWord: false };
+    statuses = ins.map((f) => rosterStatusText(p, f));
+  }
+  let statusW = statuses.map((s) => (s.text ? tw2(s.text) : 0));
+  let font4 = n > 0 && chooseFont(W, H, n, names, statusW) === 4;
+  // Big names win over the word: when the RESET word alone costs the FONT4
+  // names, drop it (`4H 59M` still reads as a countdown).
+  if (!font4 && withWord() > 0 && font4Fits(innerMin(H, rosterFeeds(n)))) {
+    const plain = { ...p, resetWord: false };
+    const plainStatuses = ins.map((f) => rosterStatusText(plain, f));
+    const plainW = plainStatuses.map((s) => (s.text ? tw2(s.text) : 0));
+    if (chooseFont(W, H, n, names, plainW) === 4) {
+      font4 = true;
+      p = plain;
+      statuses = plainStatuses;
+      statusW = plainW;
+    }
+  }
+  if (font4) p = { ...rosterPage(W, H, n, 4), resetWord: p.resetWord };
   const measure = p.font === 4 ? tw4 : tw2;
+  // Whole names win over the word too: when it cuts a name the plain status
+  // leaves whole (a 19-letter name beside `RESET 3D 13H` in a portrait FONT2
+  // row), drop it. The font stays: plain statuses are narrower. cydRaLayout.
+  const cutRows = (ws: number[]) =>
+    names.map((nm, i) => {
+      const nameW = measure(nm);
+      return nameW > nameRoom(p, statusKept(p, nameW, ws[i]));
+    });
+  if (p.resetWord && withWord() > 0) {
+    const cutWord = cutRows(statusW);
+    if (cutWord.some(Boolean)) {
+      const plain = { ...p, resetWord: false };
+      const plainStatuses = ins.map((f) => rosterStatusText(plain, f));
+      const plainW = plainStatuses.map((s) => (s.text ? tw2(s.text) : 0));
+      const cutPlain = cutRows(plainW);
+      if (cutWord.some((c, i) => c && !cutPlain[i])) {
+        p = plain;
+        statuses = plainStatuses;
+        statusW = plainW;
+      }
+    }
+  }
 
   const rows = shown.map((feed, i): RosterRowGeom => {
     const f = ins[i];
