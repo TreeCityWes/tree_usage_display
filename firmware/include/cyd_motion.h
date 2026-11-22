@@ -87,6 +87,21 @@ static inline uint32_t cydTrackKey(const char* id, const char* code, int wa, int
   return cydFnv(h, v, sizeof(v));
 }
 
+// ---- Paint decision (buffer rule 1) ---------------------------------------------------------------------
+// The footer as labelSig hashes it: what it shows (kind, pips, the text as drawn and its ink), never the raw
+// counts behind it.
+static inline uint32_t cydFooterSig(uint32_t h, const CydFooterView& v) {
+  const int32_t k[3] = {v.kind, v.pips, v.ink};
+  h = cydFnv(h, k, sizeof(k));
+  return cydFnvStr(h, v.text);
+}
+// A rebuild pushes nothing when the panel already shows the frame: a valid frame whose layout, labels and marks
+// all match the signatures taken for the new one.
+static inline bool cydPaintSkip(bool pushedValid, uint32_t frame, uint32_t labels, uint32_t marks,
+                                uint32_t pushedFrame, uint32_t pushedLabels, uint32_t pushedMarks) {
+  return pushedValid && frame == pushedFrame && labels == pushedLabels && marks == pushedMarks;
+}
+
 // ---- One animated value -------------------------------------------------------------------------------
 // A resting track has moving = false. A moving track holds `from` until startMs (a Day 8 demo start may lie
 // in the future), eases to `to` over CYD_TWEEN_MS, then commits.
@@ -411,10 +426,8 @@ static inline bool cydEntryChargeOn(bool roster, int rosterCharge, uint32_t step
   if (!roster) return snapDial == 0;
   return snapRoster == 0 && cydRosterChargeOn(rosterCharge, stepMs);
 }
-// The stagger row of roster feed i (Day 8 fix 6): its visual row. The landscape 5-8 roster has two columns, with
-// feed i in row i / 2 (cydLandscapeCellY), so 8 feeds finish at 3·30 + 450 = 540 ms; every other roster is one
-// column, row i (portrait 8 rows: 660 ms).
-static inline int cydChargeRow(int i, bool landscape, int nFeeds) { return landscape && nFeeds > 4 ? i / 2 : i; }
+// A stagger row's start and end (Day 8 fix 6). Layout A is one row per feed in both orientations, so roster feed i
+// is row i (cydRaChargeRow): 8 feeds finish at 7·30 + 450 = 660 ms (cydRaChargeEndMs).
 static inline uint32_t cydChargeRowStart(int row) { return (uint32_t)row * CYD_CHARGE_STAGGER_MS; }
 static inline uint32_t cydChargeRowEnd(int row) { return cydChargeRowStart(row) + CYD_TWEEN_MS; }
 // Turn track t into a charge: from `from` (0) up to its target, starting at startMs. Its other windows rest at
@@ -529,17 +542,18 @@ static inline CydRect cydDialSegBox(int cx, int cy, int r, int ir, int lo, int h
   return box;
 }
 
-// The x span of bar cells [lo, hi) for a bar at x with cells `cell` wide, and the bar's rows plus the tick
-// overhangs above and below.
-static inline CydRect cydBarCellsBox(int x, int y, int h, int cell, int lo, int hi) {
+// The x span of bar cells [lo, hi) for a bar at x with cells `cell` wide. A bar with ticks (detail rows) takes
+// its rows plus the tick overhangs above and below; a tickless bar (the layout A roster) only its own rows, so a
+// step pushes no scanline the bar never draws on.
+static inline CydRect cydBarCellsBox(int x, int y, int h, int cell, int lo, int hi, bool ticks = true) {
   if (hi <= lo) {
     const CydRect none = {0, 0, 0, 0};
     return none;
   }
+  const int over = ticks ? SEG_TICK_BAR_OVERHANG : 0;
   const int x0 = x + lo * (cell + SEG_BAR_GAP);
   const int x1 = x + hi * (cell + SEG_BAR_GAP) - SEG_BAR_GAP;
-  const CydRect box = {(int16_t)x0, (int16_t)(y - SEG_TICK_BAR_OVERHANG), (int16_t)(x1 - x0),
-                       (int16_t)(h + 2 * SEG_TICK_BAR_OVERHANG)};
+  const CydRect box = {(int16_t)x0, (int16_t)(y - over), (int16_t)(x1 - x0), (int16_t)(h + 2 * over)};
   return box;
 }
 
@@ -563,51 +577,6 @@ static inline CydRect cydDetailDigitBox(const CydDetail& d, int value, bool wait
   const int w = cydDigitGroupW(h, value, waiting, minCells);
   const int right = cydCentredRight(d.digitCx, w);
   const CydRect r = {(int16_t)(right - w), (int16_t)(d.digitCy - h / 2), (int16_t)w, (int16_t)h};
-  return r;
-}
-
-// The values whose FONT2 text can be the widest while a tween runs between lo and hi (either order): both
-// ends, the largest value of every digit count in range (9, 99, 999), and 1000 (printed `999+`) when the
-// range passes 999. Returns how many it wrote (at most 6). FONT2's digits share one advance, so a text's
-// width depends only on its digit count and suffix, and these cover every count and suffix in range. The
-// caller measures each one (cydValueSlotW) rather than assuming which is widest: `999%` is wider than `999+`.
-static inline int cydWideCandidates(int lo, int hi, int* out) {
-  if (lo > hi) {
-    const int t = lo;
-    lo = hi;
-    hi = t;
-  }
-  if (lo < 0) lo = 0;
-  if (hi < 0) hi = 0;
-  int n = 0;
-  out[n++] = lo;
-  if (hi != lo) out[n++] = hi;
-  const int nines[3] = {9, 99, 999};
-  for (int k = 0; k < 3; k++)
-    if (nines[k] > lo && nines[k] < hi) out[n++] = nines[k];
-  if (lo <= 999 && hi > 999 && hi != 1000) out[n++] = 1000;
-  return n;
-}
-
-// The FONT2 value slot's width across a tween from `from` to `to`: the widest formatted candidate, measured by
-// width(text). The landscape-dense name slot reserves it, so the name keeps one width while the value counts.
-template <typename W>
-static inline int cydValueSlotW(int from, int to, W width) {
-  int c[6];
-  const int n = cydWideCandidates(from, to, c);
-  int best = 0;
-  for (int k = 0; k < n; k++) {
-    char t[8];
-    cydPctText(t, sizeof(t), c[k]);
-    const int w = width(t);
-    if (w > best) best = w;
-  }
-  return best;
-}
-
-// A right-aligned FONT2 value box (16 px tall) that is w px wide.
-static inline CydRect cydValueBox(int right, int top, int w) {
-  const CydRect r = {(int16_t)(right - w), (int16_t)top, (int16_t)w, 16};
   return r;
 }
 

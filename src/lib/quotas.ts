@@ -173,7 +173,7 @@ export function formatEta(at: number): string {
 
 /** Soonest window projected to fill, formatted for the device; undefined when nothing is projected. */
 function feedEta(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
-  const projections = WINDOW_KEYS.filter((key) => windows[key].metered)
+  const projections = readingKeys(windows)
     .map((key) => projectFullAt(state.samples?.[key], windows[key].limit, windows[key].resetAt, now))
     .filter((at): at is number => at !== null);
   if (projections.length === 0) return undefined;
@@ -232,9 +232,11 @@ function windowSnapshot(
   thresholds: { warnAt: number; critAt: number },
 ): WindowSnapshot {
   const limit = Math.max(1, feed.limits[key]);
+  // Only a live collector reports an idle window; a manual feed never has one.
+  const idle = isLiveFeed(feed) && state.windows[key].idle === true;
   // Negative raw usage is a BAL window whose balance sits above the configured
   // budget: the bar reads 0% used, but `remaining` keeps the true balance.
-  const raw = state.windows[key].used;
+  const raw = idle ? 0 : state.windows[key].used;
   const used = Math.max(0, raw);
   const pct = (used / limit) * 100;
   // Live feeds record which windows the provider actually meters. Until the
@@ -250,10 +252,16 @@ function windowSnapshot(
     resetAt: state.windows[key].resetAt ?? state.windows[key].startedAt + windowMs(key, state.windows[key].code),
     // Levels come from the whole percent the screens print, so "70%" is never
     // drawn in the ok colour beside a 70% warn tick.
-    level: alertLevel(Math.round(pct), thresholds.warnAt, thresholds.critAt),
+    level: idle ? "ok" : alertLevel(Math.round(pct), thresholds.warnAt, thresholds.critAt),
     metered,
     code: state.windows[key].code ?? WINDOW_CODE[key],
+    ...(idle ? { idle: true } : {}),
   };
+}
+
+/** Windows that carry a live reading: metered and not idle. These alone set a feed's worst value, level and ETA. */
+export function readingKeys(windows: Record<WindowKey, WindowSnapshot>): WindowKey[] {
+  return WINDOW_KEYS.filter((key) => windows[key].metered && !windows[key].idle);
 }
 
 export function feedSnapshot(
@@ -269,10 +277,7 @@ export function feedSnapshot(
     day: windowSnapshot(feed, "day", state, thresholds),
     week: windowSnapshot(feed, "week", state, thresholds),
   };
-  const worstPct = Math.max(
-    0,
-    ...WINDOW_KEYS.filter((key) => windows[key].metered).map((key) => windows[key].pct),
-  );
+  const worstPct = Math.max(0, ...readingKeys(windows).map((key) => windows[key].pct));
   const eta = feedEta(windows, state, now);
   return {
     id: feed.id,
@@ -383,6 +388,8 @@ export function demoStore(store: Store, now: number): Store {
       const offset = (hash32(`${seed}:reset`) % 1000) / 1000;
       windows[key] = {
         ...prev.windows[key],
+        // The recording synthesizes a reading for every window, so none is idle.
+        idle: undefined,
         used: at(now),
         startedAt: now - WINDOW_MS[key] * (0.2 + 0.6 * offset),
         resetAt: now + WINDOW_MS[key] * (0.2 + 0.6 * offset),
@@ -504,7 +511,8 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
     // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
     const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";
     const metered = WINDOW_KEYS.filter((key) => f.windows[key].metered);
-    const worstKey = metered.slice().sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
+    // An idle window is drawn, but never the worst one (so it never sets `pd`).
+    const worstKey = readingKeys(f.windows).sort((a, b) => f.windows[b].pct - f.windows[a].pct)[0];
     const config = configs.get(f.id);
     const { warnAt, critAt } = config
       ? feedThresholds(config)
@@ -532,8 +540,10 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
           l: w.limit,
           p: Math.round(w.pct),
           lv: w.level,
-          r: Math.max(0, Math.round((w.resetAt - now) / 60_000)),
-          ...(dollar(w) ? { d: usdDisplay(w) } : {}),
+          // An idle window has no reset: its `resetAt` only slides forward with the clock, so no `r` is sent.
+          ...(w.idle ? {} : { r: Math.max(0, Math.round((w.resetAt - now) / 60_000)) }),
+          ...(dollar(w) && !w.idle ? { d: usdDisplay(w) } : {}),
+          ...(w.idle ? { i: 1 as const } : {}),
         };
       }),
     };
@@ -579,6 +589,8 @@ export type CollectorWindowPatch = {
   resetAt?: number;
   /** Display label for this meter ("5H", "M", "BAL"); defaults to H/D/W. */
   code?: string;
+  /** Known window with no meter running right now: stored as used 0, no reset, no samples. */
+  idle?: true;
 };
 
 export function applyCollectorWindows(
@@ -603,6 +615,11 @@ export function applyCollectorWindows(
       continue;
     }
     metered.push(key);
+    if (patch.idle) {
+      // Shown, not running: no usage, no reset, and no burn history to fit an ETA to.
+      nextWindows[key] = { used: 0, startedAt: now, code: patch.code, idle: true };
+      continue;
+    }
     // BAL windows may report negative "used" — a balance above the budget line.
     const used = patch.code === "BAL" ? patch.used : Math.max(0, patch.used);
     const startedAt = patch.resetAt ? patch.resetAt - windowMs(key, patch.code) : prev.windows[key].startedAt;

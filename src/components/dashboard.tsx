@@ -72,13 +72,13 @@ function FeedStatusRow({ feed, now }: { feed: FeedSnapshot; now: number }) {
       <div className="mt-2 flex gap-2">
         {metered.map((key) => {
           const w = feed.windows[key];
-          const color = muted ? phosphor.dim : LEVEL_COLOR[w.level];
+          const color = muted || w.idle ? phosphor.dim : LEVEL_COLOR[w.level];
           return (
             <div key={key} className="min-w-0 flex-1">
               <div className="flex justify-between gap-1 text-[10px] leading-none">
                 <span style={{ color: muted ? phosphor.dim : phosphor.accent }}>{w.code}</span>
                 <span className="truncate font-mono" style={{ color }}>
-                  {windowText(feed, key)}
+                  {w.idle ? "idle" : windowText(feed, key)}
                 </span>
               </div>
               <div className="mt-1 h-[4px] w-full" style={{ background: phosphor.panel }}>
@@ -205,7 +205,7 @@ export function Dashboard() {
       setSnapshot(data);
       setStatus("live");
       setError(null);
-      const visual = JSON.stringify(data.device?.f.map((f) => ({ id: f.id, p: f.p, st: f.st, w: f.w.map((w) => [w.k, w.p, w.d]) })));
+      const visual = JSON.stringify(data.device?.f.map((f) => ({ id: f.id, p: f.p, st: f.st, w: f.w.map((w) => [w.k, w.p, w.d, w.i]) })));
       if (visual !== lastVisual.current) setSweepKey((k) => k + 1);
       lastVisual.current = visual;
       setPollPulse(true);

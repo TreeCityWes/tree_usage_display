@@ -1,9 +1,8 @@
 import { configuredSources } from "@/lib/collectors/configured";
-import { buildSnapshots } from "@/lib/quotas";
+import { buildSnapshots, readingKeys } from "@/lib/quotas";
 import { credential } from "@/lib/secrets";
 import { readStore, writeStore } from "@/lib/store";
 import {
-  WINDOW_KEYS,
   type FeedAlertState,
   type FeedSnapshot,
   type FeedSource,
@@ -63,8 +62,7 @@ export async function sendWebhook(url: string, message: string): Promise<boolean
 
 /** The window a feed's worst reading came from, for the message body ("5H", "M", "W"…). */
 function worstWindowCode(feed: FeedSnapshot): string {
-  const metered = WINDOW_KEYS.filter((key) => feed.windows[key].metered);
-  const worst = metered.slice().sort((a, b) => feed.windows[b].pct - feed.windows[a].pct)[0];
+  const worst = readingKeys(feed.windows).sort((a, b) => feed.windows[b].pct - feed.windows[a].pct)[0];
   return worst ? feed.windows[worst].code : "";
 }
 
@@ -75,6 +73,12 @@ export function alertMessage(feed: FeedSnapshot, kind: "crit" | "recovered"): st
   return kind === "crit"
     ? `AI Usage Monitor: ${feed.label} at ${pct}%${where}`
     : `AI Usage Monitor: ${feed.label} recovered, now ${pct}%${where}`;
+}
+
+/** A feed that meters at least one window, with every metered window idle: it carries no reading at all. */
+export function allIdle(feed: FeedSnapshot): boolean {
+  const metered = Object.values(feed.windows).filter((w) => w.metered);
+  return metered.length > 0 && metered.every((w) => w.idle === true);
 }
 
 export type PendingAlert = { feedId: string; message: string };
@@ -106,6 +110,13 @@ export function alertTransitions(
       continue;
     }
     const prev = previous[feed.id];
+    // Every metered window idle (Claude's 5H between sessions on a 5H-only feed): there is no reading, so
+    // the snapshot's 0% and `ok` are placeholders, not a recovery. Keep the last alert state and send
+    // nothing; the next live reading is then compared with the level the feed really had.
+    if (allIdle(feed)) {
+      if (prev) alerts[feed.id] = prev;
+      continue;
+    }
     const prevLevel = prev?.level ?? "ok";
     const notifiedAt = prev?.notifiedAt;
     const cooling = notifiedAt !== undefined && now - notifiedAt < ALERT_COOLDOWN_MS;

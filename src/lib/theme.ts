@@ -1,3 +1,4 @@
+import { alphaBlend } from "@/lib/contrast";
 import type { AlertLevel, Store } from "@/lib/types";
 
 /**
@@ -220,6 +221,22 @@ export function themeFromWire(wire?: string): ThemeSpec {
 
 export function isValidThemeKey(key: string): boolean {
   return key === "custom" || THEME_KEYS.includes(key);
+}
+
+/**
+ * Unlit marks (bar cells, dial segments) are `line` blended toward `bg` at
+ * this alpha (of 255), so they sit well under the lit ones on the CYD's TN
+ * panel, where full `line` cells read almost as bright as lit cells. The
+ * firmware draws the same colour with `tft.alphaBlend(CYD_UNLIT_ALPHA,
+ * COL_LINE, COL_BG)`; keep the two in lockstep. `alphaBlend` here is that
+ * routine on RGB565 (quantise, packed shifts, expand), so the preview shows the
+ * panel's own value; the vectors are shared with `cyd_band_test.cpp`.
+ */
+export const UNLIT_ALPHA = 96;
+
+/** The colour of an unlit bar cell, dial segment or seven-segment ghost for a theme. */
+export function unlitColor(spec: Pick<ThemeSpec, "line" | "bg">): string {
+  return alphaBlend(UNLIT_ALPHA, spec.line, spec.bg);
 }
 
 export const LEVEL_COLOR: Record<AlertLevel, string> = {

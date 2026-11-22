@@ -61,6 +61,11 @@ export type WindowState = {
   resetAt?: number;
   /** Display label override from the collector ("5H", "M", "BAL"); default is H/D/W. */
   code?: string;
+  /**
+   * The provider knows this window but has no meter running right now (Claude's
+   * 5-hour session between sessions). Stored with `used` 0 and no `resetAt`.
+   */
+  idle?: boolean;
 };
 
 export type FeedState = {
@@ -137,6 +142,11 @@ export type WindowSnapshot = {
   metered: boolean;
   /** Short display label ("H", "5H", "W", "M", "BAL"). */
   code: string;
+  /**
+   * Shown but not running (see WindowState.idle): pct 0, level ok, and never
+   * part of the worst value, the level, the ETA, alerts or the dial window.
+   */
+  idle?: boolean;
 };
 
 export type FeedSnapshot = {
@@ -170,16 +180,28 @@ export type DeviceWindow = {
   l: number;
   p: number;
   lv: AlertLevel;
-  /** Minutes until this window resets. */
-  r: number;
+  /** Minutes until this window resets. Omitted on an idle window, which has no reset. */
+  r?: number;
   /**
    * Dollar text for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise).
    * On the redesigned screens it never replaces the numerals: dials, bars,
    * digits and window rows draw `p`, and the status slot prints the feed's `pd`.
-   * The current LCD preview and firmware still print `d` in place of the
-   * percent, so it stays on the wire for them.
+   * The layout-A roster prints a BAL window's `d` as its status ("$8.85 left");
+   * detail screens and older firmware still print `d` in place of the percent.
+   * Never sent on an idle window.
    */
   d?: string;
+  /**
+   * 1 = idle: the provider has no meter running for this window right now
+   * (Claude's 5H between sessions). Sent with `u` 0, `p` 0, `lv` "ok" and no
+   * `r`: an idle window has no reset, and a countdown that slides forward on
+   * every poll would read as one. Screens draw an empty bar and the word
+   * `idle` in `dim`, and leave the window out of the alert count, the
+   * dial-window choice, the feed's worst value and level, and the
+   * soonest-reset text. Omitted otherwise; older firmware ignores the key,
+   * reads the missing `r` as no reset, and shows "5H 0%".
+   */
+  i?: 1;
 };
 
 export type DeviceFeed = {

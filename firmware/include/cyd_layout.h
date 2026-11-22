@@ -47,32 +47,6 @@ static inline int cydDialWindow(const int* pct, int n) {
   return best;
 }
 
-// Roster bar lines: the dial window plus the next-worst ones, at most maxLines, drawn in payload order
-// (shortest window first) so rows do not reshuffle as usage moves. Returns the count; *worstLine is the
-// dial window's position in out (-1 when there are no windows).
-static inline int cydRosterLines(const int* pct, int n, int maxLines, int* out, int* worstLine) {
-  *worstLine = -1;
-  if (n <= 0 || maxLines <= 0) return 0;
-  bool take[8] = {false};
-  if (n > 8) n = 8;
-  const int dial = cydDialWindow(pct, n);
-  take[dial] = true;
-  for (int picked = 1; picked < maxLines && picked < n; picked++) {
-    int next = -1;
-    for (int i = 0; i < n; i++) {
-      if (!take[i] && (next < 0 || pct[i] > pct[next])) next = i;
-    }
-    take[next] = true;
-  }
-  int count = 0;
-  for (int i = 0; i < n; i++) {
-    if (!take[i]) continue;
-    if (i == dial) *worstLine = count;
-    out[count++] = i;
-  }
-  return count;
-}
-
 // ---- Values. FONT2 slots print `p%` or `999+` (§3 fitting rule 4).
 static inline void cydPctText(char* out, size_t n, int p) {
   if (p < 0) p = 0;
@@ -90,67 +64,6 @@ static inline int cydDigitH(int h2, int h3, int value, bool waiting, int minCell
   const int cells = cydDigitCells(value, waiting);
   return (cells >= 3 || minCells >= 3) ? h3 : h2;
 }
-
-// ---- Portrait roster, 2-4 feeds (content [26,294)).
-struct CydRosterP {
-  int16_t stride;
-  uint8_t h2, h3, lines;
-  int16_t lineTop, linePitch;
-};
-// One feed never shows the roster (it pins to its detail page, cydSelectScreen); n < 2 gets the two-feed
-// layout only so the call is total.
-static inline CydRosterP cydRosterPortrait(int n) {
-  if (n >= 4) return {67, 30, 24, 1, 40, 22};
-  if (n == 3) return {89, 40, 30, 2, 48, 20};
-  return {134, 48, 34, 3, 58, 22};
-}
-#define CYD_P_DIGIT_RIGHT 232
-#define CYD_P_BAR_X 36
-#define CYD_P_BAR_RIGHT 195        // x 36-195, 159 px exact
-#define CYD_P_BAR_RIGHT_STATE 155  // x 36-155 (5 px cells) on every line of a feed showing a state word
-#define CYD_P_BAR_H 10
-// Right text wider than this pulls the bar in. 232 - 195 - 4 = 33 keeps a strict 4 px gap to the bar
-// (§3 said 37, which left 0-3 px for 34-37 px text; Day 5b council).
-#define CYD_P_LINE_TEXT_ROOM (CYD_P_DIGIT_RIGHT - CYD_P_BAR_RIGHT - 4)
-// Where a portrait bar line's bar ends (exclusive), given its right text's width.
-static inline int cydPortraitBarRight(int rightTextW, bool stateShown) {
-  if (stateShown) return CYD_P_BAR_RIGHT_STATE;
-  if (rightTextW > CYD_P_LINE_TEXT_ROOM) return CYD_P_DIGIT_RIGHT - rightTextW - 4;
-  return CYD_P_BAR_RIGHT;
-}
-
-// Portrait roster, 5-8 feeds: stride 33.
-#define CYD_P_DENSE_STRIDE 33
-#define CYD_P_DENSE_NAME_RIGHT 136
-#define CYD_P_DENSE_CODE_X 140
-#define CYD_P_DENSE_CODE_W 56
-#define CYD_P_DENSE_BAR_X 8
-#define CYD_P_DENSE_BAR_RIGHT 227  // x 8-227, 219 px trimmed
-#define CYD_P_DENSE_BAR_H 8
-
-// ---- Landscape roster, 2-4 feeds (content [26,214), 188 px): one column, block centred.
-static inline int cydRosterLandscapeStride(int n) { return 188 / (n < 2 ? 2 : n); }
-// The row origin: the row block spans row+4 to row+34 and is centred in its stride.
-static inline int cydRosterLandscapeRow(int n, int i) {
-  if (n < 2) n = 2;
-  const int stride = cydRosterLandscapeStride(n);
-  const int cellTop = CYD_CONTENT_TOP + (188 - n * stride) / 2 + i * stride;
-  return cellTop + (stride - 30) / 2 - 4;
-}
-#define CYD_L_NAME_RIGHT 152
-#define CYD_L_CODE_X 156
-#define CYD_L_BAR_X 156
-#define CYD_L_BAR_RIGHT 235  // 79 px
-#define CYD_L_BAR_H 8
-#define CYD_L_DIGIT_RIGHT 312
-#define CYD_L_H2 30
-#define CYD_L_H3 24
-
-// Landscape roster, 5-8 feeds: 148x47 cells at x 8 and x 164, in reading order.
-#define CYD_L_CELL_W 148
-#define CYD_L_CELL_H 47
-static inline int cydLandscapeCellX(int i) { return (i % 2) ? 164 : 8; }
-static inline int cydLandscapeCellY(int i) { return CYD_CONTENT_TOP + (i / 2) * CYD_L_CELL_H; }
 
 // ---- Footer. Up to 9 pips, 6x4 with a 3 px gap, centred; none for a single feed.
 #define CYD_PIP_W 6
@@ -181,6 +94,45 @@ static inline uint8_t cydFooterKind(bool coldStart, bool linkLost, int eligibleF
 static inline void cydAlertText(char* out, size_t n, int alerts, bool words) {
   if (!words) snprintf(out, n, "%d", alerts);
   else snprintf(out, n, "%d ALERT%s", alerts, alerts == 1 ? "" : "S");
+}
+// The footer exactly as drawn: its kind, the pip count and the right text with its ink. drawFooter draws this
+// and labelSig hashes it, so a change the footer does not show (a feed off the page going stale while the text
+// stays `NOMINAL`) pushes nothing. severity is cydSeverity's: the worst level among the eligible feeds, or -1
+// when none is eligible. ink: 0 `dim`, 1 `warn`, 2 `crit` (LINK LOST is `warn`; alerts take the worst eligible
+// level, at least `warn`). `N ALERTS` drops to the bare number when the words miss the room right of the pips.
+#define CYD_FOOT_INK_DIM 0
+#define CYD_FOOT_INK_WARN 1
+#define CYD_FOOT_INK_CRIT 2
+struct CydFooterView {
+  uint8_t kind;
+  uint8_t pips;
+  uint8_t ink;
+  char text[24];
+};
+template <typename Measure>
+CydFooterView cydFooterView(bool coldStart, bool linkLost, int severity, int alerts, const char* hhmm, int scrW,
+                            int screens, int feeds, Measure measure) {
+  CydFooterView v;
+  v.kind = cydFooterKind(coldStart, linkLost, severity >= 0 ? 1 : 0, alerts);
+  const bool takesCentre = v.kind == CYD_FOOT_LINK_LOST || v.kind == CYD_FOOT_NO_FRESH || v.kind == CYD_FOOT_EMPTY;
+  v.pips = (uint8_t)(takesCentre ? 0 : cydPipCount(screens, feeds));
+  v.ink = CYD_FOOT_INK_DIM;
+  v.text[0] = 0;
+  if (v.kind == CYD_FOOT_LINK_LOST) {
+    snprintf(v.text, sizeof(v.text), "LINK LOST %s", hhmm ? hhmm : "");
+    v.ink = CYD_FOOT_INK_WARN;
+  } else if (v.kind == CYD_FOOT_NO_FRESH) {
+    snprintf(v.text, sizeof(v.text), "NO FRESH DATA");
+  } else if (v.kind == CYD_FOOT_ALERTS) {
+    // Room from the pips' right edge (+6) to the right margin; only the number shows if the words miss it.
+    const int left = v.pips ? cydPipX(scrW, v.pips, 0) + cydPipsWidth(v.pips) + 6 : scrW / 2;
+    cydAlertText(v.text, sizeof(v.text), alerts, true);
+    if (measure(v.text) > scrW - CYD_EDGE - left) cydAlertText(v.text, sizeof(v.text), alerts, false);
+    v.ink = severity >= 2 ? CYD_FOOT_INK_CRIT : CYD_FOOT_INK_WARN;
+  } else if (v.kind == CYD_FOOT_NOMINAL) {
+    snprintf(v.text, sizeof(v.text), "NOMINAL");
+  }
+  return v;
 }
 
 // ---- Fitting (§3 rules 1-2): the text itself when it fits, else the longest prefix (trailing spaces
@@ -419,6 +371,82 @@ static inline int cydDetailRows(const int* pct, int n, int* out) {
     out[count++] = next;
   }
   return count;
+}
+// A detail row's right text exactly as drawn (the phone's rowResetText): the state word on every row, else the
+// window's short reset (cydDurShort); "" for BAL, an idle window or a missing reset. labelSig hashes this
+// string, not the raw minutes, so a minute that leaves the text alone (`3H` at 239 and 238) pushes nothing.
+static inline void cydDetailRowText(char* out, size_t n, uint8_t state, const char* k, long resetMin, bool idle) {
+  if (n == 0) return;
+  if (state != CYD_STATE_NONE) snprintf(out, n, "%s", cydStateWord(state));
+  else if (!idle && k && strcmp(k, "BAL") != 0 && resetMin >= 0) cydDurShort(out, n, resetMin);
+  else out[0] = 0;
+}
+
+// The detail page's windows: one selection for the drawer, labelSig and the phone's detailWindows()
+// (tile-layout.ts). The dial takes the worst live window (cydRaDialWindow's rule: the highest percent, idle
+// windows skipped, first on ties). With no live window the dial draws as waiting and the first window becomes
+// the head: its label and the word `idle` sit in the dial's window-word slot (cydIdleHead). The rows are the
+// windows left over, live ones next-worst first, then idle ones, payload order on ties: at most 2, because a feed
+// carries at most 3 windows and one is always the dial's or the head. `used / limit` is printed only for a
+// one-window feed whose window is live (an idle window's `0 / limit` would read as a reading).
+struct CydDetailPick {
+  int8_t dial;     // -1: no live window (a waiting feed, or every window idle)
+  int8_t head;     // every window idle: the first one, shown in the vacant dial area; else -1
+  int8_t rows[2];
+  int8_t nRows;
+  bool usedLimit;
+};
+static inline CydDetailPick cydDetailPick(const int* pct, const bool* idle, int n) {
+  CydDetailPick p = {-1, -1, {-1, -1}, 0, false};
+  if (n > 3) n = 3;
+  bool used[3] = {false, false, false};
+  for (int i = 0; i < n; i++) {
+    if (idle && idle[i]) continue;
+    if (p.dial < 0 || pct[i] > pct[p.dial]) p.dial = (int8_t)i;
+  }
+  if (p.dial >= 0) {
+    used[p.dial] = true;
+  } else if (n > 0) {
+    p.head = 0;
+    used[0] = true;
+  }
+  for (int picked = 0; picked < 2; picked++) {
+    int next = -1;
+    for (int i = 0; i < n; i++) {
+      if (used[i]) continue;
+      if (next < 0) {
+        next = i;
+        continue;
+      }
+      const bool ii = idle && idle[i], ni = idle && idle[next];
+      if (ni != ii ? ni : (!ii && pct[i] > pct[next])) next = i;  // live before idle; among live, the higher percent
+    }
+    if (next < 0) break;
+    used[next] = true;
+    p.rows[p.nRows++] = (int8_t)next;
+  }
+  p.usedLimit = n == 1 && p.dial >= 0;
+  return p;
+}
+
+// The head of an all-idle feed, in the window-word slot: the window's label and the word `idle` side by side,
+// centred on cx, each middle-left at wordCy (the label in the code ink, `idle` in `dim`). The label is the full
+// word where the pair fits the slot's 60 px, else the code.
+#define CYD_IDLE_WORD "idle"
+#define CYD_HEAD_GAP 5
+struct CydIdleHead {
+  const char* label;
+  int16_t labelX, idleX, w;
+};
+template <typename Measure>
+CydIdleHead cydIdleHead(const char* code, int cx, Measure measure) {
+  const int idleW = measure(CYD_IDLE_WORD);
+  const char* label = cydWindowLabel(code, CYD_WORD_MAX_W - CYD_HEAD_GAP - idleW, measure);
+  const int labelW = measure(label);
+  const int w = labelW + CYD_HEAD_GAP + idleW;
+  const int x0 = cx - w / 2;
+  const CydIdleHead h = {label, (int16_t)x0, (int16_t)(x0 + labelW + CYD_HEAD_GAP), (int16_t)w};
+  return h;
 }
 
 // ---- Screens and detail selection (§3). Screen 0 is the roster; screen 1 + i is feed i's detail page.

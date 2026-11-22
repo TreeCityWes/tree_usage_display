@@ -28,17 +28,63 @@ static void windows() {
   const int a[] = {40, 90, 90};
   assert(cydDialWindow(a, 3) == 1);  // first on ties
   assert(cydDialWindow(a, 0) == -1);
-  int out[3], worst;
-  // Three windows, one line: only the dial window.
-  assert(cydRosterLines(a, 3, 1, out, &worst) == 1 && out[0] == 1 && worst == 0);
-  // 5H 70, W 20, M 50 on two lines: the dial window and the next worst, in payload order.
+  // The detail rows: the other windows, worst first. main.cpp's detailRows ranks an idle window at -1, so the
+  // window cydDetailRows leaves out is the idle-aware dial (cydRaDialWindow) whenever one is live.
+  int out[2];
   const int b[] = {70, 20, 50};
-  assert(cydRosterLines(b, 3, 2, out, &worst) == 2 && out[0] == 0 && out[1] == 2 && worst == 0);
-  const int c[] = {10, 20, 95};
-  assert(cydRosterLines(c, 3, 3, out, &worst) == 3 && out[0] == 0 && out[2] == 2 && worst == 2);
-  assert(cydRosterLines(c, 0, 3, out, &worst) == 0 && worst == -1);
-  // Fewer windows than lines: every window, once.
-  assert(cydRosterLines(b, 2, 3, out, &worst) == 2 && out[0] == 0 && out[1] == 1 && worst == 0);
+  assert(cydDetailRows(b, 3, out) == 2 && out[0] == 2 && out[1] == 1);
+  const int idle0[] = {-1, 0, 0};  // 5H idle, W 0, M 0: the dial is W (not the idle 5H), rows M then 5H
+  assert(cydDialWindow(idle0, 3) == 1 && cydDetailRows(idle0, 3, out) == 2 && out[0] == 2 && out[1] == 0);
+  const int idle1[] = {30, -1, 10};
+  assert(cydDialWindow(idle1, 3) == 0 && cydDetailRows(idle1, 3, out) == 2 && out[0] == 2 && out[1] == 1);
+}
+
+// A3: a detail row's right text exactly as drawn (cydDetailRowText); labelSig hashes this string, so the label
+// pushes exactly when the text changes, not every minute.
+static void rowText() {
+  char a[12], b[12];
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", 239, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "5H", 238, false);
+  assert(!strcmp(a, "3H") && !strcmp(a, b));  // the short bucket is unchanged: no push
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", 99, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "5H", 100, false);
+  assert(!strcmp(a, "99M") && !strcmp(b, "1H"));  // 99 -> 100 changes the text (Grok)
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 59, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 60, false);
+  assert(!strcmp(a, "59M") && !strcmp(b, "60M"));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 1439, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 1440, false);
+  assert(!strcmp(a, "23H") && !strcmp(b, "24H"));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 5999, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 6000, false);
+  assert(!strcmp(a, "99H") && !strcmp(b, "4D"));
+  // Missing <-> present, BAL, idle and a state word: what is drawn, and nothing for a hidden reset.
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", -1, false);
+  assert(!strcmp(a, ""));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", 0, false);
+  assert(!strcmp(a, "0M"));  // a zero reset is present, unlike a missing one
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "BAL", 120, false);
+  assert(!strcmp(a, ""));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", 120, true);
+  assert(!strcmp(a, ""));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_STALE, "5H", 120, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_STALE, "5H", 119, false);
+  assert(!strcmp(a, "STALE") && !strcmp(a, b));  // the state word hides the reset: minutes push nothing
+  // The status slot's full form (cydStatusText): every minute changes it while it is shown.
+  char s1[32], s2[32];
+  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "", "5H", 239, "");
+  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "", "5H", 238, "");
+  assert(!strcmp(s1, "RESET 3H 59M") && !strcmp(s2, "RESET 3H 58M"));
+  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "", "5H", 59, "");
+  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "", "5H", 60, "");
+  assert(!strcmp(s1, "RESET 59M") && !strcmp(s2, "RESET 1H 0M"));
+  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "", "5H", 1439, "");
+  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "", "5H", 1440, "");
+  assert(!strcmp(s1, "RESET 23H 59M") && !strcmp(s2, "RESET 1D 0H"));
+  // An ETA hides the reset, so a minute changes nothing there.
+  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "FULL ~3:40PM", "5H", 239, "");
+  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "FULL ~3:40PM", "5H", 238, "");
+  assert(!strcmp(s1, s2));
 }
 
 static void values() {
@@ -70,80 +116,6 @@ static void values() {
   segDigitLayout(s, 1000, false, 0, &lay);
   assert(lay.cells == 3 && lay.suffix == SEG_SUFFIX_PLUS);
   for (int i = 0; i < 3; i++) assert(lay.mask[i] == SEG_DIGIT_MASK[9]);
-}
-
-static void portraitRoster() {
-  // The §3 table itself: {stride, h2, h3, lines, lineTop, linePitch} per feed count.
-  const int table[3][6] = {{134, 48, 34, 3, 58, 22}, {89, 40, 30, 2, 48, 20}, {67, 30, 24, 1, 40, 22}};
-  for (int n = 2; n <= 4; n++) {
-    const CydRosterP r = cydRosterPortrait(n);
-    const int* t = table[n - 2];
-    assert(r.stride == t[0] && r.h2 == t[1] && r.h3 == t[2] && r.lines == t[3]);
-    assert(r.lineTop == t[4] && r.linePitch == t[5]);
-  }
-  // Three feeds: the second line's FONT2 text ends at row+84, inside the 89 px stride.
-  const CydRosterP r3 = cydRosterPortrait(3);
-  assert(r3.lineTop + (r3.lines - 1) * r3.linePitch + 16 == 84);
-  for (int n = 2; n <= 4; n++) {
-    const CydRosterP r = cydRosterPortrait(n);
-    assert(CYD_CONTENT_TOP + n * r.stride <= 294);
-    // Digits (top-aligned at row+4) end above the first bar line, and the last line ends inside the stride.
-    assert(4 + r.h2 <= r.lineTop);
-    assert(r.lineTop + (r.lines - 1) * r.linePitch + 16 <= r.stride);
-    // Every digit height in the table has metrics (segDigitSize returns nullptr otherwise).
-    assert(segDigitSize(r.h2) && segDigitSize(r.h3));
-  }
-  assert(cydRosterPortrait(1).stride == 134);
-  assert(segBarTrim(CYD_P_BAR_RIGHT - CYD_P_BAR_X) == 159);
-  assert(segBarCell(CYD_P_BAR_RIGHT_STATE - CYD_P_BAR_X) == 5);
-  assert(segBarTrim(CYD_P_DENSE_BAR_RIGHT - CYD_P_DENSE_BAR_X) == 219);
-  // Right text up to 33 px keeps the full bar with a strict 4 px gap; wider text pulls the bar to its left - 4.
-  assert(CYD_P_LINE_TEXT_ROOM == 33);
-  assert(cydPortraitBarRight(33, false) == 195 && 195 + 4 <= CYD_P_DIGIT_RIGHT - 33);
-  assert(cydPortraitBarRight(34, false) == 194);
-  assert(cydPortraitBarRight(48, false) == 180);
-  assert(cydPortraitBarRight(10, true) == 155);
-  for (int tw = 0; tw <= 80; tw++) assert(cydPortraitBarRight(tw, false) + 4 <= CYD_P_DIGIT_RIGHT - tw);
-  assert(CYD_CONTENT_TOP + 8 * CYD_P_DENSE_STRIDE <= 294);
-  // The showreel check: four feeds use 30 px digits; a two-digit group leaves digitLeft at 188.
-  const SegDigitSize* s = segDigitSize(30);
-  assert(s && CYD_P_DIGIT_RIGHT - s->group2 == 188);
-}
-
-static void landscapeRoster() {
-  assert(cydRosterLandscapeStride(2) == 94 && cydRosterLandscapeStride(4) == 47);
-  // The actual row origins (block tops are row+4).
-  const int rows2[] = {54, 148}, rows3[] = {39, 101, 163}, rows4[] = {30, 77, 124, 171};
-  const int* rows[] = {rows2, rows3, rows4};
-  for (int n = 2; n <= 4; n++) {
-    const int stride = cydRosterLandscapeStride(n);
-    const int lead = (188 - n * stride) / 2;  // content left over from the floor, split top and bottom
-    for (int i = 0; i < n; i++) {
-      const int row = cydRosterLandscapeRow(n, i);
-      assert(row == rows[n - 2][i]);
-      // Each 30 px block is centred in its stride: the space above and below differs by at most 1 px.
-      const int cellTop = CYD_CONTENT_TOP + lead + i * stride;
-      const int above = row + 4 - cellTop;
-      const int below = cellTop + stride - (row + 34);
-      assert(above >= 0 && below >= 0 && below - above >= 0 && below - above <= 1);
-    }
-    assert(cydRosterLandscapeRow(n, n - 1) + 34 <= 214);
-    assert(188 - n * stride - 2 * lead <= 1);
-  }
-  assert(segBarTrim(CYD_L_BAR_RIGHT - CYD_L_BAR_X) == 79);
-  const SegDigitSize* s2 = segDigitSize(CYD_L_H2);
-  const SegDigitSize* s3 = segDigitSize(CYD_L_H3);
-  assert(s2 && s3 && s2->group2 <= 60 && s3->group3 <= 60);
-  assert(cydLandscapeCellX(0) == 8 && cydLandscapeCellX(1) == 164 && cydLandscapeCellY(7) == 26 + 3 * 47);
-  assert(cydLandscapeCellY(7) + CYD_L_CELL_H <= 214);
-  // Dense cells: the 79 px bar at x+60 stays inside the cell, the columns do not touch, and the right
-  // column ends at the bracket column. The bar sits at row+30, centred on the row+26 FONT2 line, and its
-  // ticks (row+28 to row+40) stay inside the 47 px cell.
-  assert(60 + segBarTrim(79) <= CYD_L_CELL_W);
-  assert(cydLandscapeCellX(0) + CYD_L_CELL_W < cydLandscapeCellX(1) && cydLandscapeCellX(1) + CYD_L_CELL_W <= 312);
-  assert(30 + CYD_L_BAR_H + SEG_TICK_BAR_OVERHANG <= CYD_L_CELL_H && 26 + 16 <= CYD_L_CELL_H);
-  // Wide rows: the code column (to 312 - 60 - 4) ends before the widest digit group.
-  assert(CYD_L_BAR_RIGHT < CYD_L_DIGIT_RIGHT - 60 && s2->group2 <= 60 && s3->group3 <= 60);
 }
 
 static void footer() {
@@ -209,28 +181,13 @@ static void ascii() {
 // Every §3 "fits" claim against TFT_eSPI's real FONT2/FONT4 widths.
 static void fonts() {
   // State words and values in their slots.
-  assert(kFont2("TRACKED") == 56 && kFont2("TRACKED") <= CYD_P_DENSE_CODE_W);  // 0 px slack: dense code slot
-  assert(kFont2("WAITING") == 50 && kFont2("STALE") == 39);
-  assert(kFont2("TRACKED") <= CYD_L_DIGIT_RIGHT - 60 - 4 - CYD_L_CODE_X);    // wide landscape code column
+  // (The roster's slot fits are cyd_roster_test's golden table now; these are the raw widths it relies on.)
+  assert(kFont2("TRACKED") == 56 && kFont2("WAITING") == 50 && kFont2("STALE") == 39);
   assert(kFont2("999+") == 30 && kFont2("100%") == 33 && kFont2("999%") == 33);
-  // Portrait 2-4 bar lines: values keep the full bar; a state word is forced to the 155 bar anyway.
-  assert(cydPortraitBarRight(kFont2("100%"), false) == CYD_P_BAR_RIGHT);
-  assert(cydPortraitBarRight(kFont2("999+"), false) == CYD_P_BAR_RIGHT);
-  // Rule 3: single-unit resets (fmtDur: up to 99M, 99H, then days) are 26 px or less and keep the full bar.
+  // Single-unit resets (cydDurShort: up to 99M, 99H, then days) are 26 px or less.
   assert(kFont2("99M") == 26 && kFont2("99H") <= 26 && kFont2("31D") <= 26);
-  assert(cydPortraitBarRight(kFont2("99M"), false) == CYD_P_BAR_RIGHT);
-  assert(CYD_P_BAR_RIGHT_STATE + 4 <= CYD_P_DIGIT_RIGHT - kFont2("TRACKED"));
-  // Codes end before the bar at x 36.
-  assert(CYD_EDGE + kFont2("BAL") + 4 <= CYD_P_BAR_X && CYD_EDGE + kFont2("5H") + 4 <= CYD_P_BAR_X);
-  // Portrait dense: name | code (140, 56 px) | value right-aligned to 232.
-  assert(CYD_P_DENSE_NAME_RIGHT < CYD_P_DENSE_CODE_X);
-  assert(CYD_P_DENSE_CODE_X + CYD_P_DENSE_CODE_W < CYD_P_DIGIT_RIGHT - kFont2("100%"));
-  assert(CYD_P_DIGIT_RIGHT - kFont2("999+") >= 198);
-  // Landscape dense: the code slot (56 px) ends before the bar at x+60.
-  assert(kFont2("TRACKED") <= 56 && 56 < 60);
-  // The showreel's widest name in FONT4: 142 px, against 144 in landscape 2-4 and 145 in portrait n=2.
-  assert(kFont4("CLAUDE API") == 142 && kFont4("CLAUDE API") <= CYD_L_NAME_RIGHT - CYD_EDGE);
-  assert(kFont4("CLAUDE API") <= CYD_P_DIGIT_RIGHT - segDigitSize(34)->group3 - 8 - CYD_EDGE);
+  // The showreel's widest name in FONT4.
+  assert(kFont4("CLAUDE API") == 142);
   char out[24];
   cydFitText("CLAUDE API", 140, kFont4, out, sizeof(out));  // two pixels short: cut at a character
   assert(!strcmp(out, "CLAUDE A."));
@@ -424,6 +381,136 @@ static void detailRows() {
   assert(cydDetailRows(c, 0, out) == 0);
 }
 
+static bool pickIs(const CydDetailPick& p, int dial, int head, int nRows, int r0, int r1, bool usedLimit) {
+  return p.dial == dial && p.head == head && p.nRows == nRows && p.rows[0] == r0 && p.rows[1] == r1 &&
+         p.usedLimit == usedLimit;
+}
+
+// Round-2 fix 1: one selection for the detail page (the drawer, labelSig and the phone's detailWindows()).
+static void detailPick() {
+  const bool live[] = {false, false, false};
+  // Live feeds match cydDialWindow + cydDetailRows: the worst on the dial, the others next-worst first.
+  const int a[] = {70, 20, 50};
+  assert(pickIs(cydDetailPick(a, live, 3), 0, -1, 2, 2, 1, false));
+  const int tie[] = {40, 40, 40};
+  assert(pickIs(cydDetailPick(tie, live, 3), 0, -1, 2, 1, 2, false));  // first on ties, payload order after
+  const int two[] = {10, 90};
+  assert(pickIs(cydDetailPick(two, live, 2), 1, -1, 1, 0, -1, false));
+  // One live window: the only page that prints `used / limit`.
+  assert(pickIs(cydDetailPick(two, live, 1), 0, -1, 0, -1, -1, true));
+  assert(pickIs(cydDetailPick(two, nullptr, 1), 0, -1, 0, -1, -1, true));  // no idle flags: all live
+  // A waiting feed: nothing at all.
+  assert(pickIs(cydDetailPick(two, live, 0), -1, -1, 0, -1, -1, false));
+  // An idle window never takes the dial, and sits after the live rows whatever its (zero) percent.
+  const int z[] = {0, 0, 0};
+  const bool idle0[] = {true, false, false};  // 5H idle, W 0, M 0: W on the dial, rows M then 5H
+  assert(pickIs(cydDetailPick(z, idle0, 3), 1, -1, 2, 2, 0, false));
+  const int m[] = {0, 30, 10};
+  const bool idleFirst[] = {true, false, false};
+  assert(pickIs(cydDetailPick(m, idleFirst, 3), 1, -1, 2, 2, 0, false));
+  const int m2[] = {30, 0, 0};
+  const bool idleTail[] = {false, true, true};  // two idle rows keep payload order
+  assert(pickIs(cydDetailPick(m2, idleTail, 3), 0, -1, 2, 1, 2, false));
+  const bool idleMid[] = {false, true, false};  // live W 0 goes ahead of the idle 5H... in payload slot 1
+  assert(pickIs(cydDetailPick(m2, idleMid, 3), 0, -1, 2, 2, 1, false));
+  // Every window idle (1, 2 and 3 of them): the dial waits, the first window is the head, the rest are rows in
+  // payload order, and `used / limit` is suppressed even for the one-window feed.
+  const bool all[] = {true, true, true};
+  assert(pickIs(cydDetailPick(z, all, 1), -1, 0, 0, -1, -1, false));
+  assert(pickIs(cydDetailPick(z, all, 2), -1, 0, 1, 1, -1, false));
+  assert(pickIs(cydDetailPick(z, all, 3), -1, 0, 2, 1, 2, false));
+  // A stray percent on an idle window changes nothing (the server sends 0; the parser must not rely on it).
+  const int stray[] = {55, 80, 5};
+  assert(pickIs(cydDetailPick(stray, all, 3), -1, 0, 2, 1, 2, false));
+  assert(pickIs(cydDetailPick(stray, idleMid, 3), 0, -1, 2, 2, 1, false));
+  // More than three windows are never read.
+  const int four[] = {1, 2, 3, 99};
+  const bool live4[] = {false, false, false, false};
+  assert(pickIs(cydDetailPick(four, live4, 4), 2, -1, 2, 1, 0, false));
+}
+
+// Round-2 fix 1: the all-idle head (`5H idle`) in the window-word slot, in both orientations, with the real
+// FONT2 widths. No third row: at most two windows are left over, in the two existing row slots.
+static void idleHead() {
+  const int idleW = kFont2(CYD_IDLE_WORD);
+  assert(idleW == 22 && !strcmp(CYD_IDLE_WORD, "idle"));
+  const char* codes[] = {"H", "5H", "D", "W", "M", "BAL", "XYZQ"};
+  for (int land = 0; land <= 1; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    const Box word = {d.cx - CYD_WORD_MAX_W / 2, d.wordCy - 8, d.cx + CYD_WORD_MAX_W / 2, d.wordCy + 8};
+    for (const char* c : codes) {
+      const CydIdleHead h = cydIdleHead(c, d.cx, kFont2);
+      const int labelW = kFont2(h.label);
+      // The label is the full word when the pair fits the 60 px slot, else the code; never anything else.
+      const bool wordFits = kFont2(cydWindowWord(c)) + CYD_HEAD_GAP + idleW <= CYD_WORD_MAX_W;
+      assert(!strcmp(h.label, wordFits ? cydWindowWord(c) : c));
+      assert(h.w == labelW + CYD_HEAD_GAP + idleW);
+      assert(h.idleX == h.labelX + labelW + CYD_HEAD_GAP);
+      assert(abs((2 * h.labelX + h.w) - 2 * d.cx) <= 1);  // centred on the dial
+      // Known codes stay inside the slot, so they are clear of every segment and tick (detailGeometry).
+      if (strcmp(c, "XYZQ") != 0) assert(h.labelX >= word.x0 && h.labelX + h.w <= word.x1);
+      const Box head = {h.labelX, word.y0, h.labelX + h.w, word.y1};
+      assert(!dialHits(d, head));
+      // Below the waiting `--` and above the status slot, as the window word is.
+      assert(head.y1 <= d.statusCy - 8);
+    }
+    // The cases the panel shows: Claude's `5H idle` (the code: `5 HOUR idle` is 73 px), and a full word.
+    const CydIdleHead five = cydIdleHead("5H", d.cx, kFont2);
+    assert(!strcmp(five.label, "5H") && five.w == 16 + CYD_HEAD_GAP + 22);
+    assert(!strcmp(cydIdleHead("H", d.cx, kFont2).label, "HOUR"));
+  }
+  // The two leftover idle windows use the existing rows: nothing new below the status slot or in the column.
+  const bool all[] = {true, true, true};
+  const int z[] = {0, 0, 0};
+  assert(cydDetailPick(z, all, 3).nRows == 2);
+  assert(cydDetailRowTop(1) + 16 <= cydContentBottom(320));
+  assert(cydDetailBlockTop(1) + CYD_DL_BLOCK_H <= cydContentBottom(240));
+}
+
+// Round-2 fix 5: the footer exactly as drawn (drawFooter draws this view and labelSig hashes it).
+static void footerViews() {
+  const char* hhmm = "14:05";
+  for (int land = 0; land <= 1; land++) {
+    const int w = land ? 320 : 240;
+    // Cold start: empty, no pips.
+    CydFooterView v = cydFooterView(true, true, 2, 3, hhmm, w, 7, 6, kFont2);
+    assert(v.kind == CYD_FOOT_EMPTY && v.pips == 0 && v.text[0] == 0 && v.ink == CYD_FOOT_INK_DIM);
+    // Link lost outranks everything else, takes the centre and is `warn`.
+    v = cydFooterView(false, true, 2, 3, hhmm, w, 7, 6, kFont2);
+    assert(v.kind == CYD_FOOT_LINK_LOST && v.pips == 0 && !strcmp(v.text, "LINK LOST 14:05"));
+    assert(v.ink == CYD_FOOT_INK_WARN && kFont2(v.text) <= w - 2 * CYD_EDGE);
+    v = cydFooterView(false, true, -1, 0, nullptr, w, 7, 6, kFont2);
+    assert(!strcmp(v.text, "LINK LOST "));  // no good poll yet: no time, and no crash on a null clock
+    // No eligible feed (severity -1): NO FRESH DATA in `dim`, alerts or not, no pips.
+    v = cydFooterView(false, false, -1, 2, hhmm, w, 7, 6, kFont2);
+    assert(v.kind == CYD_FOOT_NO_FRESH && v.pips == 0 && !strcmp(v.text, "NO FRESH DATA"));
+    assert(v.ink == CYD_FOOT_INK_DIM);
+    // NOMINAL: `dim`, with the pips.
+    v = cydFooterView(false, false, 0, 0, hhmm, w, 7, 6, kFont2);
+    assert(v.kind == CYD_FOOT_NOMINAL && v.pips == 7 && !strcmp(v.text, "NOMINAL") && v.ink == CYD_FOOT_INK_DIM);
+    v = cydFooterView(false, false, 1, 0, hhmm, w, 7, 6, kFont2);
+    assert(v.kind == CYD_FOOT_NOMINAL && v.ink == CYD_FOOT_INK_DIM);  // a warn feed below its alert is still nominal
+    // One feed: no pips.
+    v = cydFooterView(false, false, 0, 0, hhmm, w, 2, 1, kFont2);
+    assert(v.pips == 0 && !strcmp(v.text, "NOMINAL"));
+    // Alerts: the worst eligible level, at least `warn`; singular and plural.
+    v = cydFooterView(false, false, 2, 1, hhmm, w, 3, 2, kFont2);
+    assert(v.kind == CYD_FOOT_ALERTS && v.pips == 3 && !strcmp(v.text, "1 ALERT") && v.ink == CYD_FOOT_INK_CRIT);
+    v = cydFooterView(false, false, 1, 3, hhmm, w, 3, 2, kFont2);
+    assert(!strcmp(v.text, "3 ALERTS") && v.ink == CYD_FOOT_INK_WARN);
+    v = cydFooterView(false, false, 0, 2, hhmm, w, 3, 2, kFont2);
+    assert(!strcmp(v.text, "2 ALERTS") && v.ink == CYD_FOOT_INK_WARN);
+    // The words always clear the pips at both widths, up to the 9-pip maximum (8 feeds, one roster page).
+    v = cydFooterView(false, false, 2, 8, hhmm, w, 9, 8, kFont2);
+    assert(v.pips == 9 && !strcmp(v.text, "8 ALERTS"));
+    assert(w - CYD_EDGE - kFont2(v.text) >= cydPipX(w, 9, 0) + cydPipsWidth(9) + 6);
+  }
+  // The number alone when the words miss the room right of the pips (a measure three times as wide).
+  const Mono wide = {22};
+  CydFooterView v = cydFooterView(false, false, 2, 8, hhmm, 240, 9, 8, wide);
+  assert(v.kind == CYD_FOOT_ALERTS && !strcmp(v.text, "8") && v.ink == CYD_FOOT_INK_CRIT);
+}
+
 static void selection() {
   const char* abc[] = {"anthropic", "openai", "grok"};
   const char* ac[] = {"anthropic", "grok"};
@@ -551,6 +638,9 @@ int main() {
   status();
   detailGeometry();
   detailRows();
+  detailPick();
+  idleHead();
+  footerViews();
   selection();
   frames();
   backlight();
@@ -559,8 +649,7 @@ int main() {
   states();
   windows();
   values();
-  portraitRoster();
-  landscapeRoster();
+  rowText();
   footer();
   fitting();
   ascii();

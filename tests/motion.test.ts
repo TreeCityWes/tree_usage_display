@@ -29,7 +29,7 @@ import {
   type Track,
 } from "@/lib/motion";
 import { CRIT_BEAT_MS } from "@/lib/phone-chrome";
-import { THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
+import { THEME_PRESETS, unlitColor, type ThemeSpec } from "@/lib/theme";
 import { tileLayout } from "@/lib/tile-layout";
 import type { DeviceFeed } from "@/lib/types";
 
@@ -599,7 +599,8 @@ describe("PhoneTile motion", () => {
   it("inks the self-test and flash phases", () => {
     const ink = glyphInk(spec, "warn", null);
     expect(motionInk(ink, { ink: "text" }, spec)).toMatchObject({ level: spec.text, needle: spec.text });
-    expect(motionInk(ink, { ink: "off" }, spec)).toMatchObject({ level: spec.line, needle: spec.line });
+    // OFF shows the quiet unlit colour (line blended toward bg), the same as an unlit cell.
+    expect(motionInk(ink, { ink: "off" }, spec)).toMatchObject({ level: unlitColor(spec), needle: unlitColor(spec) });
     expect(motionInk(ink, { ink: null }, spec)).toBe(ink);
     expect(bracketColor({ brackets: null }, spec, spec.warn)).toBe(spec.line);
     expect(bracketColor({ brackets: "text" }, spec, spec.warn)).toBe(spec.text);

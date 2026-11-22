@@ -34,6 +34,49 @@ function mix(a: [number, number, number], b: [number, number, number], t: number
   return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** A `#rrggbb` colour as the panel's RGB565 (firmware `C565`), or null when it is not a hex colour. */
+export function rgb565(hex: string): number | null {
+  const c = rgb(hex);
+  if (!c) return null;
+  return ((c[0] & 0xf8) << 8) | ((c[1] & 0xfc) << 3) | (c[2] >> 3);
+}
+
+/** An RGB565 colour as `#rrggbb`, each channel's high bits repeated into its low bits. */
+export function css565(c: number): string {
+  const r5 = (c >> 11) & 0x1f;
+  const g6 = (c >> 5) & 0x3f;
+  const b5 = c & 0x1f;
+  const ch = [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)];
+  return `#${ch.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * TFT_eSPI 2.5.43 `alphaBlend(alpha, fgc, bgc)` on RGB565, bit for bit
+ * (firmware `cydBlend565`): red and blue blend packed with `alpha >> 2` and a
+ * shift of 6, green with `alpha` and a shift of 8, in uint32 arithmetic that
+ * wraps. It truncates, so alpha 255 stops one step short of `fgc`.
+ */
+export function blend565(alpha: number, fgc: number, bgc: number): number {
+  const a = Math.min(255, Math.max(0, Math.trunc(alpha)));
+  let rxb = bgc & 0xf81f;
+  rxb = (rxb + (Math.imul(((fgc & 0xf81f) - rxb) >>> 0, a >> 2) >>> 6)) >>> 0;
+  let xgx = bgc & 0x07e0;
+  xgx = (xgx + (Math.imul(((fgc & 0x07e0) - xgx) >>> 0, a) >>> 8)) >>> 0;
+  return (rxb & 0xf81f) | (xgx & 0x07e0);
+}
+
+/**
+ * The colour the CYD panel shows for `tft.alphaBlend(alpha, fg, bg)`: both
+ * `#rrggbb` colours are quantised to RGB565, blended with TFT_eSPI's packed
+ * shifts, and the result expanded for CSS. Non-hex inputs return `fg` unchanged.
+ */
+export function alphaBlend(alpha: number, fg: string, bg: string): string {
+  const f = rgb565(fg);
+  const b = rgb565(bg);
+  if (f === null || b === null) return fg;
+  return css565(blend565(alpha, f, b));
+}
+
 /**
  * `fg` if it reaches `min` against `bg`, else the least mix of `fg` toward
  * `toward` that does (or `toward` itself). Non-hex inputs pass through.

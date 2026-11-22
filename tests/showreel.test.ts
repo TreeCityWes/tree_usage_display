@@ -73,7 +73,7 @@ describe("showreel story", () => {
         const climber = showreelFeeds(now, ORIGIN, eta)[0];
         const fullAt = Number(climber.eta!.slice("ETA@".length));
         expect(fullAt).toBeGreaterThan(now);
-        expect(fullAt).toBeLessThan(now + climber.w[0].r * 60_000);
+        expect(fullAt).toBeLessThan(now + (climber.w[0].r ?? 0) * 60_000);
       }
     }
   });

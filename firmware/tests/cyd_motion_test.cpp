@@ -173,6 +173,74 @@ static void rects() {
   const CydRect bc = cydBarCellsBox(36, 100, 10, 7, 2, 5);
   assert(bc.x == 36 + 2 * 8 && bc.w == 3 * 8 - 1 && bc.y == 98 && bc.h == 14);
   assert(cydRectEmpty(cydBarCellsBox(36, 100, 10, 7, 3, 3)));
+  // Round-2 fix 9: a tickless bar (the layout A roster) takes only its own rows; the same x span either way.
+  const CydRect flat = cydBarCellsBox(36, 100, 10, 7, 2, 5, false);
+  assert(flat.x == bc.x && flat.w == bc.w && flat.y == 100 && flat.h == 10);
+  const CydRect ticked = cydBarCellsBox(36, 100, 10, 7, 2, 5, true);
+  assert(ticked.x == bc.x && ticked.y == bc.y && ticked.w == bc.w && ticked.h == bc.h);
+  assert(ticked.h - flat.h == 2 * SEG_TICK_BAR_OVERHANG && flat.y - ticked.y == SEG_TICK_BAR_OVERHANG);
+  assert(cydRectEmpty(cydBarCellsBox(36, 100, 10, 7, 3, 3, false)));
+  // The roster's 6 px bar: 6 scanlines per step instead of 10.
+  assert(cydBarCellsBox(84, 40, 6, 3, 0, 20, false).h == 6 && cydBarCellsBox(84, 40, 6, 3, 0, 20).h == 10);
+}
+
+// Round-2 fix 5: the label signature hashes what the footer shows, so the paint decision skips a change no
+// pixel carries and pushes one that a pixel does.
+static uint32_t footerSigFor(const uint8_t* nWins, const uint8_t* stale, const uint8_t* ghost, const uint8_t* lv,
+                             int n, bool linkUp, int alerts, const char* hhmm) {
+  const CydFooterView v =
+      cydFooterView(false, !linkUp, cydSeverity(nWins, stale, ghost, lv, n), alerts, hhmm, 240, n + 1, n,
+                    [](const char* s) { return (int)strlen(s) * 7; });
+  return cydFooterSig(2166136261u, v);
+}
+
+static void paintDecision() {
+  const uint32_t frame = 0x1111u, marks = 0x2222u;
+  const uint8_t wins[] = {2, 2};
+  const uint8_t ghost[] = {0, 0};
+  const uint8_t lv[] = {0, 0};
+  const uint8_t fresh[] = {0, 0}, oneStale[] = {0, 1}, bothStale[] = {1, 1};
+  const uint32_t nominal = footerSigFor(wins, fresh, ghost, lv, 2, true, 0, "14:05");
+  // A feed goes stale while another is still fresh: the footer still reads NOMINAL, so nothing is pushed.
+  const uint32_t stillNominal = footerSigFor(wins, oneStale, ghost, lv, 2, true, 0, "14:05");
+  assert(stillNominal == nominal);
+  assert(cydPaintSkip(true, frame, stillNominal, marks, frame, nominal, marks));
+  // The last fresh feed goes stale: NOMINAL -> NO FRESH DATA is on the glass, so it pushes.
+  const uint32_t noFresh = footerSigFor(wins, bothStale, ghost, lv, 2, true, 0, "14:05");
+  assert(noFresh != nominal);
+  assert(!cydPaintSkip(true, frame, noFresh, marks, frame, nominal, marks));
+  // The alert count is on the glass (2 ALERTS -> 3 ALERTS), and so is its ink (warn -> crit).
+  const uint8_t warn[] = {1, 0}, crit[] = {2, 0};
+  const uint32_t two = footerSigFor(wins, fresh, ghost, warn, 2, true, 2, "14:05");
+  assert(two != footerSigFor(wins, fresh, ghost, warn, 2, true, 3, "14:05"));
+  assert(two != footerSigFor(wins, fresh, ghost, crit, 2, true, 2, "14:05"));
+  // ...but a level change under NOMINAL is not (the footer stays `dim`), nor is anything under LINK LOST
+  // except the clock it prints.
+  assert(nominal == footerSigFor(wins, fresh, ghost, warn, 2, true, 0, "14:05"));
+  const uint32_t lost = footerSigFor(wins, fresh, ghost, lv, 2, false, 0, "14:05");
+  assert(lost != nominal);
+  assert(lost == footerSigFor(wins, bothStale, ghost, crit, 2, false, 3, "14:05"));
+  assert(lost != footerSigFor(wins, fresh, ghost, lv, 2, false, 0, "14:06"));
+  // The other two signatures and the valid flag: any one of them forces the push.
+  assert(cydPaintSkip(true, frame, nominal, marks, frame, nominal, marks));
+  assert(!cydPaintSkip(false, frame, nominal, marks, frame, nominal, marks));  // nothing valid on the panel
+  assert(!cydPaintSkip(true, frame + 1, nominal, marks, frame, nominal, marks));
+  assert(!cydPaintSkip(true, frame, nominal, marks + 1, frame, nominal, marks));
+  // The footer signature separates its fields: kind, pips, ink and text each change it.
+  CydFooterView a = {CYD_FOOT_NOMINAL, 3, CYD_FOOT_INK_DIM, "NOMINAL"};
+  CydFooterView b = a;
+  const uint32_t base = cydFooterSig(2166136261u, a);
+  b.pips = 4;
+  assert(cydFooterSig(2166136261u, b) != base);
+  b = a;
+  b.ink = CYD_FOOT_INK_WARN;
+  assert(cydFooterSig(2166136261u, b) != base);
+  b = a;
+  b.kind = CYD_FOOT_ALERTS;
+  assert(cydFooterSig(2166136261u, b) != base);
+  b = a;
+  b.text[0] = 'M';
+  assert(cydFooterSig(2166136261u, b) != base);
 }
 
 static bool flashes(float from, float to, bool muted = false) {
@@ -307,36 +375,8 @@ static bool covers(const CydRect& u, const CydRect& r) {
 }
 
 static void valueText() {
-  int c[6];
-  int n = cydWideCandidates(990, 1005, c);
-  assert(n == 4 && c[0] == 990 && c[1] == 1005 && c[2] == 999 && c[3] == 1000);
-  assert(cydWideCandidates(1005, 990, c) == 4);                         // either order
-  assert(cydWideCandidates(40, 40, c) == 1 && c[0] == 40);
-  assert(cydWideCandidates(5, 120, c) == 4);                            // 5, 120, 9, 99
+  // FONT2's widest percent texts (the roster's percent labels are static now; layout A has no value box).
   assert(font2W("999%") == 33 && font2W("999+") == 30);
-  // 999% is wider than 999+: the 990 -> 1005 slot is 33, not the end value's 30.
-  assert(cydValueSlotW(990, 1005, font2W) == 33 && cydValueSlotW(1005, 990, font2W) == 33);
-  assert(cydValueSlotW(1005, 1005, font2W) == 30 && cydValueSlotW(5, 5, font2W) == 17);
-  assert(cydValueSlotW(5, 120, font2W) == 33 && cydValueSlotW(95, 99, font2W) == 25);
-  // Portrait dense: value right-aligned to x 232. The union of 999% and 999+ clears all of 999%, and stays
-  // right of the code column (x 140-196).
-  const int top = CYD_CONTENT_TOP + 2;
-  const CydRect pOld = cydValueBox(CYD_P_DIGIT_RIGHT, top, font2W("999%"));
-  const CydRect pNew = cydValueBox(CYD_P_DIGIT_RIGHT, top, font2W("999+"));
-  const CydRect pu = cydRectUnion(pOld, pNew);
-  assert(covers(pu, pOld) && covers(pu, pNew) && pu.x == 199 && pu.w == 33);
-  assert(pu.x > CYD_P_DENSE_CODE_X + CYD_P_DENSE_CODE_W);
-  // Landscape dense: in both columns the name slot ends left of the widest value box for the whole tween.
-  for (int col = 0; col < 2; col++) {
-    const int x = cydLandscapeCellX(col), right = x + CYD_L_CELL_W;
-    const int slot = cydValueSlotW(990, 1005, font2W);
-    const int nameRight = x + CYD_L_CELL_W - slot - 6;
-    const CydRect lOld = cydValueBox(right, top, font2W("999%"));
-    const CydRect lNew = cydValueBox(right, top, font2W("999+"));
-    const CydRect lu = cydRectUnion(lOld, lNew);
-    assert(covers(lu, lOld) && covers(lu, lNew) && lu.x + lu.w == right);
-    assert(nameRight < lOld.x && nameRight < lNew.x && nameRight < lu.x);
-  }
 }
 
 static bool insideRing(const CydDetail& d, const CydRect& r) {
@@ -726,12 +766,8 @@ static void charge() {
   assert(cydEntryChargeOn(true, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER) ==
          (CYD_SNAP_ROSTER == 0 && CYD_ROSTER_CHARGE != 0 && CYD_STEP_MS <= 33u));
   assert(cydEntryChargeOn(false, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER) == (CYD_SNAP_DIAL == 0));
-  // Day 8 fix 6: the stagger is by visual row. The landscape 5-8 roster has two cells a row (i / 2): eight feeds
-  // finish at 540 ms; portrait, and landscape up to four feeds, stagger by feed (eight finish at 660 ms).
-  assert(cydChargeRow(7, true, 8) == 3 && cydChargeRowEnd(cydChargeRow(7, true, 8)) == 540);
-  assert(cydChargeRow(6, true, 8) == 3 && cydChargeRow(1, true, 5) == 0 && cydChargeRow(4, true, 5) == 2);
-  assert(cydChargeRow(7, false, 8) == 7 && cydChargeRowEnd(cydChargeRow(7, false, 8)) == 660);
-  assert(cydChargeRow(3, true, 4) == 3);
+  // Day 8 fix 6: one stagger row per feed (layout A is one row per feed): eight feeds finish at 660 ms.
+  assert(cydChargeRowEnd(7) == 660 && cydChargeRowStart(3) == 90);
 
   const uint32_t key = cydTrackKey("claude", "5H", 70, 90, CYD_STATE_NONE);
   const uint32_t t0 = 2000;
@@ -895,6 +931,7 @@ int main() {
   snapKey();
   litAndRanges();
   rects();
+  paintDecision();
   upCrossing();
   windows();
   blinkCoalescing();

@@ -2,16 +2,30 @@
 
 import { ServerClock } from "@/components/server-clock";
 import { clamp } from "@/lib/utils";
-import { themeFromWire, type ThemeSpec } from "@/lib/theme";
-import { checkedLabel, meterColumn, resetDuration } from "@/lib/display";
-import type { DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
+import { themeFromWire, unlitColor, type ThemeSpec } from "@/lib/theme";
+import { checkedLabel, DEVICE_FEEDS_MAX, resetDuration } from "@/lib/display";
+import {
+  CYD_EDGE,
+  FONT_H,
+  isIdleWindow,
+  rosterLayout,
+  type RosterPage as RosterPageGeom,
+  type RosterRowGeom,
+  type RosterSlotGeom,
+  type TftFont,
+} from "@/lib/roster-layout";
+import { feedState, hasReset } from "@/lib/tile-layout";
+import type { DeviceFeed, DevicePayload } from "@/lib/types";
 
 /**
- * Twin of the firmware 0.3.0 renderer: portrait 240×320, landscape 320×240,
- * roster pages (SUBSCRIPTION / API / VIEW ALL) then one detail screen per feed.
- * Firmware 0.4.0 (spec-final §3, Day 5–6) draws one roster page with segment
- * glyphs; this preview is rebuilt to match on Day 9 (§7). Until then it shows
- * the older layout.
+ * Twin of the firmware 0.5.1 renderer: portrait 240×320, landscape 320×240.
+ * One roster page in layout A (one full-width row per feed, the rows filling
+ * the content area, every window side by side as code, bar and percent, no
+ * threshold ticks, quiet unlit cells), then one detail screen per feed. A
+ * single feed skips the roster and stays on its detail screen. The roster
+ * geometry and texts are `rosterLayout()` in `@/lib/roster-layout`, a mirror
+ * of firmware's `cyd_roster.h`; both print the same golden table
+ * (firmware/tests/golden/roster_a.txt), so they cannot drift apart.
  *
  * Colors follow the payload's `th` wire theme when present (parsed back into a
  * ThemeSpec), so the preview matches a themed device; absence falls back to the
@@ -23,23 +37,19 @@ function themeFromPayload(payload: DevicePayload | null): ThemeSpec {
   return themeFromWire(payload?.th);
 }
 
-/** Mirrors firmware pageGroupFor()/pageTitle(): which rosters exist for a payload. */
-export function devicePages(roster: DeviceFeed[]): ("S" | "A" | "ALL")[] {
-  const sub = roster.filter((f) => f.pg !== "A").length;
-  const api = roster.filter((f) => f.pg === "A").length;
-  if (sub > 0 && api > 0) return ["S", "A"];
-  if (api > 0) return ["A"];
-  if (sub > 0) return ["S"];
-  return ["ALL"];
+/** Roster pages before the detail screens: one, unless there is at most a single feed. */
+export function rosterPageCount(payload: DevicePayload | null): number {
+  return (payload?.f.length ?? 0) > 1 ? 1 : 0;
 }
 
+/** Screens BOOT cycles through: the roster page (2+ feeds) and one detail per feed; 1 when empty. */
 export function deviceScreenCount(payload: DevicePayload | null): number {
-  const roster = payload?.f ?? [];
-  if (roster.length === 0) return 1;
-  return devicePages(roster).length + roster.length;
+  const feeds = payload?.f.length ?? 0;
+  return Math.max(1, rosterPageCount(payload) + feeds);
 }
 
-const PAGE_TITLE = { S: "SUBSCRIPTION", A: "API", ALL: "VIEW ALL" } as const;
+/** CSS size for a TFT font: FONT2 (16 px line), FONT4 (26 px line). */
+const CSS_FONT: Record<TftFont, number> = { 2: 12, 4: 19 };
 
 /** Firmware fmtDur(): minutes → "32M" / "6H" / "3D". */
 function fmtDur(min: number): string {
@@ -66,32 +76,9 @@ function fmtQty(v: number): string {
   return v < 10000 ? `${v}` : `${Math.floor(v / 1000)}k`;
 }
 
-/**
- * Roster rows show at most two windows: the shortest and longest the provider
- * meters (payload order is shortest-first), so a 5H/W split reads as burn-rate
- * vs plan budget. A worst middle window swaps in over the calmer end so an
- * alerting window is never hidden. Mirrors firmware pickWindows().
- */
-function pickWindows(feed: DeviceFeed): DeviceWindow[] {
-  const w = feed.w;
-  if (w.length <= 2) return w;
-  let a = 0;
-  let b = w.length - 1;
-  let wi = 0;
-  for (let j = 1; j < w.length; j++) {
-    if (w[j].p > w[wi].p) wi = j;
-  }
-  if (wi !== a && wi !== b) {
-    if (w[a].p <= w[b].p) a = wi;
-    else b = wi;
-  }
-  return [w[a], w[b]];
-}
-
-/** Firmware appends "!" to a stale feed's name in the same dimmed color. */
+/** The feed's name as the firmware prints it: no stale marker (the device says STALE in its status slot instead). */
 function feedName(feed: DeviceFeed, max?: number): string {
-  const name = max ? feed.n.slice(0, max) : feed.n;
-  return feed.st === 1 ? `${name}!` : name;
+  return max ? feed.n.slice(0, max) : feed.n;
 }
 
 /** Firmware levelColor(): 2+ = crit, 1 = warn, else the theme's glow. */
@@ -101,94 +88,120 @@ function levelColor(spec: ThemeSpec, lv: DeviceFeed["lv"]): string {
   return spec.glow;
 }
 
-/** Portrait roster row (h42): name + worst on top, up to two labeled window bars below. */
-function FeedRow({ feed, spec }: { feed: DeviceFeed; spec: ThemeSpec }) {
-  const ghost = feed.g === 1;
-  // A stale feed's numbers are last-known, not current — dimmed like the firmware.
-  const muted = ghost || feed.st === 1;
-  const color = muted ? spec.dim : levelColor(spec, feed.lv);
+/** Absolutely placed TFT-style text: one line, the font's line height, clipped to `maxW`. */
+function TftText({
+  x,
+  y,
+  font,
+  color,
+  text,
+  align = "left",
+  maxW,
+  name = false,
+}: {
+  x: number;
+  y: number;
+  font: TftFont;
+  color: string;
+  text: string;
+  align?: "left" | "right";
+  maxW?: number;
+  name?: boolean;
+}) {
+  if (!text) return null;
   return (
-    <div className="px-1" style={{ height: 42 }}>
-      <div className="flex items-baseline justify-between">
-        <span
-          className="font-[family-name:var(--font-chakra)] text-[12px] leading-none tracking-wider"
-          style={{ color: muted ? spec.dim : spec.text }}
-        >
-          {feedName(feed)}
-        </span>
-        <span className="font-[family-name:var(--font-share)] text-[12px] leading-none" style={{ color }}>
-          {feed.pd ?? (feed.w.length === 0 ? "--" : `${feed.p}%`)}
-        </span>
-      </div>
-      {feed.w.length === 0 && (
-        <div className="mt-[8px] text-[9px] leading-none" style={{ color: spec.dim }}>
-          WAITING FOR FIRST READING
-        </div>
-      )}
-      <div className="mt-[6px] flex gap-[8px]">
-        {pickWindows(feed).map((w) => {
-          const winColor = muted ? spec.dim : levelColor(spec, w.lv);
-          return (
-            <div key={w.k} className="flex-1">
-              <div className="flex gap-[4px] text-[9px] leading-none">
-                <span style={{ color: muted ? spec.dim : spec.accent }}>{w.k}</span>
-                <span style={{ color: winColor }}>{w.d ?? w.p}</span>
-              </div>
-              <div className="mt-[2px] h-[5px] w-full" style={{ background: spec.panel }}>
-                <div className="h-full" style={{ width: `${clamp(w.p, 0, 100)}%`, background: winColor }} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    <span
+      className={`absolute overflow-hidden whitespace-nowrap ${
+        name ? "font-[family-name:var(--font-chakra)] tracking-wider" : "font-[family-name:var(--font-share)]"
+      }`}
+      style={{
+        top: y,
+        ...(align === "right" ? { right: x, textAlign: "right" } : { left: x }),
+        height: FONT_H[font],
+        lineHeight: `${FONT_H[font]}px`,
+        fontSize: CSS_FONT[font],
+        maxWidth: maxW,
+        color,
+      }}
+    >
+      {text}
+    </span>
   );
 }
 
-/**
- * Landscape roster row (h28): name, then up to two labeled window clusters
- * (code + value over a bar) so the 5H vs W/M split reads inline.
- */
-function WideFeedRow({ feed, spec, y }: { feed: DeviceFeed; spec: ThemeSpec; y: number }) {
-  const ghost = feed.g === 1;
-  const muted = ghost || feed.st === 1;
-  const wins = pickWindows(feed);
+/** A roster bar: `cells` cells with 1 px gaps, `lit` in the level colour, the last lit one the needle. */
+function RosterBar({ slot, top, color, needle, unlit }: { slot: RosterSlotGeom; top: number; color: string; needle: string; unlit: string }) {
   return (
-    <div className="absolute" style={{ top: y, left: 0, height: 28, width: 320 }}>
-      <span
-        className="absolute font-[family-name:var(--font-chakra)] text-[12px] leading-none tracking-wider"
-        style={{ left: 4, top: 3, color: muted ? spec.dim : spec.text }}
-      >
-        {feedName(feed, 14)}
-      </span>
-      {wins.length === 0 && (
-        <span className="absolute text-[9px] leading-none" style={{ left: 128, top: 7, color: spec.dim }}>
-          WAITING
-        </span>
+    <span aria-hidden="true" className="absolute flex" style={{ left: slot.barX, top: top + slot.barDy, height: slot.barH, gap: 1 }}>
+      {Array.from({ length: slot.cells }, (_, c) => (
+        <span
+          key={c}
+          style={{
+            width: slot.cell,
+            height: slot.barH,
+            background: c < slot.lit ? (c === slot.lit - 1 ? needle : color) : unlit,
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** One layout-A row: separator, name, status, and a code/bar/percent slot per window. */
+function RosterRow({ geom, page, spec, scrW }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number }) {
+  const { feed } = geom;
+  // A stale or ghosted feed's numbers are last-known, not current: its codes, bars and percents are dimmed
+  // like the firmware's. Its name is not: drawRosterA prints every name in textInk(), which is `text` while
+  // the link is up (a lost link replaces this screen), and the status word says STALE or TRACKED.
+  const muted = feed.g === 1 || feed.st === 1;
+  const unlit = unlitColor(spec);
+  return (
+    <>
+      {geom.sepY >= 0 && (
+        <div
+          aria-hidden="true"
+          className="absolute"
+          style={{ left: CYD_EDGE, top: geom.sepY, width: scrW - 2 * CYD_EDGE, height: 1, background: spec.panel }}
+        />
       )}
-      {wins.map((w, j) => {
-        const { left: cx, width: colW } = meterColumn(wins, j);
-        const winColor = muted ? spec.dim : levelColor(spec, w.lv);
+      <TftText
+        x={page.nameX}
+        y={geom.nameY}
+        font={page.font}
+        maxW={geom.nameRoom}
+        color={spec.text}
+        text={geom.name}
+        name
+      />
+      {geom.status && (
+        <TftText x={geom.statusX} y={geom.statusY} font={2} maxW={page.statusRoom} color={spec.dim} text={geom.status} />
+      )}
+      {geom.slots.map((slot, j) => {
+        const win = slot.win;
+        const quiet = muted || slot.idle || slot.waiting || win === null;
+        const color = quiet || win === null ? spec.dim : levelColor(spec, win.lv);
+        const textY = geom.top + slot.textDy;
         return (
-          <div key={w.k} className="absolute" style={{ left: cx, top: 0, width: colW, height: 28 }}>
-            <span
-              className="absolute text-[9px] leading-none"
-              style={{ left: 0, top: 7, color: muted ? spec.dim : spec.accent }}
-            >
-              {w.k}
-            </span>
-            <span
-              className="absolute font-[family-name:var(--font-share)] text-[12px] leading-none"
-              style={{ right: 0, top: 3, color: winColor }}
-            >
-              {w.d ?? `${w.p}%`}
-            </span>
-            <div className="absolute h-[5px]" style={{ left: 0, top: 20, width: colW, background: spec.panel }}>
-              <div className="h-full" style={{ width: `${clamp(w.p, 0, 100)}%`, background: winColor }} />
-            </div>
-          </div>
+          <span key={win?.k ?? `slot-${j}`}>
+            <TftText x={slot.codeX} y={textY} font={2} maxW={slot.codeW} color={muted ? spec.dim : spec.accent} text={slot.code} />
+            <RosterBar slot={slot} top={geom.top} color={color} needle={muted ? spec.dim : spec.text} unlit={unlit} />
+            <TftText x={scrW - slot.pctRight} y={textY} font={2} align="right" color={color} text={slot.pct} />
+          </span>
         );
       })}
+    </>
+  );
+}
+
+/** The layout-A roster page: every feed (up to DEVICE_FEEDS_MAX), rows filling the content area. */
+function RosterPage({ feeds, spec, landscape }: { feeds: DeviceFeed[]; spec: ThemeSpec; landscape: boolean }) {
+  const geom = rosterLayout(feeds.slice(0, DEVICE_FEEDS_MAX), landscape);
+  const scrW = landscape ? 320 : 240;
+  return (
+    <div className="absolute inset-0">
+      {geom.rows.map((row) => (
+        <RosterRow key={row.feed.id} geom={row} page={geom.page} spec={spec} scrW={scrW} />
+      ))}
     </div>
   );
 }
@@ -211,6 +224,10 @@ function DetailScreen({
   const w = landscape ? 320 : 240;
   const usd = feed.u === "usd";
   const longName = feed.n.length > 10;
+  // The state word outranks the ETA and every reset, as in the CYD's status slot and detail rows
+  // (cydStatusText, cydDetailRowText): a stale or tracked feed says so instead of counting down.
+  const state = feedState(feed);
+  const stateWord = state && state !== "waiting" ? state.toUpperCase() : null;
   return (
     <div className="absolute inset-0">
       <span
@@ -236,10 +253,17 @@ function DetailScreen({
       >
         {feed.pd ?? (feed.w.length === 0 ? "-- MAX" : `${feed.p}% MAX`)}
       </span>}
-      {feed.eta && feed.w.length !== 1 && (
-        <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.warn }}>
-          {feed.eta}
+      {stateWord ? (
+        <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.dim }}>
+          {stateWord}
         </span>
+      ) : (
+        feed.eta &&
+        feed.w.length !== 1 && (
+          <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.warn }}>
+            {feed.eta}
+          </span>
+        )
       )}
 
       {feed.w.length === 0 ? (
@@ -251,23 +275,27 @@ function DetailScreen({
         </div>
       ) : feed.w.length === 1 ? (() => {
         const win = feed.w[0];
-        const color = ghost ? spec.dim : levelColor(spec, win.lv);
+        const idle = isIdleWindow(win);
+        const color = ghost || idle ? spec.dim : levelColor(spec, win.lv);
         const top = landscape ? 82 : 104;
         return (
           <div className="absolute" style={{ left: 12, top, width: w - 24 }}>
             <div className="absolute text-[12px] leading-none" style={{ top: 0, color: ghost ? spec.dim : spec.accent }}>{windowName(win.k)}</div>
-            <div className="absolute text-[26px] leading-none tabular-nums" style={{ top: 24, color }}>{win.d ?? `${win.p}%`}</div>
+            <div className="absolute text-[26px] leading-none tabular-nums" style={{ top: 24, color }}>{idle ? "idle" : win.d ?? `${win.p}%`}</div>
             <div className="absolute text-[9px] leading-none" style={{ top: 54, color: spec.dim }}>{win.k === "BAL" ? "PREPAID LEFT" : feed.u === "usd" ? "SPENT" : "USED"}</div>
             <div className="absolute w-full h-[10px]" style={{ top: 72, background: spec.panel }}>
-              <div className="h-full" style={{ width: `${clamp(win.p, 0, 100)}%`, background: color }} />
+              <div className="h-full" style={{ width: `${idle ? 0 : clamp(win.p, 0, 100)}%`, background: color }} />
             </div>
-            {win.k !== "BAL" && <div className="absolute text-[12px] leading-none" style={{ top: 96, color: ghost ? spec.dim : spec.text }}>RESET IN {resetDuration(win.r)}</div>}
+            {!stateWord && win.k !== "BAL" && hasReset(win) && <div className="absolute text-[12px] leading-none" style={{ top: 96, color: ghost ? spec.dim : spec.text }}>RESET IN {resetDuration(win.r)}</div>}
           </div>
         );
       })() : feed.w.slice(0, 3).map((win, i) => {
-        const color = ghost ? spec.dim : levelColor(spec, win.lv);
-        const frac = usd ? `$${fmtQty(win.u)}/$${fmtQty(win.l)}` : `${fmtQty(win.u)}/${fmtQty(win.l)}`;
-        const reset = win.k === "BAL" ? null : `RESET ${fmtDur(win.r)}`;
+        const idle = isIdleWindow(win);
+        const color = ghost || idle ? spec.dim : levelColor(spec, win.lv);
+        const frac = idle ? "NO SESSION" : usd ? `$${fmtQty(win.u)}/$${fmtQty(win.l)}` : `${fmtQty(win.u)}/${fmtQty(win.l)}`;
+        const reset = stateWord ?? (win.k !== "BAL" && hasReset(win) ? `RESET ${fmtDur(win.r)}` : null);
+        const fill = idle ? 0 : clamp(win.p, 0, 100);
+        const value = idle ? "idle" : win.d ?? `${win.p}%`;
         if (!landscape) {
           const sy = 78 + i * 70;
           return (
@@ -282,10 +310,10 @@ function DetailScreen({
                 className="absolute font-[family-name:var(--font-share)] text-[12px] leading-none"
                 style={{ right: 4, top: 0, color }}
               >
-                {win.d ?? `${win.p}%`}
+                {value}
               </span>
               <div className="absolute h-[8px]" style={{ left: 4, top: 20, width: w - 8, background: spec.panel }}>
-                <div className="h-full" style={{ width: `${clamp(win.p, 0, 100)}%`, background: color }} />
+                <div className="h-full" style={{ width: `${fill}%`, background: color }} />
               </div>
               <span className="absolute text-[9px] leading-none" style={{ left: 4, top: 34, color: spec.dim }}>
                 {frac}
@@ -311,10 +339,10 @@ function DetailScreen({
               className="absolute font-[family-name:var(--font-share)] text-[18px] leading-none"
               style={{ left: 0, top: 18, color }}
             >
-              {win.d ?? `${win.p}%`}
+              {value}
             </span>
             <div className="absolute h-[8px] w-[100px]" style={{ left: 0, top: 48, background: spec.panel }}>
-              <div className="h-full" style={{ width: `${clamp(win.p, 0, 100)}%`, background: color }} />
+              <div className="h-full" style={{ width: `${fill}%`, background: color }} />
             </div>
             <span className="absolute text-[9px] leading-none" style={{ left: 0, top: 62, color: spec.dim }}>
               {frac}
@@ -351,19 +379,14 @@ export function LcdScreen({
   const landscape = payload?.o === 1;
   const scrW = landscape ? 320 : 240;
   const scrH = landscape ? 240 : 320;
-  const maxRows = 6;
+  /** Height between the header rule's band (y 0-25) and the footer (its rule at H-25). */
+  const bodyH = scrH - 25 - 25;
 
-  const pages = devicePages(roster);
-  const pageCount = roster.length === 0 ? 1 : pages.length;
-  const totalScreens = pageCount + roster.length;
+  // Firmware: the roster page (2+ feeds) then one detail per feed; a lone feed pins its detail.
+  const pageCount = rosterPageCount(payload);
+  const totalScreens = deviceScreenCount(payload);
   const screen = ((screenIndex % totalScreens) + totalScreens) % totalScreens;
-
-  const pageGroup = screen < pageCount ? pages[screen] ?? "ALL" : null;
-  const pageFeeds =
-    pageGroup === null
-      ? []
-      : roster.filter((f) => (pageGroup === "ALL" ? true : pageGroup === "A" ? f.pg === "A" : f.pg !== "A"));
-  const detailFeed = pageGroup === null ? roster[screen - pageCount] : null;
+  const detailFeed = screen >= pageCount ? roster[screen - pageCount] ?? null : null;
 
   const mode = payload?.demo === 1 ? "DEMO" : autoCycle ? "AUTO" : "MANUAL";
   const modeColor = payload?.demo === 1 ? spec.warn : autoCycle ? spec.glow : spec.dim;
@@ -409,7 +432,7 @@ export function LcdScreen({
         />
       )}
 
-      <header className="flex h-[22px] items-center justify-between px-1.5 text-[10px] tracking-[0.12em]">
+      <header className="flex h-[24px] items-center justify-between px-1.5 text-[10px] tracking-[0.12em]">
         <span className="font-[family-name:var(--font-chakra)]" style={{ color: spec.glow }}>
           {payload?.hdr || "USAGE MONITOR"}
         </span>
@@ -420,7 +443,7 @@ export function LcdScreen({
       {status === "error" ? (
         <div
           className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: scrH - 23 - 24 }}
+          style={{ height: bodyH }}
         >
           <div className="font-[family-name:var(--font-chakra)] text-[18px] tracking-[0.3em]" style={{ color: spec.crit }}>
             LINK DOWN
@@ -432,7 +455,7 @@ export function LcdScreen({
       ) : roster.length === 0 && status === "loading" ? (
         <div
           className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: scrH - 23 - 24 }}
+          style={{ height: bodyH }}
         >
           <div className="font-[family-name:var(--font-chakra)] text-[16px] tracking-[0.28em]" style={{ color: spec.warn }}>
             SYNCING
@@ -444,7 +467,7 @@ export function LcdScreen({
       ) : roster.length === 0 ? (
         <div
           className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: scrH - 23 - 24 }}
+          style={{ height: bodyH }}
         >
           <div className="font-[family-name:var(--font-chakra)] text-[16px] tracking-[0.28em]" style={{ color: spec.warn }}>
             NO FEEDS
@@ -457,38 +480,11 @@ export function LcdScreen({
       ) : detailFeed ? (
         <DetailScreen feed={detailFeed} spec={spec} index={screen - pageCount} total={roster.length} landscape={landscape} />
       ) : (
-        <>
-          <div className="flex h-[16px] items-center justify-between px-1 text-[9px] tracking-[0.2em]">
-            <span style={{ color: spec.accent }}>{PAGE_TITLE[pageGroup ?? "ALL"]}</span>
-            {/* Landscape rows label every window inline; the header only applies to the portrait worst-value column. */}
-            {!landscape && <span style={{ color: spec.dim }}>WORST</span>}
-          </div>
-          {landscape ? (
-            <div className="absolute inset-x-0" style={{ top: 0, height: scrH }}>
-              {pageFeeds.slice(0, maxRows).map((feed, i) => (
-                <WideFeedRow key={feed.id} feed={feed} spec={spec} y={40 + i * 28} />
-              ))}
-            </div>
-          ) : (
-            <div className="mt-0.5">
-              {pageFeeds.slice(0, maxRows).map((feed) => (
-                <FeedRow key={feed.id} feed={feed} spec={spec} />
-              ))}
-            </div>
-          )}
-          {pageFeeds.length > maxRows && (
-            <div
-              className="absolute right-1 text-[9px]"
-              style={{ top: landscape ? 209 : 286, color: spec.dim }}
-            >
-              +{pageFeeds.length - maxRows} MORE
-            </div>
-          )}
-        </>
+        <RosterPage feeds={roster} spec={spec} landscape={landscape} />
       )}
 
       <footer
-        className="absolute right-0 bottom-0 left-0 flex h-[24px] items-center justify-between px-1.5 text-[9px] tracking-[0.14em]"
+        className="absolute right-0 bottom-0 left-0 box-content flex h-[24px] items-center justify-between px-1.5 text-[9px] tracking-[0.14em]"
         style={{ borderTop: `1px solid ${spec.line}` }}
       >
         <span style={{ color: modeColor }}>{mode}</span>

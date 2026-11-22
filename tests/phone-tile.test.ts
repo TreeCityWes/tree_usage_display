@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dimText, glyphInk, PhoneTile, rowResetText } from "@/components/phone-tile";
+import { dimText, glyphInk, motionEntries, PhoneTile, rowResetText } from "@/components/phone-tile";
+import { MotionStore, type MotionEntry } from "@/components/use-motion";
 import { contrastRatio, readableOn } from "@/lib/contrast";
-import { deriveCustomTheme, THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
-import { tileLayout } from "@/lib/tile-layout";
-import type { DeviceFeed } from "@/lib/types";
+import { deriveCustomTheme, THEME_PRESETS, unlitColor, type ThemeSpec } from "@/lib/theme";
+import { NOMINAL, NOMINAL_VIEWPORT, tileLayout } from "@/lib/tile-layout";
+import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const PRESETS = THEME_PRESETS as unknown as ThemeSpec[];
 
@@ -49,8 +50,17 @@ describe("glyph ink", () => {
   const spec = PRESETS[0];
   it("drops ghost segments for a waiting feed only", () => {
     expect(glyphInk(spec, "ok", "waiting").ghost).toBeNull();
-    expect(glyphInk(spec, "ok", null).ghost).toMatch(/^#[0-9a-f]{8}$/i);
     expect(glyphInk(spec, "crit", "stale").level).toBe(spec.dim);
+  });
+
+  it("draws ghost segments in the unlit ink at every level, like the CYD's COL_UNLIT", () => {
+    for (const lv of ["ok", "warn", "crit"] as const) {
+      const ink = glyphInk(spec, lv, null);
+      expect(ink.ghost).toBe(unlitColor(spec));
+      expect(ink.ghost).toBe(ink.unlit);
+    }
+    expect(glyphInk(spec, "crit", "stale").ghost).toBe(unlitColor(spec));
+    expect(glyphInk(spec, "ok", null, true).ghost).toBe(unlitColor(spec));
   });
 
   it("writes a row's reset line from its state, balance or reset", () => {
@@ -150,5 +160,144 @@ describe("PhoneTile render", () => {
     expect(render(3)).not.toContain("radial-gradient"); // waiting
     // No ambient light by default (quiet, or a caller that does not pass it).
     expect(renderToStaticMarkup(createElement(PhoneTile, { geom: tiles[0], feed: feeds[0], spec }))).not.toContain("radial-gradient");
+  });
+});
+
+/** An idle window exactly as the server sends it: no `r`. */
+const idleWin = (k: string, extra: Partial<DeviceWindow> = {}): DeviceWindow => ({ k, u: 0, l: 100, p: 0, lv: "ok", i: 1, ...extra });
+const liveWin = (k: string, p: number): DeviceWindow => ({ k, u: p, l: 100, p, lv: p >= 90 ? "crit" : p >= 70 ? "warn" : "ok", r: 120 });
+const claude = (w: DeviceWindow[], extra: Partial<DeviceFeed> = {}): DeviceFeed => ({
+  id: "claude",
+  n: "CLAUDE",
+  u: "%",
+  p: Math.max(0, ...w.filter((x) => !x.i).map((x) => x.p)),
+  lv: "ok",
+  g: 0,
+  wa: 70,
+  ca: 90,
+  w,
+  ...extra,
+});
+
+describe("idle rows never animate", () => {
+  const COLD = { snap: false, selfTest: true, startAt: null };
+  const LIVE = { snap: false, selfTest: false, startAt: null };
+  /** A store on a hand-set clock; nothing is scheduled, so every sample is taken at retarget. */
+  function store() {
+    let now = 0;
+    const s = new MotionStore(() => now, { frame: () => 1, cancelFrame: () => {}, after: () => 1, cancelAfter: () => {} });
+    return { s, at: (t: number) => (now = t) };
+  }
+  const key = (entries: MotionEntry[], kind: "dial" | "bar") => entries.filter((e) => e.kind === kind).map((e) => e.key);
+
+  it("makes no motion entry for an idle row, and none at all for an all-idle feed", () => {
+    const mixed = motionEntries(claude([idleWin("5H"), liveWin("W", 47)]), 1);
+    expect(mixed.map((e) => e.kind)).toEqual(["dial"]);
+    expect(mixed[0].key).toMatch(/^dial\|W\|/);
+    expect(motionEntries(claude([idleWin("5H"), idleWin("W"), idleWin("M")]), 2)).toEqual([]);
+    // A live row beside an idle one keeps its entry.
+    const three = motionEntries(claude([idleWin("5H"), liveWin("W", 47), liveWin("M", 20)]), 2);
+    expect(three.map((e) => e.key.split("|").slice(0, 2).join("|"))).toEqual(["dial|W", "row|M"]);
+  });
+
+  it("the cold self-test lights the dial and leaves the idle row out", () => {
+    const { s } = store();
+    const feed = claude([idleWin("5H"), liveWin("W", 47)]);
+    s.retarget(motionEntries(feed, 1), COLD);
+    const snap = s.getSnapshot();
+    expect([...snap.keys()]).toHaveLength(1);
+    const [dialKey] = key(motionEntries(feed, 1), "dial");
+    expect(snap.get(dialKey)?.test).toBe(true);
+    expect([...snap.keys()].some((k) => k.startsWith("row|5H"))).toBe(false);
+  });
+
+  it("live -> idle -> live with W on the dial: the row's track ends at idle and starts again at rest", () => {
+    const { s, at } = store();
+    const live1 = claude([liveWin("5H", 35), liveWin("W", 47)]);
+    s.retarget(motionEntries(live1, 1), LIVE);
+    const [dialKey] = key(motionEntries(live1, 1), "dial");
+    const [rowKey] = key(motionEntries(live1, 1), "bar");
+    expect(dialKey).toMatch(/^dial\|W\|/);
+    expect(s.getSnapshot().get(rowKey)?.shown).toBe(35);
+
+    // 5H goes idle. W keeps the dial and its track (same key, no snap); the row's track is gone, so nothing
+    // eases from 35% to zero under the word `idle`.
+    at(8000);
+    const idle = claude([idleWin("5H"), liveWin("W", 47)]);
+    s.retarget(motionEntries(idle, 1), LIVE);
+    expect(key(motionEntries(idle, 1), "dial")).toEqual([dialKey]);
+    expect([...s.getSnapshot().keys()]).toEqual([dialKey]);
+    expect(s.pending()).toBeNull();
+
+    // A new session: the row comes back on a fresh track at its reading, not eased from the old 35% or from 0.
+    at(16000);
+    const live2 = claude([liveWin("5H", 4), liveWin("W", 47)]);
+    s.retarget(motionEntries(live2, 1), LIVE);
+    expect(key(motionEntries(live2, 1), "dial")).toEqual([dialKey]);
+    const row = s.getSnapshot().get(rowKey);
+    expect(row?.shown).toBe(4);
+    expect(row?.value).toBe(4);
+    expect(row?.test).toBeFalsy();
+    expect(s.pending()).toBeNull();
+    expect(s.getSnapshot().get(dialKey)?.shown).toBe(47);
+  });
+
+  it("draws an idle row empty and dim even if it carries a stray reading", () => {
+    const spec = PRESETS[0];
+    // A stray p/lv on an idle window must not reach the screen: the idle flag decides before any sample or level.
+    const feed = claude([idleWin("5H", { p: 95, u: 95, lv: "crit" }), liveWin("W", 47)]);
+    const [geom] = tileLayout(1, 819, 277, [feed], { viewport: { w: 851, h: 393 } });
+    expect(geom.rows).toHaveLength(1);
+    const html = renderToStaticMarkup(
+      createElement(PhoneTile, { geom, feed, spec, motion: { snap: false, selfTest: true, startAt: null } }),
+    );
+    expect(html).toContain(">idle<");
+    expect(html).not.toContain(">95%<");
+    // The dial's two ticks are the only warn and crit ink: the idle row's ticks, cells and text are dim or unlit.
+    expect(html.split(spec.crit)).toHaveLength(2);
+    expect(html.split(spec.warn)).toHaveLength(2);
+    // Every cell of the idle bar is unlit: 20 cells, beside the dial's ghost segments.
+    const unlit = unlitColor(spec);
+    expect(html.split(`fill="${unlit}"`).length - 1).toBeGreaterThanOrEqual(20);
+    expect(html).not.toMatch(/NaN|undefined|Infinity/);
+  });
+});
+
+describe("a feed whose every window is idle", () => {
+  const spec = PRESETS[0];
+  const shapes = [
+    ["landscape", NOMINAL.landscape, NOMINAL_VIEWPORT.landscape],
+    ["portrait", NOMINAL.portrait, NOMINAL_VIEWPORT.portrait],
+  ] as const;
+  const cases = shapes.flatMap(([name, box, viewport]) => [1, 2, 3].map((n) => [name, n, box, viewport] as const));
+
+  it.each(cases)("%s, %i idle: a waiting dial, the first window as the head, the rest in the rows", (_name, n, box, viewport) => {
+    const feed = claude([idleWin("5H"), idleWin("W"), idleWin("M")].slice(0, n));
+    const [geom] = tileLayout(1, box.w, box.h, [feed], { viewport });
+    // The head takes the dial area, so the geometry plans one row fewer than the windows.
+    expect(geom.rows).toHaveLength(n - 1);
+    const html = renderToStaticMarkup(createElement(PhoneTile, { geom, feed, spec }));
+    // The head: its label (the word, or the code where the slot is narrow) and `idle`, in the window-word slot.
+    expect(html).toMatch(/<tspan[^>]*>(5 HOUR|5H)<\/tspan> idle</);
+    // One `idle` for the head and one per row; nothing reads as a number.
+    expect(html.split("idle<").length - 1).toBe(n);
+    expect(html).not.toMatch(/>\d+%</);
+    expect(html).not.toContain("RESET");
+    // The dial is the waiting dial: `--` without ghost eights, every segment unlit, no level, warn or crit ink.
+    expect(html).not.toContain(spec.glow);
+    expect(html).not.toContain(spec.warn);
+    expect(html).not.toContain(spec.crit);
+    // Rects: the two dashes, then 20 unlit cells and 2 dim ticks per idle row.
+    expect(html.match(/<rect/g)).toHaveLength(2 + (n - 1) * 22);
+    expect(html).toContain("5 HOUR idle");
+    expect(html).not.toMatch(/NaN|undefined|Infinity/);
+  });
+
+  it("keeps the state word on a stale all-idle feed", () => {
+    const feed = claude([idleWin("5H"), idleWin("W")], { st: 1 });
+    const [geom] = tileLayout(1, 819, 277, [feed], { viewport: { w: 851, h: 393 } });
+    const html = renderToStaticMarkup(createElement(PhoneTile, { geom, feed, spec }));
+    expect(html).toContain(">STALE<");
+    expect(html).toMatch(/<tspan[^>]*>(5 HOUR|5H)<\/tspan> idle</);
   });
 });

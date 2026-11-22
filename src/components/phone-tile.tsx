@@ -16,13 +16,16 @@ import { displayTextWidth } from "@/lib/measure";
 import { beatsNeedle, LEVELS, needleBeatPlan, type Sample } from "@/lib/motion";
 import { haloPlan, haloRings, type Ambient } from "@/lib/phone-chrome";
 import { BAR_CELLS, barCell, barCellX, DIAL_SEGMENTS, TICK_DIAL_OUT } from "@/lib/segments";
-import type { ThemeSpec } from "@/lib/theme";
+import { unlitColor, type ThemeSpec } from "@/lib/theme";
 import {
-  dialWindow,
+  detailWindows,
   feedState,
   fitText,
+  hasReset,
+  IDLE_WORD,
+  idleHeadLabel,
+  isIdle,
   rowLabelText,
-  rowWindows,
   statusItem,
   textWidth,
   tileDescription,
@@ -36,8 +39,6 @@ const DEFAULT_WA = 70;
 const DEFAULT_CA = 90;
 /** Names are set in the display face with 0.12 em tracking. */
 const NAME_TRACKING = 0.12;
-/** Ghost segments: the level colour at 12% (0x1f / 0xff). */
-const GHOST_ALPHA = "1f";
 
 export function levelColor(spec: ThemeSpec, lv: AlertLevel): string {
   if (lv === "crit") return spec.crit;
@@ -52,15 +53,17 @@ export function levelColor(spec: ThemeSpec, lv: AlertLevel): string {
 export function glyphInk(spec: ThemeSpec, lv: AlertLevel, state: FeedState, offline = false): GlyphInk {
   const muted = offline || state !== null; // stale, tracked, waiting and link lost all draw in dim
   const level = muted ? spec.dim : levelColor(spec, lv);
+  const unlit = unlitColor(spec);
   return {
     level,
     needle: muted ? spec.dim : spec.text,
-    unlit: spec.line,
+    unlit,
     suffix: spec.dim,
     warnTick: muted ? spec.dim : spec.warn,
     critTick: muted ? spec.dim : spec.crit,
+    // Ghost segments are the unlit ink, one colour at every level, as on the CYD (COL_UNLIT).
     // Waiting draws a plain `--`: ghost eights behind it would read as a number.
-    ghost: state !== "waiting" && /^#[0-9a-f]{6}$/i.test(level) ? `${level}${GHOST_ALPHA}` : null,
+    ghost: state !== "waiting" ? unlit : null,
   };
 }
 
@@ -161,8 +164,9 @@ function NeedleBeat({ geom, marks, color, plan }: { geom: TileGeom; marks: BeatM
 /** The line under a row's bar: the state word, the reset, or the balance left. */
 export function rowResetText(w: DeviceWindow, state: FeedState, maxW: number, px: number): string {
   if (state) return fitText(state.toUpperCase(), maxW, px);
+  if (isIdle(w)) return "";
   if (w.k === "BAL") return w.d ? fitText(`${w.d} LEFT`, maxW, px) : "";
-  if (!Number.isFinite(w.r)) return "";
+  if (!hasReset(w)) return "";
   const full = `RESET ${resetDuration(w.r)}`;
   return textWidth(full, px) <= maxW ? full : fitText(resetDuration(w.r), maxW, px);
 }
@@ -197,16 +201,20 @@ type PhoneTileProps = {
 
 const AT_REST: MotionOptions = { snap: true, selfTest: false, startAt: null };
 
-/** The animation entries for a tile: the dial's window and each row's, keyed so a change of window, thresholds or state snaps. */
+/**
+ * The animation entries for a tile: the dial's window and each live row's, keyed so a change of window,
+ * thresholds or state snaps. An idle window has no reading, so it has no entry: nothing eases, flashes or
+ * runs the self-test under the word `idle`, and a row that goes idle and comes back starts from a new track.
+ */
 export function motionEntries(feed: DeviceFeed, rowCount: number): MotionEntry[] {
   const state = feedState(feed);
   if (state === "waiting") return [];
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
   const base = `${feed.id}|${wa}|${ca}|${state ?? ""}`;
-  const dw = dialWindow(feed);
+  const { dial: dw, rows } = detailWindows(feed, rowCount);
   const entries: MotionEntry[] = dw ? [{ key: `dial|${dw.k}|${base}`, kind: "dial", target: dw.p, wa, ca }] : [];
-  for (const w of rowWindows(feed, rowCount)) entries.push({ key: `row|${w.k}|${base}`, kind: "bar", target: w.p, wa, ca });
+  for (const w of rows) if (!isIdle(w)) entries.push({ key: `row|${w.k}|${base}`, kind: "bar", target: w.p, wa, ca });
   // Stale and tracked feeds draw in dim: they tween, but neither flash nor run the self-test.
   if (state !== null) for (const e of entries) e.muted = true;
   return entries;
@@ -220,13 +228,13 @@ function sampleLevel(sample: Sample | null, lv: AlertLevel): AlertLevel {
 function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", motion = AT_REST }: PhoneTileProps) {
   const { tile, dial, digits, word, status, name } = geom;
   const state = feedState(feed);
-  const waiting = state === "waiting";
-  const dw = dialWindow(feed);
+  const { dial: dw, head, rows } = detailWindows(feed, geom.rows.length);
+  // No reading for the dial: a waiting feed, or one whose every window is idle. Both draw the empty dial and `--`.
+  const waiting = state === "waiting" || !dw;
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
   const muted = offline || state !== null;
   const status1 = statusItem(feed);
-  const rows = rowWindows(feed, geom.rows.length);
   const entries = motionEntries(feed, geom.rows.length);
   const sampleOf = useMotion(entries, motion);
   const dialEntry = entries.find((e) => e.kind === "dial");
@@ -235,7 +243,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
   // Colour follows the value on screen (§4: marks, needle and digits all follow `shown`), so it changes as the
   // needle passes the tick, and a demo tween waiting for its boundary keeps the old reading's colour.
   const dialLevel = sampleLevel(dialSample, dw?.lv ?? feed.lv);
-  const baseInk = glyphInk(spec, dialLevel, state, offline);
+  const baseInk = glyphInk(spec, dialLevel, waiting ? "waiting" : state, offline);
   const dialInk = dialSample ? motionInk(baseInk, dialSample, spec) : baseInk;
   // Digits light in text for the self-test hold only; the flash is on the marks.
   const digitInk = dialSample?.hold ? dialInk : baseInk;
@@ -243,6 +251,8 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
   const lcd = { fontFamily: "var(--font-lcd)" } as const;
   const quiet = dimText(spec);
   const wordText = dw && !waiting ? windowWord(dw.k, word.w, geom.wordSize) : "";
+  // Every window idle: the first one's label and `idle` take the window-word slot under the `--`.
+  const headText = head && isIdle(head) ? idleHeadLabel(head.k, word.w, geom.wordSize) : "";
   const lightMode: Ambient = offline ? "off" : ambient;
   // The halo follows the dial's drawn level too, and stays off through the self-test (a clean lamp test).
   const haloLevel = dialSample ? (dialSample.test ? null : dialLevel) : feed.lv;
@@ -250,10 +260,15 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
   const rowViews = geom.rows.map((row, i) => {
     const w = rows[i];
     if (!w) return null;
+    // An idle row is decided before any sample: an empty bar, `dim` ticks and `dim` text, whatever the track holds.
+    if (isIdle(w)) {
+      const rowInk = glyphInk(spec, "ok", "waiting", offline);
+      return { row, w, idle: true, sample: null, rowInk, ink: rowInk };
+    }
     const entry = entries.find((e) => e.kind === "bar" && e.key.startsWith(`row|${w.k}|`));
     const sample = entry ? sampleOf(entry) : null;
     const rowInk = glyphInk(spec, sampleLevel(sample, w.lv), state, offline);
-    return { row, w, sample, rowInk, ink: sample ? motionInk(rowInk, sample, spec) : rowInk };
+    return { row, w, idle: false, sample, rowInk, ink: sample ? motionInk(rowInk, sample, spec) : rowInk };
   });
 
   // One bracket cue per tile: the dial's flash, else the first flashing row's.
@@ -318,6 +333,21 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
             {wordText}
           </text>
         )}
+        {headText && (
+          <text
+            x={word.x + word.w / 2}
+            y={word.y + word.h / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={quiet}
+            fontSize={geom.wordSize}
+            letterSpacing="0.1em"
+            style={lcd}
+          >
+            <tspan fill={muted ? quiet : spec.accent}>{headText}</tspan>
+            {` ${IDLE_WORD}`}
+          </text>
+        )}
         {status1 && (
           <text
             x={status.x + status.w / 2}
@@ -335,8 +365,8 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
 
         {rowViews.map((view, i) => {
           if (!view) return null;
-          const { row, w, sample, rowInk, ink } = view;
-          const shown = sample?.shown ?? w.p;
+          const { row, w, idle, sample, rowInk, ink } = view;
+          const shown = idle ? 0 : (sample?.shown ?? w.p);
           // The window word is chosen for the widest value the track draws, so it does not flip mid-tween.
           const code = rowLabelText({ ...w, p: sample?.wide ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).code;
           const label = { code, value: rowLabelText({ ...w, p: sample?.value ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).value };
@@ -358,13 +388,13 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
                 y={row.label.y + row.label.h / 2}
                 textAnchor="end"
                 dominantBaseline="central"
-                fill={sample?.hold ? spec.text : muted ? quiet : rowInk.level}
+                fill={idle ? quiet : sample?.hold ? spec.text : muted ? quiet : rowInk.level}
                 fontSize={geom.rowLabelSize}
                 style={{ ...lcd, fontVariantNumeric: "tabular-nums" }}
               >
                 {label.value}
               </text>
-              <Bar x={row.bar.x} y={row.bar.y} w={row.bar.w} h={row.bar.h} pct={shown} wa={wa} ca={ca} ink={ink} waiting={false} />
+              <Bar x={row.bar.x} y={row.bar.y} w={row.bar.w} h={row.bar.h} pct={shown} wa={wa} ca={ca} ink={ink} waiting={idle} />
               {row.reset && (
                 <text
                   x={row.reset.x}

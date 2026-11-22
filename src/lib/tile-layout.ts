@@ -137,18 +137,63 @@ export function feedState(feed: DeviceFeed): FeedState {
   return null;
 }
 
-/** The dial's window: the worst one (highest %), first on ties. */
-export function dialWindow(feed: DeviceFeed): DeviceWindow | undefined {
-  return feed.w.reduce<DeviceWindow | undefined>((worst, w) => (!worst || w.p > worst.p ? w : worst), undefined);
+/** An idle window (`i: 1`): shown as an empty bar and `idle`, never the dial, the worst value or a reset. */
+export function isIdle(w: DeviceWindow): boolean {
+  return w.i === 1;
 }
 
-/** Windows for the rows: every other window, next-worst first. */
-export function rowWindows(feed: DeviceFeed, max: number): DeviceWindow[] {
+/** Whether a window carries a reset countdown: an idle window never does (the server omits `r`). */
+export function hasReset(w: DeviceWindow): w is DeviceWindow & { r: number } {
+  return !isIdle(w) && typeof w.r === "number" && Number.isFinite(w.r);
+}
+
+/** The dial's window: the worst one (highest %), first on ties. Idle windows never take the dial. */
+export function dialWindow(feed: DeviceFeed): DeviceWindow | undefined {
+  return feed.w.reduce<DeviceWindow | undefined>(
+    (worst, w) => (isIdle(w) ? worst : !worst || w.p > worst.p ? w : worst),
+    undefined,
+  );
+}
+
+/** The word an idle window prints in place of a percent (firmware `CYD_IDLE_WORD`). */
+export const IDLE_WORD = "idle";
+
+export type DetailWindows = {
+  /** The worst live window, or undefined: a waiting feed, or every window idle (the dial then draws as waiting). */
+  dial?: DeviceWindow;
+  /** Every window idle: the first one, shown in the vacant dial area as its label and `idle`. */
+  head?: DeviceWindow;
+  /** The windows left over: live ones next-worst first, then idle ones, payload order on ties. */
+  rows: DeviceWindow[];
+};
+
+/**
+ * A feed's windows as its tile or detail page places them: one selection for
+ * the drawing, the geometry and the spoken description (firmware
+ * `cydDetailPick`, which the CYD's drawer and `labelSig` share). No window is
+ * ever in two places, and none is dropped while a slot is free.
+ */
+export function detailWindows(feed: DeviceFeed, max: number): DetailWindows {
   const dial = dialWindow(feed);
-  return feed.w
-    .filter((w) => w !== dial)
-    .sort((a, b) => b.p - a.p)
+  const head = dial ? undefined : feed.w[0];
+  const rows = feed.w
+    .filter((w) => w !== dial && w !== head)
+    .sort((a, b) => Number(isIdle(a)) - Number(isIdle(b)) || (isIdle(a) ? 0 : b.p - a.p))
     .slice(0, Math.max(0, max));
+  return { dial, head, rows };
+}
+
+/** Windows for the rows: every window but the dial's (or the all-idle head), next-worst first, idle ones last. */
+export function rowWindows(feed: DeviceFeed, max: number): DeviceWindow[] {
+  return detailWindows(feed, max).rows;
+}
+
+/**
+ * The all-idle head's label in the window-word slot: the full word where it
+ * fits beside ` idle`, else the payload code (firmware `cydIdleHead`).
+ */
+export function idleHeadLabel(code: string, maxW: number, px: number = TEXT.word): string {
+  return windowWord(code, maxW - textWidth(` ${IDLE_WORD}`, px), px);
 }
 
 export const WINDOW_WORDS: Record<string, string> = {
@@ -204,14 +249,14 @@ export function statusItem(feed: DeviceFeed): StatusItem | null {
   if (state) return { text: state.toUpperCase(), tone: "dim" };
   if (feed.eta) return { text: feed.eta, tone: "warn" };
   const dial = dialWindow(feed);
-  if (dial && dial.k !== "BAL" && Number.isFinite(dial.r)) return { text: `RESET ${resetDuration(dial.r)}`, tone: "dim" };
+  if (dial && dial.k !== "BAL" && hasReset(dial)) return { text: `RESET ${resetDuration(dial.r)}`, tone: "dim" };
   if (feed.pd) return { text: `${feed.pd} ${dial?.k === "BAL" ? "LEFT" : "SPENT"}`, tone: "dim" };
   return null;
 }
 
 /** A row's first line as drawn: the code (the full word where it fits) and the value. */
 export function rowLabelText(w: DeviceWindow, labelW: number, px: number, shortCodes: boolean) {
-  const value = pctText(w.p);
+  const value = isIdle(w) ? IDLE_WORD : pctText(w.p);
   // The value is drawn without tracking; a quarter em keeps it off the code.
   const valueW = textWidth(value, px, 0);
   const room = labelW - valueW - 0.25 * px;
@@ -244,17 +289,19 @@ export function tileDescription(feed: DeviceFeed): string {
   const pct = (p: number) => (pctText(p) === "999+" ? "over 999 percent" : `${pctText(p).replace("%", "")} percent`);
   const windowText = (w: DeviceWindow) => {
     const word = WINDOW_WORDS[w.k] ?? w.k;
+    if (isIdle(w)) return `${word} idle`;
     const tail =
-      w.k === "BAL" ? (w.d ? `, ${w.d} left` : "") : Number.isFinite(w.r) ? `, resets in ${spokenDuration(w.r)}` : "";
+      w.k === "BAL" ? (w.d ? `, ${w.d} left` : "") : hasReset(w) ? `, resets in ${spokenDuration(w.r)}` : "";
     return `${word} ${pct(w.p)}, ${LEVEL_WORDS[w.lv] ?? w.lv}${tail}`;
   };
-  const dial = dialWindow(feed);
+  const { dial, head, rows } = detailWindows(feed, feed.w.length);
   const parts = [feed.n];
   if (state) parts.push(state);
   if (dial) parts.push(windowText(dial));
+  if (head) parts.push(windowText(head));
   if (feed.eta) parts.push(feed.eta);
   if (feed.pd) parts.push(`${feed.pd} ${dial?.k === "BAL" ? "left" : "spent"}`);
-  for (const w of rowWindows(feed, feed.w.length)) parts.push(windowText(w));
+  for (const w of rows) parts.push(windowText(w));
   return parts.join(". ");
 }
 

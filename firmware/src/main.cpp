@@ -4,6 +4,9 @@
 #include "touch_navigation.h"
 #include "cyd_layout.h"  // §3 layout arithmetic (and segments.h), host-tested
 #include "cyd_motion.h"  // §4 tween and dirty ranges, §5 LED waveforms, gamma and PWM, host-tested
+#include "cyd_roster.h"  // §3 roster layout A: rows, slots and strings (golden table shared with the phone)
+#include "cyd_band.h"    // §4 band buffer: strips, groups and the region-vs-box skips, host-tested
+#include "cyd_raster.h"  // §4 the dial's arc and wedge raster (TFT_eSPI 2.5.43 port), in panel coordinates
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
 #include <WiFi.h>
@@ -34,7 +37,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.5.0"
+#define FW_VERSION "0.5.1"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -170,6 +173,13 @@ uint16_t g_theme[9] = {
 #define COL_BLUE g_theme[6]
 #define COL_WARN g_theme[7]
 #define COL_CRIT g_theme[8]
+// Unlit marks (bar cells, dial segments, the flash's off phase, seven-segment ghosts): `line` blended toward
+// `bg` at 96/255, the phone's unlitColor (src/lib/theme.ts UNLIT_ALPHA 96), so a lit mark stands out more.
+// Recomputed by themeChanged whenever the palette changes.
+#define CYD_UNLIT_ALPHA 96
+uint16_t g_unlit = 0;
+#define COL_UNLIT g_unlit
+void themeChanged();
 
 #define SCR_W 240
 #define SCR_H 320
@@ -259,11 +269,11 @@ struct WinData {
   uint8_t lv;     // 0 ok, 1 warn, 2 crit
   long resetMin;  // minutes until the window resets; -1 = none sent
   char disp[8];   // dollar text ("$9.60" left for BAL, "$2.10" spent); empty = draw pct
+  bool idle;      // "i":1, the window is metered but idle (part-1 contract): pct 0, ok, no reset; never the dial
 };
 
 struct FeedData {
   char id[32];      // stable feed id (`id`), so the selected detail page follows its feed across polls
-  long checkedAge;  // minutes since successful collection; -1 = unknown
   char name[20];
   char unit[10];
   int worst;
@@ -279,13 +289,163 @@ struct FeedData {
 };
 
 TFT_eSPI tft;
-TFT_eSprite spr = TFT_eSprite(&tft);
-bool sprOk = false;
-bool pushedValid = false;  // the panel shows the sprite's last full render (§4 tween engine)
-bool sprFrame = false;     // the sprite holds that frame (a new sprite is blank until rendered into)
-// The panel shows the current page as last rendered, sprite or direct (Fable carry-forward 6). Every draw
-// straight over the panel clears it (panelDirty); every full render sets it. A sprite drop leaves it alone:
-// the panel keeps its pixels while the sprite is freed around a poll.
+// The cached roster layout (rosterLayout(), round-2 fix 8) is dropped on a new payload, a rotation, a theme
+// change and a page change; rosterLayout() also checks a key of every input, so it can never be stale.
+bool raValid = false;
+void raInvalidate() { raValid = false; }
+void themeChanged() {
+  g_unlit = tft.alphaBlend(CYD_UNLIT_ALPHA, COL_LINE, COL_BG);
+  raInvalidate();
+}
+
+// §4 band buffer (Day 8 band): the one render target. CYD_BAND_PX 16-bit pixels at full panel width (240x64
+// portrait, 320x48 landscape; 30,722 B with TFT_eSprite's spare pixel), made once in setup before Wi-Fi and
+// never freed, so heap fragmentation cannot take it away. A rotation reshapes it inside the same block: the
+// pixel count never changes, and a free-then-malloc could lose the block to the Wi-Fi task in between.
+struct BandSprite : public TFT_eSprite {
+  explicit BandSprite(TFT_eSPI *t) : TFT_eSprite(t) {}
+  // The fields createSprite sets from w and h (Sprite.cpp), for a shape of the same pixel count.
+  bool reshape(int16_t w, int16_t h) {
+    if (!_created || w < 1 || h < 1 || (int32_t)w * h != CYD_BAND_PX) return false;
+    _iwidth = _dwidth = _bitwidth = w;
+    _iheight = _dheight = h;
+    _sx = 0;
+    _sy = 0;
+    _sw = w;
+    _sh = h;
+    // setWindow's state and the text cursor, zeroed as the TFT_eSprite constructor leaves them (Gemini 5):
+    // nothing here uses pushColor or print, but a stale window from the other shape could index past its rows.
+    _xs = _ys = _xe = _ye = _xptr = _yptr = 0;
+    cursor_x = cursor_y = 0;
+    setViewport(0, 0, w, h);
+    setPivot(w / 2, h / 2);
+    return true;
+  }
+};
+BandSprite spr(&tft);
+bool sprOk = false;  // the band exists (always, after a normal boot); without it renders go straight to the panel
+static_assert(TL_DATUM == CYD_TL_DATUM && TC_DATUM == CYD_TC_DATUM && TR_DATUM == CYD_TR_DATUM &&
+                  ML_DATUM == CYD_ML_DATUM && MC_DATUM == CYD_MC_DATUM && MR_DATUM == CYD_MR_DATUM &&
+                  BL_DATUM == CYD_BL_DATUM && BC_DATUM == CYD_BC_DATUM && BR_DATUM == CYD_BR_DATUM,
+              "cyd_band.h datums follow TFT_eSPI");
+
+// The dial's raster target (fix A1): cyd_raster.h scans in panel coordinates and calls this only for the final
+// pixel, which is translated into the band (y - oy) and dropped outside the clip. TFT_eSprite keeps 16-bit pixels
+// byte-swapped, as its own drawPixel stores them. Nothing reads the band back.
+extern int scrW, scrH;
+struct BandSink {
+  int32_t panelW, panelH, rowLo, rowHi;  // the panel (for the ported clipWindow) and the clip's rows
+  int32_t colLo, colHi, oy, stride;
+  uint16_t *img;
+  void pixel(int32_t x, int32_t y, uint16_t c) {
+    if (y < rowLo || y >= rowHi || x < colLo || x >= colHi) return;
+    img[(y - oy) * stride + x] = (uint16_t)((c >> 8) | (c << 8));
+  }
+  void hline(int32_t x, int32_t y, int32_t w, uint16_t c) {
+    if (y < rowLo || y >= rowHi) return;
+    int32_t x1 = x + w;
+    if (x < colLo) x = colLo;
+    if (x1 > colHi) x1 = colHi;
+    const uint16_t sw = (uint16_t)((c >> 8) | (c << 8));
+    for (uint16_t *p = img + (y - oy) * stride + x; x < x1; x++) *p++ = sw;
+  }
+  void vline(int32_t x, int32_t y, int32_t h, uint16_t c) {
+    for (int32_t i = 0; i < h; i++) pixel(x, y + i, c);
+  }
+};
+
+// The draw code's device for a band render: panel coordinates in, band rows out (y - oy; x is never moved, as
+// the band is the panel's full width). A primitive whose box misses every dirty rect (or `clip` itself when no
+// rects are given) is skipped before it is drawn (fix A2.2: a group's own rects, not their union). The dial's
+// arcs and ticks are the cyd_raster.h port, scanned in panel coordinates and clipped only at the pixel write, so
+// a pixel never depends on the band's origin (fix A1). Other primitives are TFT_eSPI's, translated by -oy:
+// rects, lines and text are integer and translation-invariant.
+struct BandDev {
+  TFT_eSprite &s;
+  int16_t oy;              // the panel row of band row 0
+  CydRect clip;            // panel rect to get right (the group's box); empty: draw nothing (geometry only)
+  const CydRect *rects;    // the dirty rects inside clip, or nullptr for clip itself
+  int nRects;
+  bool live;               // clip is not empty
+  uint8_t datum;
+  BandDev(TFT_eSprite &sp, int16_t y0, CydRect c, const CydRect *r = nullptr, int nr = 0)
+      : s(sp), oy(y0), clip(c), rects(r), nRects(nr), live(!cydRectEmpty(c)), datum(TL_DATUM) {
+    s.setTextDatum(TL_DATUM);
+  }
+  // An empty clip is rejected before any per-primitive box is computed (A4).
+  bool hits(const CydRect &b) const { return rects ? cydRectsMeet(rects, nRects, b) : cydRectMeets(clip, b); }
+  bool meets(int32_t x, int32_t y, int32_t w, int32_t h) const {
+    return live && hits(CydRect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h});
+  }
+  BandSink sink() const {
+    BandSink k;
+    k.panelW = scrW;
+    k.panelH = scrH;
+    k.rowLo = clip.y;
+    k.rowHi = clip.y + clip.h;
+    k.colLo = clip.x;
+    k.colHi = clip.x + clip.w;
+    k.oy = oy;
+    k.stride = s.width();
+    k.img = (uint16_t *)s.getPointer();
+    return k;
+  }
+  // The page's background, only where this render is pushed: each dirty rect, or the clip (A4: bandDraw no
+  // longer pre-fills the band, and nothing reads the band back). Every page drawer starts with this, so text
+  // drawn with no background (the tight landscape stack) always lands on COL_BG.
+  void fillScreen(uint32_t c) {
+    if (!live) return;
+    if (!rects) {
+      s.fillRect(clip.x, clip.y - oy, clip.w, clip.h, c);
+      return;
+    }
+    for (int i = 0; i < nRects; i++) s.fillRect(rects[i].x, rects[i].y - oy, rects[i].w, rects[i].h, c);
+  }
+  void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c) {
+    if (meets(x, y, w, h)) s.fillRect(x, y - oy, w, h, c);
+  }
+  void drawFastHLine(int32_t x, int32_t y, int32_t w, uint32_t c) {
+    if (meets(x, y, w, 1)) s.drawFastHLine(x, y - oy, w, c);
+  }
+  void drawFastVLine(int32_t x, int32_t y, int32_t h, uint32_t c) {
+    if (meets(x, y, 1, h)) s.drawFastVLine(x, y - oy, h, c);
+  }
+  // Square ends only (roundEnds is false everywhere in this file); the port has no round ends.
+  void drawSmoothArc(int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t a0, uint32_t a1, uint32_t fg, uint32_t bg,
+                     bool roundEnds = false) {
+    (void)roundEnds;
+    if (!live || !hits(cydArcBox(x, y, r, ir, (int)a0, (int)a1))) return;
+    BandSink k = sink();
+    cydRaSmoothArc(k, x, y, r, ir, a0, a1, fg, bg);
+  }
+  void drawWideLine(float ax, float ay, float bx, float by, float wd, uint32_t fg, uint32_t bg) {
+    if (!live || !hits(cydLineBox(ax, ay, bx, by, wd))) return;
+    BandSink k = sink();
+    cydRaWideLine(k, ax, ay, bx, by, wd, fg, bg);
+  }
+  // Rows first (font height and datum), so text above or below the clip is never measured (A4). The return value
+  // is unused by the draw code.
+  int16_t drawString(const char *str, int32_t x, int32_t y, uint8_t font) {
+    if (!live) return 0;
+    const int16_t fh = s.fontHeight(font);
+    if (!cydRectRowsMeet(clip, cydTextBox(x, y, 0, fh, datum))) return 0;
+    const int16_t w = s.textWidth(str, font);
+    if (!hits(cydTextBox(x, y, w, fh, datum))) return w;
+    return s.drawString(str, x, y - oy, font);
+  }
+  void setTextDatum(uint8_t d) {
+    datum = d;
+    s.setTextDatum(d);
+  }
+  void setTextColor(uint16_t fg, uint16_t bg) { s.setTextColor(fg, bg); }
+  void setTextColor(uint16_t fg) { s.setTextColor(fg); }  // no background: the glyph's ink only
+  int16_t textWidth(const char *str, uint8_t font) { return s.textWidth(str, font); }
+  uint16_t alphaBlend(uint8_t a, uint16_t fg, uint16_t bg) { return s.alphaBlend(a, fg, bg); }
+};
+
+bool pushedValid = false;  // the panel shows the frame the pushed signatures describe (§4 tween engine)
+// The panel shows the current page as last rendered, band or direct (Fable carry-forward 6). Every draw
+// straight over the panel clears it (panelDirty); every full render sets it.
 bool panelCurrent = false;
 void panelDirty() {
   pushedValid = false;
@@ -439,31 +599,46 @@ bool fwPendingVerify = false;  // running a fresh update that has not proven its
 // bootloader can roll it back if it never reaches the server.
 extern "C" bool verifyRollbackLater() { return true; }
 
-void dropSprite() {
-  pushedValid = false;  // a new sprite starts blank: the next tween frame must be a full render
-  sprFrame = false;     // (fetchDevice restores pushedValid when the panel kept its frame across the poll)
-  if (!sprOk) return;
-  spr.deleteSprite();
-  sprOk = false;
-}
+// Heap after the band was made (setup), for the serial log and the bench.
+uint32_t bandHeapFree = 0, bandHeapLargest = 0;
 
-void makeSprite() {
-  if (sprOk) return;
+// Once, in setup after tft.init and before Wi-Fi (and the bench): the band, in the current orientation's shape.
+// A failure is logged once with the heap numbers; sprOk stays false and every render goes straight to the panel.
+void makeBand() {
   spr.setColorDepth(16);
-  spr.createSprite(scrW, scrH);
+  const int16_t rows = (int16_t)cydBandRows(scrW);
+  spr.createSprite(scrW, rows);
   sprOk = spr.getPointer() != nullptr;
+  bandHeapFree = ESP.getFreeHeap();
+  bandHeapLargest = ESP.getMaxAllocHeap();
+  if (sprOk)
+    Serial.printf("band: %dx%d, %u B, heap free %u, largest %u\n", scrW, rows, (unsigned)((CYD_BAND_PX + 1) * 2),
+                  (unsigned)bandHeapFree, (unsigned)bandHeapLargest);
+  else
+    Serial.printf("band: FAILED %dx%d, heap free %u, largest %u; rendering direct\n", scrW, rows,
+                  (unsigned)bandHeapFree, (unsigned)bandHeapLargest);
 }
 
 // Server-pushed orientation. Landscape rotates 90° clockwise from whichever
 // portrait rotation the case dictates, so upside-down mounts stay upside down.
+// While the BOOT reset countdown is up, the request is held and applied on release, before the repaint (A4,
+// Astra 3 / Sol 5): rotating under the countdown box would leave it half drawn in the old orientation.
+int8_t pendingOrient = -1;  // -1 none, else the landscape flag a payload asked for during the countdown
 void applyOrientation(bool land) {
+  if (resetCountdown) {
+    pendingOrient = land == landscape ? -1 : (int8_t)land;
+    return;
+  }
+  pendingOrient = -1;
   if (land == landscape) return;
   animFinish(true);  // rule 2 (a no-op inside a poll: fetchDevice has already finished the tween)
   landscape = land;
-  dropSprite();
   tft.setRotation(land ? (SCREEN_ROT == 2 ? 3 : 1) : SCREEN_ROT);
   scrW = land ? SCR_H : SCR_W;
   scrH = land ? SCR_W : SCR_H;
+  // Same block, same pixel count. A shape it refuses (never, for 240 and 320) falls back to direct renders.
+  if (sprOk && !spr.reshape((int16_t)scrW, (int16_t)cydBandRows(scrW))) sprOk = false;
+  raInvalidate();
   tft.fillScreen(COL_BG);
   panelDirty();  // a blank panel: the next render is a full one
   lastClock[0] = 0;
@@ -514,6 +689,7 @@ void applyThemeWire(const char *th) {
     if (parseHexRole(tok, color)) g_theme[idx] = color;
     idx++;
   }
+  themeChanged();
 }
 
 // ---- Status LED + backlight ------------------------------------------------
@@ -646,7 +822,9 @@ void ledSetMode(uint8_t mode, bool quiet) {
   ledPublish();
 }
 
-void applyStatusLed() {
+// The worst level among the fresh, metered, non-ghost feeds, or -1 when none is eligible (cydSeverity). The LED
+// and the footer both speak from it.
+int usageSeverity() {
   uint8_t nWins[MAX_FEEDS], stale[MAX_FEEDS], ghost[MAX_FEEDS], lv[MAX_FEEDS];
   for (int i = 0; i < feedCount; i++) {
     nWins[i] = feeds[i].nWins;
@@ -654,8 +832,10 @@ void applyStatusLed() {
     ghost[i] = feeds[i].ghost;
     lv[i] = feeds[i].lv;
   }
-  ledSetMode(cydLedUsageMode(linkUp, cydSeverity(nWins, stale, ghost, lv, feedCount)), quietHours);
+  return cydSeverity(nWins, stale, ghost, lv, feedCount);
 }
+
+void applyStatusLed() { ledSetMode(cydLedUsageMode(linkUp, usageSeverity()), quietHours); }
 
 // The up-crossing double blink (§5), raised by the tween engine at commit.
 void ledBlink() {
@@ -733,9 +913,9 @@ uint8_t flashRole[MAX_FEEDS];
 uint8_t chargeKind[MAX_FEEDS];
 uint8_t drawnDialInk = CYD_FLASH_NONE;  // the detail dial's flash ink as drawn on the panel
 uint16_t drawnBracketCol = 0;           // the L-brackets' colour as drawn on the panel
-// Dirty-rect geometry, saved by the last full render so a step can redraw one bar or one digit box into the
-// sprite without re-rendering the page (fix 8). Every bar of a tracked feed is recorded (the dial window and,
-// since fix 7, the other windows too) with what it shows now; a step updates lit/lv as it redraws.
+// Dirty-rect geometry, recorded by every renderScreen pass (full, region or geometry-only) so a step knows which
+// bar or digit box flipped and repaints only that region (fix 8). Every bar of a tracked feed is recorded (the
+// dial window and, since fix 7, the other windows too) with what it shows now; a step updates lit/lv.
 struct BarGeom {
   int16_t x, y, w, h;
   int8_t feed, win;     // feed slot and window index into feeds[feed].w
@@ -746,24 +926,14 @@ struct BarGeom {
   int8_t lit;           // the marks lit now on the panel
   uint8_t lv;           // the level colour they are drawn in
   uint8_t ink;          // the flash ink they are drawn in (CYD_FLASH_NONE, _TEXT or _OFF)
+  uint8_t cells;        // the bar's cell count: SEG_BAR_CELLS on detail rows, the slot's cells on the roster
+  bool ticks;           // warn/crit ticks drawn (detail rows only)
 };
 #define MAX_BARS (MAX_FEEDS * 3)
 BarGeom barGeoms[MAX_BARS];
 int nBars = 0;
-// Each feed's digit box: the seven-segment group (roster 2-4) or the FONT2 value text (dense rosters).
-#define DIGITS_NONE 0
-#define DIGITS_SEG 1
-#define DIGITS_TEXT 2
-struct DigitGeom {
-  uint8_t kind;
-  int16_t right, top;
-  uint8_t h2, h3;       // DIGITS_SEG: the two- and three-digit heights (portrait 2-4 passes its row's h twice)
-  bool waiting, muted;
-  int16_t rest;         // the feed's static worst percent
-  uint8_t restLv;
-  CydRect box;          // where the drawn digits are now (a step clears the union of this and the new box)
-};
-DigitGeom dgeom[MAX_FEEDS];
+// Layout A's roster has no digit boxes (its percents are static labels, cyd_roster.h), so the only tween-driven
+// digits are the detail dial's, which stepDetail tracks itself.
 
 // The drawn reading of feed i: the tween's sample while it has a track, else the static value. Digits follow
 // the track only while `rest` is its target (the roster's worst `p` is the dial window's percent).
@@ -780,11 +950,6 @@ int shownCells(int i, int rest) { return digitsTracked(i, rest) ? samp[i].minCel
 // and the labels, so a commit can never change colour for a frame.
 uint8_t sampleLevel(const CydSample &s, bool valid, uint8_t restLv) { return valid ? s.level : restLv; }
 uint8_t shownLevel(int i, uint8_t restLv) { return sampleLevel(samp[i], tracks[i].valid, restLv); }
-// The digits' level: a roster charge holds them at their value, so they keep the target's level too.
-uint8_t digitLevel(int i, uint8_t restLv) {
-  if (tracks[i].valid && chargeKind[i] == CHARGE_BARS) return cydLevelIndex(tracks[i].to, tracks[i].wa, tracks[i].ca);
-  return shownLevel(i, restLv);
-}
 // A non-dial window k of feed i (fix 7): it eases on the feed track's fraction from where it was drawn to its
 // new percent, so every bar of a feed moves together. Its level colour follows its own eased value.
 float shownWin(int i, int k, int rest) {
@@ -804,21 +969,23 @@ uint8_t flashInk(int i, bool quiet) { return quiet ? CYD_FLASH_NONE : cydFlashMa
 // A reading's group width at height h (digits plus the suffix cell), or 0 for a height with no metrics.
 int digitGroupW(int h, int value, bool waiting, int minCells = 0) { return cydDigitGroupW(h, value, waiting, minCells); }
 
-// Seven-segment reading, right-aligned to `right` with its top at `top`. Unlit segments are `line` (the
+// Seven-segment reading, right-aligned to `right` with its top at `top`. Unlit segments are COL_UNLIT (the
 // CYD's ghost), the suffix is `dim`; waiting draws a plain `dim` `--` with no ghosts (ghost eights behind
 // it would read as a number; phone glyphInk). Returns the group's left edge.
+bool digitMetricsWarned = false;  // the missing-metrics line, once per render (renderAt and flushRects clear it)
 template <typename D>
 int drawDigits(D &dev, int right, int top, int h, int value, bool waiting, uint16_t col, int minCells = 0) {
   const SegDigitSize *s = segDigitSize(h);
   if (!s) {  // a height missing from segments.h: skip the glyph rather than dereference null
-    Serial.printf("no digit metrics for h%d\n", h);
+    if (!digitMetricsWarned) Serial.printf("no digit metrics for h%d\n", h);
+    digitMetricsWarned = true;
     return right;
   }
   SegDigitLayout lay;
   segDigitLayout(s, value, waiting, minCells, &lay);  // minCells: a tween reserves its larger end's cells
   const int x0 = right - lay.w;
   const uint16_t on = waiting ? COL_DIM : col;
-  const uint16_t ghost = waiting ? COL_BG : COL_LINE;  // painted, not skipped, so a repaint clears old ink
+  const uint16_t ghost = waiting ? COL_BG : COL_UNLIT;  // painted, not skipped, so a repaint clears old ink
   for (int c = 0; c < lay.cells; c++) {
     const int cx = x0 + lay.cellX[c];
     for (int k = 0; k < 7; k++) {
@@ -847,27 +1014,31 @@ int drawDigits(D &dev, int right, int top, int h, int value, bool waiting, uint1
   return x0;
 }
 
-// A 20-cell bar at (x, y), at most w px wide (trimmed on the right), with the warn and crit ticks. Lit
-// cells take the level colour and the last lit cell (the needle) is `text`; muted (stale, tracked) draws
-// every lit mark and both ticks in `dim`. Waiting is an empty track with `dim` ticks (no reading, no level
-// colour; phone glyphInk). The needle is repainted over the ticks, so a high threshold on a short bar
-// cannot hide it; the ticks keep their 2 px overhangs. ink is the Day 8 up-crossing flash (phone motionInk):
-// text turns every lit mark `text`, off draws them unlit (`line`, ticks left uncovered).
+// A bar of `cells` cells at (x, y), at most w px wide (cydRaBarCell / cydRaBarTrim: trimmed on the right; at
+// SEG_BAR_CELLS these equal segBarCell / segBarTrim, which cyd_roster_test checks), with the warn and crit ticks
+// when `ticks` (detail rows; layout A roster bars have none). Lit cells take the level colour and the last lit
+// cell (the needle) is `text`; muted (stale, tracked) draws every lit mark and both ticks in `dim`. Waiting is
+// an empty track with `dim` ticks (no reading, no level colour; phone glyphInk). Unlit cells are COL_UNLIT. The
+// needle is repainted over the ticks, so a high threshold on a short bar cannot hide it; the ticks keep their
+// 2 px overhangs. ink is the Day 8 up-crossing flash (phone motionInk): text turns every lit mark `text`, off
+// draws them unlit (ticks left uncovered).
 template <typename D>
 void drawBar(D &dev, int x, int y, int w, int h, float pct, bool waiting, uint16_t col, bool muted, int wa, int ca,
-             uint8_t ink = CYD_FLASH_NONE) {
-  const int cell = segBarCell(w);
-  const int trim = segBarTrim(w);
-  const int lit = waiting ? 0 : cydLitAt(pct, SEG_BAR_CELLS);  // a float during a tween
+             int cells, bool ticks, uint8_t ink = CYD_FLASH_NONE) {
+  if (cells < 1) cells = 1;
+  const int cell = cydRaBarCell(w, cells);
+  const int trim = cydRaBarTrim(w, cells);
+  const int lit = waiting ? 0 : cydLitAt(pct, cells);  // a float during a tween
   const bool quiet = muted || waiting;
   uint16_t litCol = quiet ? COL_DIM : col;
   uint16_t needle = quiet ? COL_DIM : COL_TEXT;
   if (!quiet && ink == CYD_FLASH_TEXT) litCol = COL_TEXT;
-  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_LINE;
-  for (int i = 0; i < SEG_BAR_CELLS; i++) {
-    const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
+  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_UNLIT;
+  for (int i = 0; i < cells; i++) {
+    const uint16_t c = i >= lit ? COL_UNLIT : (i == lit - 1 ? needle : litCol);
     dev.fillRect(x + i * (cell + SEG_BAR_GAP), y, cell, h, c);
   }
+  if (!ticks) return;  // nothing covers the needle
   const int tickY = y - SEG_TICK_BAR_OVERHANG;
   const int tickH = h + 2 * SEG_TICK_BAR_OVERHANG;
   dev.fillRect(x + segBarTickX(wa, trim), tickY, SEG_TICK_W, tickH, quiet ? COL_DIM : COL_WARN);
@@ -889,20 +1060,23 @@ template <typename D>
 void drawBarGeom(D &dev, const BarGeom &g) {
   const FeedData &f = feeds[g.feed];
   drawBar(dev, g.x, g.y, g.w, g.h, barShown(g), g.waiting, g.waiting ? COL_LINE : levelColor(barLevel(g)), g.muted,
-          f.wa, f.ca, barInk(g));
+          f.wa, f.ca, g.cells, g.ticks, barInk(g));
 }
 
 // One window's bar of feed i (window win, the dial window if dial), drawn at the current sample and recorded
-// for the step. A waiting feed passes win -1: an empty track that never moves.
+// for the step. A waiting feed passes win -1: an empty track that never moves. An idle window passes win -1
+// too (layout A: an empty track, never tweens, never flashes).
 template <typename D>
-void drawWinBar(D &dev, int i, int win, bool dial, int x, int y, int w, int h, bool waiting, bool muted) {
+void drawWinBar(D &dev, int i, int win, bool dial, int x, int y, int w, int h, bool waiting, bool muted,
+                int cells = SEG_BAR_CELLS, bool ticks = true) {
   const FeedData &f = feeds[i];
   BarGeom g;
   g.x = (int16_t)x, g.y = (int16_t)y, g.w = (int16_t)w, g.h = (int16_t)h;
   g.feed = (int8_t)i, g.win = (int8_t)win, g.dial = dial, g.waiting = waiting || win < 0, g.muted = muted;
   g.rest = (int16_t)(win >= 0 ? f.w[win].pct : 0);
   g.restLv = win >= 0 ? f.w[win].lv : 0;
-  g.lit = (int8_t)(g.waiting ? 0 : cydLitAt(barShown(g), SEG_BAR_CELLS));
+  g.cells = (uint8_t)(cells < 1 ? 1 : cells), g.ticks = ticks;
+  g.lit = (int8_t)(g.waiting ? 0 : cydLitAt(barShown(g), g.cells));
   g.lv = barLevel(g);
   g.ink = barInk(g);
   drawBarGeom(dev, g);
@@ -980,7 +1154,13 @@ uint16_t bracketInk() {
 
 // Footer: rule at H-25; `DEMO` on the left; one pip per screen in the centre (none for a single feed);
 // on the right LINK LOST hh:mm, NO FRESH DATA (both also take the centre), N ALERTS or NOMINAL. On cold
-// start the right is empty.
+// start the right is empty. The pips, text and ink are cydFooterView's (host-tested): only fresh, metered,
+// non-ghost feeds speak for the footer, and labelSig hashes the same view, so it repaints exactly when the
+// footer's pixels change (round-2 fix 5).
+CydFooterView footerView(bool coldStart) {
+  return cydFooterView(coldStart, !linkUp, usageSeverity(), alerts, lastGoodHhmm, scrW, pageCount + feedCount,
+                       feedCount, [](const char *s) { return (int)tft.textWidth(s, 2); });
+}
 template <typename D>
 void drawFooter(D &dev, bool coldStart = false) {
   const int mid = cydFooterTop(scrH) + 12;
@@ -990,41 +1170,15 @@ void drawFooter(D &dev, bool coldStart = false) {
     dev.setTextColor(COL_DIM, COL_BG);
     dev.drawString("DEMO", CYD_EDGE, mid, 2);
   }
-  // Only fresh, metered, non-ghost feeds speak for the footer (and set the alert colour).
-  int eligible = 0;
-  uint8_t worst = 0;
-  for (int i = 0; i < feedCount; i++) {
-    const FeedData &f = feeds[i];
-    if (cydFeedState(f.nWins, f.stale, f.ghost) != CYD_STATE_NONE) continue;
-    eligible++;
-    if (f.lv > worst) worst = f.lv;
+  const CydFooterView v = footerView(coldStart);
+  for (int i = 0; i < v.pips; i++) {
+    dev.fillRect(cydPipX(scrW, v.pips, i), mid - CYD_PIP_H / 2, CYD_PIP_W, CYD_PIP_H,
+                 i == screen ? COL_TEXT : COL_LINE);
   }
-  const uint8_t kind = cydFooterKind(coldStart, !linkUp, eligible, alerts);
-  const bool takesCentre = kind == CYD_FOOT_LINK_LOST || kind == CYD_FOOT_NO_FRESH || kind == CYD_FOOT_EMPTY;
-  const int pips = takesCentre ? 0 : cydPipCount(pageCount + feedCount, feedCount);
-  for (int i = 0; i < pips; i++) {
-    dev.fillRect(cydPipX(scrW, pips, i), mid - CYD_PIP_H / 2, CYD_PIP_W, CYD_PIP_H, i == screen ? COL_TEXT : COL_LINE);
-  }
-  char right[24] = "";
-  uint16_t col = COL_DIM;
-  if (kind == CYD_FOOT_LINK_LOST) {
-    snprintf(right, sizeof(right), "LINK LOST %s", lastGoodHhmm);
-    col = COL_WARN;
-  } else if (kind == CYD_FOOT_NO_FRESH) {
-    snprintf(right, sizeof(right), "NO FRESH DATA");
-  } else if (kind == CYD_FOOT_ALERTS) {
-    // Room from the pips' right edge (+6) to the right margin; only the number shows if the words miss it.
-    const int left = pips ? cydPipX(scrW, pips, 0) + cydPipsWidth(pips) + 6 : scrW / 2;
-    cydAlertText(right, sizeof(right), alerts, true);
-    if ((int)dev.textWidth(right, 2) > scrW - CYD_EDGE - left) cydAlertText(right, sizeof(right), alerts, false);
-    col = levelColor(worst < 1 ? 1 : worst);
-  } else if (kind == CYD_FOOT_NOMINAL) {
-    snprintf(right, sizeof(right), "NOMINAL");
-  }
-  if (right[0]) {
+  if (v.text[0]) {
     dev.setTextDatum(MR_DATUM);
-    dev.setTextColor(col, COL_BG);
-    dev.drawString(right, scrW - CYD_EDGE, mid, 2);
+    dev.setTextColor(v.ink == CYD_FOOT_INK_CRIT ? COL_CRIT : (v.ink == CYD_FOOT_INK_WARN ? COL_WARN : COL_DIM), COL_BG);
+    dev.drawString(v.text, scrW - CYD_EDGE, mid, 2);
   }
 }
 
@@ -1040,11 +1194,28 @@ int windowPcts(const FeedData &f, int *out) {
   return f.nWins;
 }
 
-// The dial window (highest percent), or nullptr for a waiting feed.
-const WinData *dialWin(const FeedData &f) {
+// The dial window's index: the highest percent among the windows that are not idle (cydRaDialWindow, part-1
+// contract), or -1 for a waiting feed or one whose every window is idle (the dial then draws like waiting).
+int dialIndex(const FeedData &f) {
   int pcts[3];
-  const int i = cydDialWindow(pcts, windowPcts(f, pcts));
+  bool idles[3];
+  const int n = windowPcts(f, pcts);
+  for (int k = 0; k < n; k++) idles[k] = f.w[k].idle;
+  return cydRaDialWindow(pcts, idles, n);
+}
+const WinData *dialWin(const FeedData &f) {
+  const int i = dialIndex(f);
   return i < 0 ? nullptr : &f.w[i];
+}
+// The detail page's windows (cydDetailPick, shared by the drawer and labelSig; the phone's detailWindows): the
+// dial's window (dialIndex's), or with every window idle the head shown in the vacant dial area, then the other
+// windows as rows, live before idle (round-2 fix 1).
+CydDetailPick detailPick(const FeedData &f) {
+  int pcts[3];
+  bool idles[3];
+  const int n = windowPcts(f, pcts);
+  for (int k = 0; k < n; k++) idles[k] = f.w[k].idle;
+  return cydDetailPick(pcts, idles, n);
 }
 
 template <typename D>
@@ -1054,205 +1225,116 @@ void drawFitted(D &dev, const char *text, int x, int y, int maxW, int font) {
   dev.drawString(out, x, y, font);
 }
 
-// Feed i's FONT2 value text (`p%`, `999+` or a waiting `--`), right-aligned to `right`, recorded as its digit
-// box. A step clears and pushes the union of the old and new boxes, so a narrower text (`999%` 33 px to
-// `999+` 30 px) strands nothing (fix 9).
-template <typename D>
-void drawValueText(D &dev, int i, int right, int top, bool waiting, bool muted) {
-  const FeedData &f = feeds[i];
-  char value[8];
-  if (waiting) snprintf(value, sizeof(value), "--");
-  else cydPctText(value, sizeof(value), shownValue(i, f.worst));
-  dev.setTextDatum(TR_DATUM);
-  dev.setTextColor(waiting || muted ? COL_DIM : levelColor(digitLevel(i, f.lv)), COL_BG);
-  dev.drawString(value, right, top, 2);
-  DigitGeom &g = dgeom[i];
-  g.kind = DIGITS_TEXT;
-  g.right = (int16_t)right, g.top = (int16_t)top, g.h2 = g.h3 = 16;
-  g.waiting = waiting, g.muted = muted;
-  g.rest = (int16_t)f.worst, g.restLv = f.lv;
-  g.box = cydValueBox(right, top, (int)dev.textWidth(value, 2));
-}
+// Roster layout A (cyd_roster.h; the golden table firmware/tests/golden/roster_a.txt pins it, and the phone
+// preview's rosterLayout() prints the same table). One row per feed in both orientations: the name and its
+// status, then one slot per window (code, a bar with no ticks, the percent as a static label). raRows is static,
+// off the loop task's stack, and shared by the drawer and the two signatures (none of them runs inside another).
+CydRaRowOut raRows[MAX_FEEDS];
+CydRaPage raPage;
+uint32_t raKey = 0;
 
-// Feed i's seven-segment reading right-aligned to `right`, at the two- or three-digit height (h2, h3) for the
-// value and its reserved cells, recorded as its digit box. Returns the group's left edge.
-template <typename D>
-int drawFeedDigits(D &dev, int i, int right, int top, int h2, int h3, bool waiting, bool muted) {
-  const FeedData &f = feeds[i];
-  const int v = shownValue(i, f.worst), mc = shownCells(i, f.worst);
-  const int h = cydDigitH(h2, h3, v, waiting, mc);
-  const int left = drawDigits(dev, right, top, h, v, waiting, muted ? COL_DIM : levelColor(digitLevel(i, f.lv)), mc);
-  DigitGeom &g = dgeom[i];
-  g.kind = DIGITS_SEG;
-  g.right = (int16_t)right, g.top = (int16_t)top, g.h2 = (uint8_t)h2, g.h3 = (uint8_t)h3;
-  g.waiting = waiting, g.muted = muted;
-  g.rest = (int16_t)f.worst, g.restLv = f.lv;
-  g.box = {(int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)h};
-  return left;
-}
-
-// The landscape-dense name slot's reserved value width: the widest formatted value the tween can print
-// (cydValueSlotW over both ends), so the name keeps one width while the value counts (fix 9).
-int valueSlotW(int i) {
-  const FeedData &f = feeds[i];
-  auto tw = [](const char *s) { return (int)tft.textWidth(s, 2); };
-  if (f.nWins == 0) return tw("--");
-  if (digitsTracked(i, f.worst) && !samp[i].idle)
-    return cydValueSlotW(cydRound(tracks[i].from), cydRound(tracks[i].to), tw);
-  return cydValueSlotW(f.worst, f.worst, tw);
-}
-
-// The code/state column: a state word in `dim`, else the dial window's code in `accent` (`dim` if muted).
-template <typename D>
-void drawCodeOrState(D &dev, const FeedData &f, int x, int y, int maxW) {
-  const uint8_t state = feedState(f);
-  const WinData *dw = dialWin(f);
-  dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(state != CYD_STATE_NONE ? COL_DIM : codeInk(false), COL_BG);
-  drawFitted(dev, state != CYD_STATE_NONE ? cydStateWord(state) : (dw ? dw->k : ""), x, y, maxW, 2);
-}
-
-// Portrait, 2-4 feeds: big digits right-aligned to x 232, the name beside them, then bar lines.
-template <typename D>
-void drawRosterPortrait(D &dev) {
-  const CydRosterP L = cydRosterPortrait(feedCount);
-  int h[MAX_FEEDS], slotRight[MAX_FEEDS];
-  bool font4 = true;  // one name that misses its slot in FONT4 drops the whole page to FONT2
-  for (int i = 0; i < feedCount; i++) {
+// Everything cydRaLayout reads: the panel size and, per feed, the name, state, dollar text and each window's
+// code, dollar text, reset, idle flag and percent. A few hundred bytes of FNV, against a layout that measures
+// every string several times.
+uint32_t rosterKey() {
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  const int32_t dims[3] = {scrW, scrH, n};
+  uint32_t h = cydFnv(2166136261u, dims, sizeof(dims));
+  for (int i = 0; i < n; i++) {
     const FeedData &f = feeds[i];
-    const bool waiting = f.nWins == 0;
-    // Measured at the tween's size (§3): the reserved cells hold one width until the track settles.
-    const int v = shownValue(i, f.worst), mc = shownCells(i, f.worst);
-    h[i] = cydDigitH(L.h2, L.h3, v, waiting, mc);
-    slotRight[i] = CYD_P_DIGIT_RIGHT - digitGroupW(h[i], v, waiting, mc) - 8;
-    if ((int)dev.textWidth(f.name, 4) > slotRight[i] - CYD_EDGE) font4 = false;
+    const int32_t fv[2] = {feedState(f), f.nWins};
+    h = cydFnv(h, fv, sizeof(fv));
+    h = cydFnvStr(h, f.name);
+    h = cydFnvStr(h, f.worstDisp);
+    for (int k = 0; k < f.nWins && k < CYD_RA_WINS_MAX; k++) {
+      const int32_t wv[3] = {(int32_t)f.w[k].resetMin, f.w[k].idle, f.w[k].pct};
+      h = cydFnv(h, wv, sizeof(wv));
+      h = cydFnvStr(h, f.w[k].k);
+      h = cydFnvStr(h, f.w[k].disp);
+    }
   }
-  const int font = font4 ? 4 : 2;
-  for (int i = 0; i < feedCount; i++) {
+  return h;
+}
+
+// feeds[] as cydRaLayout reads it, laid out into raRows with the panel's FONT2 / FONT4 widths (the band draws
+// with the same fonts). Cached (round-2 fix 8): one frame asks for it 7-10 times (once per strip, per region
+// group and per signature) and every 33 ms step asks again, so it is laid out once and kept until an input
+// changes. raInvalidate() drops it on a new payload, a rotation, a theme change and a page change; the key
+// check catches every other writer of feeds[] (the bench, the demo), so what is drawn is never a stale layout.
+const CydRaPage &rosterLayout() {
+  const uint32_t key = rosterKey();
+  if (raValid && key == raKey) return raPage;
+  CydRaFeedIn in[MAX_FEEDS];
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  for (int i = 0; i < n; i++) {
     const FeedData &f = feeds[i];
-    const int row = CYD_CONTENT_TOP + i * L.stride;
+    CydRaFeedIn &x = in[i];
+    x.name = f.name;
+    x.state = feedState(f);
+    x.nW = f.nWins;
+    x.pd = f.worstDisp;
+    for (int k = 0; k < CYD_RA_WINS_MAX; k++) {
+      const bool has = k < f.nWins;
+      x.w[k].k = has ? f.w[k].k : "";
+      x.w[k].resetMin = has ? f.w[k].resetMin : -1;
+      x.w[k].idle = has && f.w[k].idle;
+      x.w[k].disp = has ? f.w[k].disp : "";
+      x.pct[k] = has ? f.w[k].pct : 0;
+    }
+  }
+  raPage = cydRaLayout(scrW, scrH, n, in, raRows, [](const char *s) { return (int)tft.textWidth(s, 2); },
+                       [](const char *s) { return (int)tft.textWidth(s, 4); });
+  raKey = key;
+  raValid = true;
+  return raPage;
+}
+
+// The page from rosterLayout(): separators in `panel`, each name in the page's font, its status in `dim`, then
+// per slot the code in `accent`, the bar (slot.cells, no ticks) and the percent in its window's level colour
+// (`dim` when idle, waiting or muted). The dial window's bar follows the tween and flashes; an idle window is an
+// empty track that never moves. On a transparent page (landscape stack-tight) the name and status are drawn
+// with no background: their 16 px cells overlap by 3 px, and the band is COL_BG under them (fillScreen).
+template <typename D>
+void drawRosterA(D &dev) {
+  const CydRaPage &p = rosterLayout();
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  for (int i = 0; i < n; i++) {
+    const FeedData &f = feeds[i];
+    const CydRaRowOut &r = raRows[i];
     const uint8_t state = feedState(f);
     const bool muted = marksMuted(state);
     const bool waiting = state == CYD_STATE_WAITING;
-    drawFeedDigits(dev, i, CYD_P_DIGIT_RIGHT, row + 4, L.h2, L.h3, waiting, muted);  // h[i], from the same rule
-    dev.setTextDatum(ML_DATUM);
-    dev.setTextColor(textInk(), COL_BG);
-    drawFitted(dev, f.name, CYD_EDGE, row + 4 + h[i] / 2, slotRight[i] - CYD_EDGE, font);
-
-    dev.setTextDatum(TR_DATUM);
-    if (waiting) {
-      // No windows yet: one synthetic line, an empty track and WAITING.
-      const int y = row + L.lineTop;
-      drawWinBar(dev, i, -1, false, CYD_P_BAR_X, y + 3, CYD_P_BAR_RIGHT_STATE - CYD_P_BAR_X, CYD_P_BAR_H, true, false);
-      dev.setTextColor(COL_DIM, COL_BG);
-      dev.drawString(cydStateWord(state), CYD_P_DIGIT_RIGHT, y, 2);
-      continue;
+    const int dial = dialIndex(f);
+    if (r.sepY >= 0) dev.drawFastHLine(CYD_EDGE, r.sepY, scrW - 2 * CYD_EDGE, COL_PANEL);
+    dev.setTextDatum(TL_DATUM);
+    if (p.transparent) dev.setTextColor(textInk());
+    else dev.setTextColor(textInk(), COL_BG);
+    dev.drawString(r.name, p.nameX, r.nameY, p.font);
+    if (r.status[0]) {
+      if (p.transparent) dev.setTextColor(COL_DIM);
+      else dev.setTextColor(COL_DIM, COL_BG);
+      dev.drawString(r.status, r.statusX, r.statusY, 2);
     }
-    int pcts[3], lines[3], worstLine;
-    const int nl = cydRosterLines(pcts, windowPcts(f, pcts), L.lines, lines, &worstLine);
-    const int dial = cydDialWindow(pcts, f.nWins);  // the tracked window: its bar follows the tween
-    for (int j = 0; j < nl; j++) {
-      const WinData &w = f.w[lines[j]];
-      const int y = row + L.lineTop + j * L.linePitch;
-      dev.setTextDatum(TL_DATUM);
-      dev.setTextColor(muted ? COL_DIM : COL_BLUE, COL_BG);
-      dev.drawString(w.k, CYD_EDGE, y, 2);
-      // Right text: the worst line carries the state word, else its reset (none for BAL or a missing
-      // reset); other lines carry their value.
-      char text[12];
-      uint16_t textCol = COL_DIM;
-      if (j == worstLine && state != CYD_STATE_NONE) {
-        snprintf(text, sizeof(text), "%s", cydStateWord(state));
-      } else if (j == worstLine && strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) {
-        cydDurShort(text, sizeof(text), w.resetMin);
-      } else {
-        cydPctText(text, sizeof(text), w.pct);
-        textCol = muted ? COL_DIM : levelColor(w.lv);
+    for (int k = 0; k < r.nSlots; k++) {
+      const CydRaSlotOut &s = r.slot[k];
+      const int ty = r.top + s.g.textDy;
+      if (s.code[0]) {
+        dev.setTextDatum(TL_DATUM);
+        dev.setTextColor(codeInk(muted), COL_BG);
+        dev.drawString(s.code, s.g.codeX, ty, 2);
       }
+      const int win = s.waiting || s.idle ? -1 : k;
+      drawWinBar(dev, i, win, k == dial, s.g.barX, r.top + s.g.barDy, s.g.barW, s.g.barH, waiting, muted, s.g.cells,
+                 false);
+      const uint16_t pc = s.idle || s.waiting || muted ? COL_DIM : levelColor(f.w[k].lv);
       dev.setTextDatum(TR_DATUM);
-      dev.setTextColor(textCol, COL_BG);
-      dev.drawString(text, CYD_P_DIGIT_RIGHT, y, 2);
-      const int barRight = cydPortraitBarRight((int)dev.textWidth(text, 2), state != CYD_STATE_NONE);
-      // Every line's bar follows the feed's tween (fix 7): the dial window on `shown`, the others on their
-      // own eased percent. The value text beside a line is a label and stays static.
-      drawWinBar(dev, i, lines[j], lines[j] == dial, CYD_P_BAR_X, y + 3, barRight - CYD_P_BAR_X, CYD_P_BAR_H, false,
-                 muted);
+      dev.setTextColor(pc, COL_BG);
+      dev.drawString(s.pct, s.g.pctRight, ty, 2);
     }
   }
 }
 
-// Portrait, 5-8 feeds (stride 33): name, code or state, value; an 8 px bar below.
-template <typename D>
-void drawRosterPortraitDense(D &dev) {
-  for (int i = 0; i < feedCount; i++) {
-    const FeedData &f = feeds[i];
-    const int row = CYD_CONTENT_TOP + i * CYD_P_DENSE_STRIDE;
-    const uint8_t state = feedState(f);
-    const bool muted = marksMuted(state);
-    const bool waiting = state == CYD_STATE_WAITING;
-    const WinData *dw = dialWin(f);
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(textInk(), COL_BG);
-    drawFitted(dev, f.name, CYD_EDGE, row + 2, CYD_P_DENSE_NAME_RIGHT - CYD_EDGE, 2);
-    drawCodeOrState(dev, f, CYD_P_DENSE_CODE_X, row + 2, CYD_P_DENSE_CODE_W);
-    drawValueText(dev, i, CYD_P_DIGIT_RIGHT, row + 2, waiting, muted);
-    const int barW = CYD_P_DENSE_BAR_RIGHT - CYD_P_DENSE_BAR_X;
-    drawWinBar(dev, i, dw ? (int)(dw - f.w) : -1, true, CYD_P_DENSE_BAR_X, row + 22, barW, CYD_P_DENSE_BAR_H, waiting,
-               muted);
-  }
-}
-
-// Landscape, 2-4 feeds: one centred column; name, code or state over a bar, digits right-aligned to x 312.
-template <typename D>
-void drawRosterLandscape(D &dev) {
-  bool font4 = true;
-  for (int i = 0; i < feedCount; i++) {
-    if ((int)dev.textWidth(feeds[i].name, 4) > CYD_L_NAME_RIGHT - CYD_EDGE) font4 = false;
-  }
-  const int font = font4 ? 4 : 2;
-  for (int i = 0; i < feedCount; i++) {
-    const FeedData &f = feeds[i];
-    const int row = cydRosterLandscapeRow(feedCount, i);
-    const uint8_t state = feedState(f);
-    const bool muted = marksMuted(state);
-    const bool waiting = state == CYD_STATE_WAITING;
-    const WinData *dw = dialWin(f);
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(textInk(), COL_BG);
-    drawFitted(dev, f.name, CYD_EDGE, row + 4, CYD_L_NAME_RIGHT - CYD_EDGE, font);
-    // The code column runs to the digits' widest possible left edge (312 - 60), less a gap.
-    drawCodeOrState(dev, f, CYD_L_CODE_X, row + 4, CYD_L_DIGIT_RIGHT - 60 - 4 - CYD_L_CODE_X);
-    drawWinBar(dev, i, dw ? (int)(dw - f.w) : -1, true, CYD_L_BAR_X, row + 24, CYD_L_BAR_RIGHT - CYD_L_BAR_X,
-               CYD_L_BAR_H, waiting, muted);
-    drawFeedDigits(dev, i, CYD_L_DIGIT_RIGHT, row + 4, CYD_L_H2, CYD_L_H3, waiting, muted);
-  }
-}
-
-// Landscape, 5-8 feeds: 148x47 cells in two columns, in reading order.
-template <typename D>
-void drawRosterLandscapeDense(D &dev) {
-  for (int i = 0; i < feedCount; i++) {
-    const FeedData &f = feeds[i];
-    const int x = cydLandscapeCellX(i);
-    const int row = cydLandscapeCellY(i);
-    const uint8_t state = feedState(f);
-    const bool muted = marksMuted(state);
-    const bool waiting = state == CYD_STATE_WAITING;
-    const WinData *dw = dialWin(f);
-    // The name's room is measured at the tween's widest formatted value (both ends, and every digit count and
-    // suffix between), so it keeps one width while the value counts.
-    const int valueW = valueSlotW(i);
-    drawValueText(dev, i, x + CYD_L_CELL_W, row + 4, waiting, muted);
-    dev.setTextDatum(TL_DATUM);
-    dev.setTextColor(textInk(), COL_BG);
-    drawFitted(dev, f.name, x, row + 4, CYD_L_CELL_W - valueW - 6, 2);
-    drawCodeOrState(dev, f, x, row + 26, 56);
-    drawWinBar(dev, i, dw ? (int)(dw - f.w) : -1, true, x + 60, row + 30, 79, CYD_L_BAR_H, waiting, muted);
-  }
-}
-
-// The roster: every feed on one page (the server's sort puts the subscription tier first). Up to 4 feeds
-// get big digits; 5-8 go dense.
+// The roster: every feed on one page (the server's sort puts the subscription tier first), layout A.
 template <typename D>
 void drawRosterScreen(D &dev) {
   dev.fillScreen(COL_BG);
@@ -1267,12 +1349,8 @@ void drawRosterScreen(D &dev) {
     dev.setTextColor(COL_DIM, COL_BG);
     dev.drawString("Open /config on your server", scrW / 2, mid + 10, 2);
     dev.drawString("Add a feed or turn on demo mode", scrW / 2, mid + 30, 2);
-  } else if (landscape) {
-    if (feedCount <= 4) drawRosterLandscape(dev);
-    else drawRosterLandscapeDense(dev);
   } else {
-    if (feedCount <= 4) drawRosterPortrait(dev);
-    else drawRosterPortraitDense(dev);
+    drawRosterA(dev);
   }
   drawFooter(dev);
 }
@@ -1281,7 +1359,7 @@ void drawRosterScreen(D &dev) {
 // Geometry from cydDetail() (SEG_DIALS and the §3 tables); host-checked in cyd_layout_test.cpp.
 
 // The 30-segment arc (§1): lit segments take the level colour, the last lit one (the needle) is `text`, and
-// unlit ones are `line`. Muted and waiting draw every lit mark and both ticks in `dim`, as drawBar does.
+// unlit ones are COL_UNLIT (`line` at alpha 96 over `bg`, the phone's unlitColor). Muted and waiting draw every lit mark and both ticks in `dim`, as drawBar does.
 // wa < 0 skips the ticks (cold start knows no thresholds). Every segment is painted, so a repaint clears old
 // ink. Square ends throughout (§3 buffer rule 6).
 // Dial segments [lo, hi) at `lit` lit marks (a step redraws only the flipped ones; a full draw all 30).
@@ -1292,10 +1370,10 @@ void drawDialSegs(D &dev, const CydDetail &d, int lit, int lo, int hi, bool quie
   uint16_t litCol = quiet ? COL_DIM : col;
   uint16_t needle = quiet ? COL_DIM : COL_TEXT;
   if (!quiet && ink == CYD_FLASH_TEXT) litCol = COL_TEXT;
-  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_LINE;
+  if (!quiet && ink == CYD_FLASH_OFF) litCol = needle = COL_UNLIT;
   for (int i = lo; i < hi; i++) {
     const uint32_t a0 = segDialStartDeg(i);
-    const uint16_t c = i >= lit ? COL_LINE : (i == lit - 1 ? needle : litCol);
+    const uint16_t c = i >= lit ? COL_UNLIT : (i == lit - 1 ? needle : litCol);
     dev.drawSmoothArc(d.cx, d.cy, d.r, d.ir, a0, a0 + SEG_DIAL_LIT_DEG, c, COL_BG, false);
   }
 }
@@ -1326,14 +1404,25 @@ void drawDetailDigits(D &dev, const CydDetail &d, int value, bool waiting, uint1
   drawDigits(dev, right, d.digitCy - h / 2, h, value, waiting, col, minCells);
 }
 
-// The name: FONT4 at the name datum when it fits the slot, else FONT2 on the same middle, trimmed.
+// The name as drawn: FONT4 at the name datum when it fits the slot, else FONT2 on the same middle, trimmed.
+// Returns the font; out holds the text. The drawer and labelSig share it, so the signature hashes the cut name
+// the panel shows, not the raw one (round-2 fix 5).
+int detailNameText(const CydDetail &d, const char *name, char *out, size_t n) {
+  const int slot = d.nameRight - CYD_EDGE;
+  if ((int)tft.textWidth(name, 4) <= slot) {
+    strlcpy(out, name, n);
+    return 4;
+  }
+  cydFitText(name, slot, [](const char *s) { return (int)tft.textWidth(s, 2); }, out, n);
+  return 2;
+}
 template <typename D>
 void drawDetailName(D &dev, const CydDetail &d, const char *name, uint16_t col) {
-  const int slot = d.nameRight - CYD_EDGE;
+  char text[48];
+  const int font = detailNameText(d, name, text, sizeof(text));
   dev.setTextDatum(TL_DATUM);
   dev.setTextColor(col, COL_BG);
-  if ((int)dev.textWidth(name, 4) <= slot) dev.drawString(name, CYD_EDGE, d.nameY4, 4);
-  else drawFitted(dev, name, CYD_EDGE, d.nameY2, slot, 2);
+  dev.drawString(text, CYD_EDGE, font == 4 ? d.nameY4 : d.nameY2, font);
 }
 
 // The status slot under the window word: FONT2, middle-centred, trimmed to 224 (portrait) or 152 px.
@@ -1353,9 +1442,12 @@ void drawDetailScreen(D &dev, int idx) {
   const FeedData &f = feeds[idx];
   const CydDetail d = cydDetail(landscape);
   const uint8_t state = feedState(f);
-  const bool waiting = state == CYD_STATE_WAITING;
   const bool muted = marksMuted(state);
-  const WinData *dw = dialWin(f);
+  const CydDetailPick pick = detailPick(f);
+  const WinData *dw = pick.dial >= 0 ? &f.w[pick.dial] : nullptr;
+  // Every window idle: no dial window (cydDetailPick), so the dial and digits draw as waiting (empty, `--`), and
+  // the first idle window takes the window-word slot as `5H idle` (the head).
+  const bool waiting = state == CYD_STATE_WAITING || !dw;
   const int pct = dw ? dw->pct : 0;
   // The dial and digits follow the tween's sample (§4); everything else is static.
   const uint16_t col = muted ? COL_DIM : levelColor(shownLevel(idx, dw ? dw->lv : f.lv));
@@ -1368,18 +1460,26 @@ void drawDetailScreen(D &dev, int idx) {
   drawnDialInk = flashInk(idx, muted || waiting);
   drawDial(dev, d, shownPct(idx, pct), waiting, col, muted, f.wa, f.ca, drawnDialInk);
   drawDetailDigits(dev, d, shownValue(idx, pct), waiting, col, shownCells(idx, pct));
+  const auto measure2 = [&dev](const char *s) { return (int)dev.textWidth(s, 2); };
   if (dw) {
     dev.setTextDatum(MC_DATUM);
     dev.setTextColor(codeInk(muted), COL_BG);
-    dev.drawString(cydWindowLabel(dw->k, CYD_WORD_MAX_W, [&dev](const char *s) { return (int)dev.textWidth(s, 2); }),
-                   d.cx, d.wordCy, 2);
+    dev.drawString(cydWindowLabel(dw->k, CYD_WORD_MAX_W, measure2), d.cx, d.wordCy, 2);
+  } else if (pick.head >= 0) {
+    const CydIdleHead hd = cydIdleHead(f.w[pick.head].k, d.cx, measure2);
+    dev.setTextDatum(ML_DATUM);
+    dev.setTextColor(codeInk(muted), COL_BG);
+    dev.drawString(hd.label, hd.labelX, d.wordCy, 2);
+    dev.setTextColor(COL_DIM, COL_BG);
+    dev.drawString(CYD_IDLE_WORD, hd.idleX, d.wordCy, 2);
   }
   char status[32];
   const uint8_t kind =
       cydStatusText(status, sizeof(status), state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
   drawDetailStatus(dev, d, status, kind == CYD_STATUS_ETA && linkUp ? COL_WARN : COL_DIM);
 
-  if (f.nWins == 1) {
+  // `used / limit` only for a one-window feed whose window is live: an idle window's `0 / limit` is no reading.
+  if (pick.usedLimit) {
     char ul[28];
     // Dollars on a usd feed, or for a BAL window on any feed (the server's dollar() rule).
     cydUsedLimit(ul, sizeof(ul), f.w[0].used, f.w[0].limit, !strcmp(f.unit, "usd") || !strcmp(f.w[0].k, "BAL"));
@@ -1392,16 +1492,16 @@ void drawDetailScreen(D &dev, int idx) {
       drawFitted(dev, ul, d.cx, CYD_DP_ROW_TOP, d.statusW, 2);
     }
   }
-  int pcts[3], rows[2];
-  const int nr = cydDetailRows(pcts, windowPcts(f, pcts), rows);
-  for (int j = 0; j < nr; j++) {
-    const WinData &w = f.w[rows[j]];
-    char value[8], right[12] = "";
-    cydPctText(value, sizeof(value), w.pct);
-    // A state word on every row (the phone's rowResetText), else the single-unit reset; BAL has none.
-    if (state != CYD_STATE_NONE) snprintf(right, sizeof(right), "%s", cydStateWord(state));
-    else if (strcmp(w.k, "BAL") != 0 && w.resetMin >= 0) cydDurShort(right, sizeof(right), w.resetMin);
-    const uint16_t valueCol = muted ? COL_DIM : levelColor(w.lv);
+  for (int j = 0; j < pick.nRows; j++) {
+    const WinData &w = f.w[pick.rows[j]];
+    char value[8], right[12];
+    // An idle window's row: `idle` in `dim` over an empty bar that never moves (part-1 contract).
+    if (w.idle) snprintf(value, sizeof(value), "%s", CYD_IDLE_WORD);
+    else cydPctText(value, sizeof(value), w.pct);
+    // A state word on every row (the phone's rowResetText), else the single-unit reset; BAL and idle have none.
+    cydDetailRowText(right, sizeof(right), state, w.k, w.resetMin, w.idle);
+    const uint16_t valueCol = muted || w.idle ? COL_DIM : levelColor(w.lv);
+    const int win = w.idle ? -1 : pick.rows[j];
     if (landscape) {
       const int top = cydDetailBlockTop(j);
       dev.setTextDatum(TL_DATUM);
@@ -1411,7 +1511,7 @@ void drawDetailScreen(D &dev, int idx) {
       dev.setTextColor(valueCol, COL_BG);
       dev.drawString(value, CYD_DL_COL_RIGHT, top, 2);
       // The row's bar eases with the dial (fix 7); its value text is a label and stays static.
-      drawWinBar(dev, idx, rows[j], false, CYD_DL_COL_X, top + CYD_DL_BAR_DY, CYD_DL_COL_RIGHT - CYD_DL_COL_X,
+      drawWinBar(dev, idx, win, false, CYD_DL_COL_X, top + CYD_DL_BAR_DY, CYD_DL_COL_RIGHT - CYD_DL_COL_X,
                  CYD_DL_BAR_H, false, muted);
       if (right[0]) {
         dev.setTextDatum(TL_DATUM);
@@ -1433,7 +1533,7 @@ void drawDetailScreen(D &dev, int idx) {
         rightW = dev.textWidth(right, 2);
       }
       const int barRight = cydDetailRowBarRight(rightW);
-      drawWinBar(dev, idx, rows[j], false, CYD_DP_BAR_X, cydLineBarTop(top, CYD_DP_BAR_H), barRight - CYD_DP_BAR_X,
+      drawWinBar(dev, idx, win, false, CYD_DP_BAR_X, cydLineBarTop(top, CYD_DP_BAR_H), barRight - CYD_DP_BAR_X,
                  CYD_DP_BAR_H, false, muted);
     }
   }
@@ -1461,8 +1561,7 @@ void drawColdStart(D &dev) {
 // Screen 0 is the roster; screen 1 + i is feed i's detail page. One feed is pinned to its detail page.
 template <typename D>
 void renderScreen(D &dev) {
-  nBars = 0;  // the drawers record this frame's bars and digit boxes for the step
-  for (int i = 0; i < MAX_FEEDS; i++) dgeom[i].kind = DIGITS_NONE;
+  nBars = 0;  // the drawers record this frame's bars for the step
   if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) {
     drawColdStart(dev);
   } else if (!cydRosterShown(feedCount)) {
@@ -1475,14 +1574,13 @@ void renderScreen(D &dev) {
 }
 
 // ---- §4 tween engine -------------------------------------------------------------
-// What the panel shows, so a step knows what it may skip:
-//   pushedValid    the panel shows a frame of the sprite (any direct draw over the panel clears it);
+// What the panel shows, so a step knows what it may skip. The band holds no frame; the panel does:
+//   pushedValid    the panel shows the frame these signatures describe (any direct draw over it clears this);
 //   pushedSig      that frame's layout (frameSig: what the current page lays out from the tween);
 //   pushedLabelSig its static labels (labelSig: every text and colour that is not a tween-driven mark);
-//   pushedMarkSig  its marks and digits as drawn (markSig, kept current by every step);
-//   sprFrame       the sprite holds that frame (a sprite reallocated after a poll is blank until rebuilt).
-// A step whose frameSig differs, or with no panel or sprite frame, renders and pushes in full (rule 5).
-// Otherwise it repaints only the dirty bars and digit boxes into the sprite and pushes those rects (rule 4).
+//   pushedMarkSig  its marks and digits as drawn (markSig, kept current by every step).
+// A step whose frameSig differs, or with no valid frame on the panel, renders in full (rule 5). Otherwise it
+// region-renders only the dirty bars, digit boxes, dial segments and brackets (rule 4).
 uint32_t pushedSig = 0;
 uint32_t pushedLabelSig = 0;
 uint32_t pushedMarkSig = 0;
@@ -1496,8 +1594,13 @@ bool stepSnapLogged = false;  // a step over CYD_STEP_SNAP_MS is logged once
 #define STEP_SNAP 3   // the 700 ms deadline or a slow step snapped the tween
 uint8_t lastStepKind = STEP_NONE;
 uint32_t lastStepUs = 0;
-uint32_t rectPushes = 0;  // dirty rects pushed since boot (a step compares before and after)
-uint32_t fullPushes = 0;  // full sprite pushes since boot (the bench checks a charge's zero frame)
+uint32_t lastStepRegions = 0;  // band renders the last step took (the bench's regions-per-step column)
+uint32_t lastStepSubrects = 0;  // subrects the last step pushed out of a shared band draw
+uint32_t lastStepStrips = 0;    // strips the last step pushed for rects taller than the band
+uint32_t rectPushes = 0;  // dirty rects pushed since boot, subrects and strips (a step compares before and after)
+uint32_t stripPushes = 0;  // of those, the strips of rects taller than the band (the bench reports them apart)
+uint32_t fullPushes = 0;  // full renders pushed since boot (the bench checks a charge's zero frame)
+uint32_t regionRenders = 0;  // band renders (one renderScreen pass into one strip) since boot
 uint32_t digitRedraws = 0;  // digit boxes redrawn by a step since boot (the bench checks roster digits hold)
 
 // The page on screen: -2 cold start (nothing animates), -1 the roster, else the detail page's feed index.
@@ -1508,7 +1611,7 @@ int animPage() {
   return -1;
 }
 
-// Something can animate on the panel: a sprite, awake, and no overlay (reset countdown, OTA failure line).
+// Something can animate on the panel: the band, awake, and no overlay (reset countdown, OTA failure line).
 bool animLive() { return sprOk && !displayAsleep() && !resetCountdown && !otaFailShown; }
 
 // The up-crossing flash (§4, Day 8): a tween that ended with an up-crossing at a normal commit (snapped false)
@@ -1573,7 +1676,7 @@ bool anyDue(uint32_t now) {
 }
 
 // Busy: a started tween, a charge (pending stagger rows included) or a flash is on screen, so a due poll waits
-// (rule 3). Nothing animates without the sprite, asleep, or under an overlay, so then nothing is busy. A pending
+// (rule 3). Nothing animates without the band, asleep, or under an overlay, so then nothing is busy. A pending
 // demo tween is not busy: the poll grid never lands inside one, and a poll that did would keep it (animFinish).
 bool animBusy() { return animLive() && (anyBusy(millis()) || flashBusy()); }
 // The sampler runs: anything moving (pending included) or flashing.
@@ -1613,96 +1716,138 @@ bool endFlashes() {
   return any;
 }
 
-// The layout the current page takes from the tween (fix 10). Only what moves other ink is hashed:
-//   - portrait roster, 2-4 feeds: each feed's digit height and group width (the name's slot and middle);
-//   - landscape roster, 5-8 feeds: each feed's reserved value slot (the name's room);
+// The layout the current page takes (fix 10, layout A). Only what moves other ink is hashed:
+//   - roster: the page's font and mode, and per row the kept status width, the name as fitted and each slot's
+//     code and percent widths (with the bar geometry they give), so a width change renders in full and the
+//     recorded bars (cells, x, w) are never stale;
 //   - detail page: the feed shown (its digit box is a dirty rect inside the ring, so nothing moves).
-// Other rosters keep every box in place, and a feed off the page never counts.
+// A feed off the page never counts. The roster layout is static per payload (its percents are labels). Feed
+// identity lives here and in the track keys, not in labelSig (round-2 fix 5): the feed in each roster slot is
+// part of the layout, so a different feed in a slot renders in full.
 uint32_t frameSig() {
   const int32_t page[5] = {screen, landscape, linkUp, haveGood, feedCount};
   uint32_t h = cydFnv(2166136261u, page, sizeof(page));
   const int ap = animPage();
   if (ap == -2) return h;
   if (ap >= 0) return cydFnvStr(h, feeds[ap].id);
-  if (!landscape && feedCount <= 4) {
-    const CydRosterP L = cydRosterPortrait(feedCount);
-    for (int i = 0; i < feedCount; i++) {
-      const FeedData &f = feeds[i];
-      const bool waiting = f.nWins == 0;
-      const int v = shownValue(i, f.worst), mc = shownCells(i, f.worst);
-      const int dh = cydDigitH(L.h2, L.h3, v, waiting, mc);
-      const int32_t m[2] = {dh, digitGroupW(dh, v, waiting, mc)};
-      h = cydFnv(h, m, sizeof(m));
-    }
-  } else if (landscape && feedCount > 4) {
-    for (int i = 0; i < feedCount; i++) {
-      const int32_t w = valueSlotW(i);
-      h = cydFnv(h, &w, sizeof(w));
+  if (feedCount <= 0) return h;
+  const CydRaPage &p = rosterLayout();
+  const int32_t pm[2] = {p.font, p.mode};
+  h = cydFnv(h, pm, sizeof(pm));
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  for (int i = 0; i < n; i++) {
+    const CydRaRowOut &r = raRows[i];
+    const int32_t rv[2] = {r.statusW, r.nSlots};
+    h = cydFnv(h, rv, sizeof(rv));
+    h = cydFnvStr(h, feeds[i].id);
+    h = cydFnvStr(h, r.name);
+    for (int k = 0; k < r.nSlots; k++) {
+      const CydRaSlot &g = r.slot[k].g;
+      const int32_t sv[5] = {g.codeW, g.pctW, g.barX, g.barW, g.cells};
+      h = cydFnv(h, sv, sizeof(sv));
     }
   }
   return h;
 }
 
-// Everything static the frame prints (fix 11): the frame minus the tween-driven marks and digits. A tween's
-// start frame whose labels match the panel is rebuilt into the sprite without a push (rule 1). A dial
-// window's percent counts only where it is printed as a label (a BAL window, or one with no reset).
+// Everything static the frame prints (fix 11, A3): the frame minus the tween-driven marks and digits, hashed as
+// the strings and colours actually drawn, so a minute that leaves every text alone (`3H` at 239 and 238 minutes,
+// a hidden reset) pushes nothing, and one that changes a text (`3H 59M` to `3H 58M`, `99M` to `1H`) does. A
+// tween's start frame whose labels (and layout and marks) match the panel is not pushed (rule 1). Raw resetMin
+// stays in the fetch and frame-change path (parse, retarget), so page entry always has current data.
+// Only what is visible is hashed (round-2 fix 5): the strings as fitted and the inks as resolved, so a level
+// that draws `dim` (muted, idle, waiting) hashes as `dim`, and a feed off the page going stale while the footer
+// still reads `NOMINAL` pushes nothing. Feed identity and geometry are frameSig's and the track keys'.
+//   - footer: cydFooterView (kind, pips, text, ink), the view drawFooter draws;
+//   - roster: the cydRaLayout() strings (name, status, each slot's code and percent), the page's font and mode,
+//     whether the row is muted (the code ink) and each percent's ink;
+//   - detail page: the name as cut, the window word (or the all-idle head), the status line as fitted with its
+//     ink, muted and waiting, the thresholds (ticks), `used / limit` when shown, and each row's code, percent
+//     (or `idle`), ink and right text exactly as drawn (cydDetailRowText).
 uint32_t labelSig() {
-  const int32_t page[7] = {screen, landscape, linkUp, haveGood, feedCount, demoMode, alerts};
+  const int32_t page[6] = {screen, landscape, linkUp, haveGood, feedCount, demoMode};
   uint32_t h = cydFnv(2166136261u, page, sizeof(page));
   h = cydFnv(h, g_theme, sizeof(g_theme));
   h = cydFnvStr(h, hdrTitle);
   if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) return cydFnvStr(h, linkDownMsg);
-  if (!linkUp) h = cydFnvStr(h, lastGoodHhmm);
-  int32_t foot[2] = {0, 0};  // the footer's eligible count and worst level
-  for (int i = 0; i < feedCount; i++) {
-    const FeedData &f = feeds[i];
-    if (cydFeedState(f.nWins, f.stale, f.ghost) != CYD_STATE_NONE) continue;
-    foot[0]++;
-    if (f.lv > foot[1]) foot[1] = f.lv;
-  }
-  h = cydFnv(h, foot, sizeof(foot));
+  h = cydFooterSig(h, footerView(false));  // LINK LOST carries lastGoodHhmm in its text
   const int ap = animPage();
-  for (int i = 0; i < feedCount; i++) {
-    if (ap >= 0 && i != ap) continue;  // a detail page prints one feed
-    const FeedData &f = feeds[i];
-    h = cydFnvStr(h, f.id);
-    h = cydFnvStr(h, f.name);
-    h = cydFnvStr(h, f.unit);
-    h = cydFnvStr(h, f.worstDisp);
-    h = cydFnvStr(h, f.eta);
-    int pcts[3];
-    const int dial = cydDialWindow(pcts, windowPcts(f, pcts));
-    const int32_t fv[7] = {f.nWins, f.stale, f.ghost, f.wa, f.ca, dial, linkUp};
-    h = cydFnv(h, fv, sizeof(fv));
-    for (int k = 0; k < f.nWins && k < 3; k++) {
-      const WinData &w = f.w[k];
-      h = cydFnvStr(h, w.k);
-      h = cydFnvStr(h, w.disp);
-      const bool printed = k != dial || !strcmp(w.k, "BAL") || w.resetMin < 0;
-      const int32_t wv[3] = {(int32_t)w.resetMin, printed ? w.pct : -1, printed ? w.lv : -1};
-      h = cydFnv(h, wv, sizeof(wv));
-      if (f.nWins == 1) {
-        const int32_t ul[2] = {(int32_t)w.used, (int32_t)w.limit};
-        h = cydFnv(h, ul, sizeof(ul));
+  const auto measure2 = [](const char *s) { return (int)tft.textWidth(s, 2); };
+  if (ap == -1) {
+    if (feedCount <= 0) return h;
+    const CydRaPage &p = rosterLayout();
+    const int32_t pm[3] = {p.font, p.mode, p.transparent};
+    h = cydFnv(h, pm, sizeof(pm));
+    const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+    for (int i = 0; i < n; i++) {
+      const FeedData &f = feeds[i];
+      const CydRaRowOut &r = raRows[i];
+      const bool muted = marksMuted(feedState(f));
+      h = cydFnvStr(h, r.name);
+      h = cydFnvStr(h, r.status);
+      const int32_t rv[2] = {muted, r.nSlots};
+      h = cydFnv(h, rv, sizeof(rv));
+      for (int k = 0; k < r.nSlots; k++) {
+        const CydRaSlotOut &s = r.slot[k];
+        h = cydFnvStr(h, s.code);
+        h = cydFnvStr(h, s.pct);
+        const int32_t ink = s.idle || s.waiting || muted ? -1 : f.w[k].lv;  // -1: `dim`
+        h = cydFnv(h, &ink, sizeof(ink));
       }
     }
+    return h;
+  }
+  if (ap < 0 || ap >= feedCount) return h;
+  const FeedData &f = feeds[ap];
+  const CydDetail d = cydDetail(landscape);
+  const uint8_t state = feedState(f);
+  const bool muted = marksMuted(state);
+  const CydDetailPick pick = detailPick(f);
+  const WinData *dw = pick.dial >= 0 ? &f.w[pick.dial] : nullptr;
+  char text[48], cut[48];
+  const int32_t nameFont = detailNameText(d, f.name, text, sizeof(text));
+  h = cydFnvStr(h, text);
+  // The window word, or the all-idle head (its label, then `idle`).
+  if (dw) h = cydFnvStr(h, cydWindowLabel(dw->k, CYD_WORD_MAX_W, measure2));
+  else if (pick.head >= 0) h = cydFnvStr(cydFnvStr(h, cydIdleHead(f.w[pick.head].k, d.cx, measure2).label), CYD_IDLE_WORD);
+  else h = cydFnvStr(h, "");
+  const uint8_t kind =  // 32: drawDetailScreen's status buffer, so the hashed line is the drawn one
+      cydStatusText(text, 32, state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
+  cydFitText(text, d.statusW, measure2, cut, sizeof(cut));
+  h = cydFnvStr(h, cut);
+  const int32_t fv[7] = {nameFont,       kind == CYD_STATUS_ETA && linkUp,  // the status ink: `warn`, else `dim`
+                         muted,          state == CYD_STATE_WAITING || !dw, f.wa, f.ca,
+                         pick.usedLimit};
+  h = cydFnv(h, fv, sizeof(fv));
+  if (pick.usedLimit) {
+    cydUsedLimit(text, sizeof(text), f.w[0].used, f.w[0].limit, !strcmp(f.unit, "usd") || !strcmp(f.w[0].k, "BAL"));
+    cydFitText(text, landscape ? CYD_DL_COL_RIGHT - CYD_DL_COL_X : d.statusW, measure2, cut, sizeof(cut));
+    h = cydFnvStr(h, cut);
+  }
+  for (int j = 0; j < pick.nRows; j++) {
+    const WinData &w = f.w[pick.rows[j]];
+    h = cydFnvStr(h, w.k);
+    if (w.idle) snprintf(text, sizeof(text), "%s", CYD_IDLE_WORD);
+    else cydPctText(text, sizeof(text), w.pct);
+    h = cydFnvStr(h, text);
+    cydDetailRowText(text, sizeof(text), state, w.k, w.resetMin, w.idle);
+    h = cydFnvStr(h, text);
+    const int32_t ink = muted || w.idle ? -1 : w.lv;  // -1: `dim`
+    h = cydFnv(h, &ink, sizeof(ink));
   }
   return h;
 }
 
-// The marks and digits as drawn now: every recorded bar's lit count and level, each roster digit box's value,
-// cells and level, and the detail dial's. Steps keep pushedMarkSig current, so a rebuilt start frame is
-// pushed when a snapped reading changed what the panel shows, even with every label the same.
+// The marks and digits as drawn now: every recorded bar's lit count, ink and the level it shows (a muted or
+// waiting bar draws `dim`, so it hashes as `dim`: round-2 fix 5), and the detail dial's (the layout A roster has
+// no digit boxes). Which feed and window a bar belongs to is not a mark: the layout and track keys carry it.
+// Steps keep pushedMarkSig current, so a start frame is pushed when a snapped reading changed what the panel
+// shows, even with every label the same.
 uint32_t markSig() {
-  uint32_t h = 2166136261u;
+  uint32_t h = cydFnv(2166136261u, &nBars, sizeof(nBars));
   for (int b = 0; b < nBars; b++) {
-    const int32_t v[5] = {barGeoms[b].feed, barGeoms[b].win, barGeoms[b].lit, barGeoms[b].lv, barGeoms[b].ink};
-    h = cydFnv(h, v, sizeof(v));
-  }
-  for (int i = 0; i < feedCount; i++) {
-    const DigitGeom &g = dgeom[i];
-    if (g.kind == DIGITS_NONE) continue;
-    const int32_t v[4] = {i, shownValue(i, g.rest), shownCells(i, g.rest), digitLevel(i, g.restLv)};
+    const BarGeom &g = barGeoms[b];
+    const int32_t v[3] = {g.lit, g.waiting || g.muted ? -1 : g.lv, g.ink};
     h = cydFnv(h, v, sizeof(v));
   }
   const int ap = animPage();
@@ -1710,8 +1855,11 @@ uint32_t markSig() {
     const FeedData &f = feeds[ap];
     const WinData *dw = dialWin(f);
     const int pct = dw ? dw->pct : 0;
-    const int32_t v[5] = {dw ? cydLitAt(shownPct(ap, pct), SEG_DIAL_COUNT) : 0, shownLevel(ap, dw ? dw->lv : f.lv),
-                          shownValue(ap, pct), shownCells(ap, pct), drawnDialInk};
+    const uint8_t state = feedState(f);
+    const bool waiting = state == CYD_STATE_WAITING || !dw;  // drawDetailScreen's: an empty dial and `--`
+    const int32_t v[5] = {waiting ? -1 : cydLitAt(shownPct(ap, pct), SEG_DIAL_COUNT),
+                          waiting || marksMuted(state) ? -1 : shownLevel(ap, dw ? dw->lv : f.lv),
+                          waiting ? -1 : shownValue(ap, pct), shownCells(ap, pct), drawnDialInk};
     h = cydFnv(h, v, sizeof(v));
   }
   const int32_t bc = ap == -2 ? COL_LINE : drawnBracketCol;  // the flash's bracket colour (Day 8)
@@ -1719,49 +1867,85 @@ uint32_t markSig() {
   return h;
 }
 
+// ---- §4 band renders -------------------------------------------------------------
+// The band with panel row y0 at band row 0, at the current sample: the page's draw list through BandDev, which
+// fills only clip (or each of rects) with COL_BG first (the page drawers' fillScreen) and skips every primitive
+// whose box misses them. The result inside them is that part of a full render, pixel for pixel: same primitives,
+// same order, the dial scanned in panel coordinates (A1), the rest only moved in y. Nothing is pushed here.
+void bandDraw(int16_t y0, CydRect clip, const CydRect *rects = nullptr, int nRects = 0) {
+  BandDev dev(spr, y0, clip, rects, nRects);
+  renderScreen(dev);
+  regionRenders++;
+}
+
+// Panel rect r (clipped to the panel) repainted strip by strip: each strip is drawn and its columns of r pushed.
+// The whole panel is five strips in either orientation, each one contiguous SPI block. Returns the strips pushed.
+int bandRender(CydRect r) {
+  CydRect s[CYD_BAND_MAX_STRIPS];
+  const int n = cydBandStrips(r, scrW, scrH, cydBandRows(scrW), s, CYD_BAND_MAX_STRIPS);
+  for (int k = 0; k < n; k++) {
+    bandDraw(s[k].y, s[k]);
+    spr.pushSprite(s[k].x, s[k].y, s[k].x, 0, s[k].w, s[k].h);
+  }
+  return n;
+}
+
+// No pixels, only the side effects: the bars, digit boxes, bracket colour and dial ink this sample would draw,
+// for the signatures (a draw list with an empty clip skips every primitive; text widths are still measured).
+void bandMeasure() {
+  BandDev dev(spr, 0, CydRect{0, 0, 0, 0});
+  renderScreen(dev);
+}
+
 void paintClock() {
   if (!strcmp(clockStr, lastClock)) return;
   strncpy(lastClock, clockStr, sizeof(lastClock) - 1);
   lastClock[sizeof(lastClock) - 1] = 0;
   // Repaint only the 92x24 clock patch once per second, without blinking the display. The patch ends
-  // above the header rule at y 24.
-  TFT_eSprite cs = TFT_eSprite(&tft);
-  if (cs.createSprite(CYD_CLOCK_PATCH_W, CYD_HEADER_H)) {
-    cs.fillSprite(COL_BG);
-    drawClockText(cs, clockStr, CYD_CLOCK_PATCH_W - CYD_EDGE, textInk());
-    cs.pushSprite(scrW - CYD_CLOCK_PATCH_W, 0);
-    cs.deleteSprite();
+  // above the header rule at y 24. On the band (rows 0-23, nothing allocated): the same fill and text the
+  // old 92x24 sprite drew, at the same panel x, so no page render (and no geometry re-recorded mid-tween).
+  const int16_t px = (int16_t)(scrW - CYD_CLOCK_PATCH_W);
+  if (sprOk) {
+    spr.fillRect(px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
+    BandDev dev(spr, 0, CydRect{px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H});
+    drawClockText(dev, clockStr, scrW - CYD_EDGE, textInk());
+    spr.pushSprite(px, 0, px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H);
   } else {
-    tft.fillRect(scrW - CYD_CLOCK_PATCH_W, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
+    tft.fillRect(px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
     drawClockText(tft, clockStr, scrW - CYD_EDGE, textInk());
   }
 }
 
-// Render the current page at the current sample. With the sprite it always lands in the sprite; it is pushed
-// in full unless rebuildOnly and the panel already shows that frame (layout, labels and marks all match):
-// rule 1's rebuild without a push, for a tween's start frame and for a sprite reallocated after a poll. now is
-// the sample time: a poll passes retargetAll's own `now`, so the start frame is the retarget's frame (Fable
+// Render the current page at the current sample, from one sampleAll(now) for every strip, so a frame never
+// tears between strips. It is pushed in full unless rebuildOnly and the panel already shows that frame (layout,
+// labels and marks all match): rule 1, a tween's start frame or an unchanged poll pushes nothing. now is the
+// sample time: a poll passes retargetAll's own `now`, so the start frame is the retarget's frame (Fable
 // carry-forward 7). A full render replaces any OTA failure line.
 void renderAt(bool rebuildOnly, uint32_t now) {
-  if (!sprOk) commitAll();  // rule 1: without the sprite, render direct and nothing animates
+  if (!sprOk) commitAll();  // rule 1: without the band, render direct and nothing animates
   sampleAll(now);
   otaFailShown = false;
+  digitMetricsWarned = false;
   if (sprOk) {
-    renderScreen(spr);
-    sprFrame = true;
     for (int i = 0; i < feedCount; i++) drawn[i] = samp[i];
-    const uint32_t fs = frameSig(), ls = labelSig(), ms = markSig();
-    if (rebuildOnly && pushedValid && fs == pushedSig && ls == pushedLabelSig && ms == pushedMarkSig) {
-      linkFrameShown = !linkUp;
-      panelCurrent = true;
-      paintClock();  // the panel's clock patch is the only part that moves on its own
-      return;
+    if (rebuildOnly) {
+      // Rule 1 needs the signatures before deciding: a geometry-only pass records them.
+      bandMeasure();
+      const uint32_t fs = frameSig(), ls = labelSig(), ms = markSig();
+      if (cydPaintSkip(pushedValid, fs, ls, ms, pushedSig, pushedLabelSig, pushedMarkSig)) {
+        linkFrameShown = !linkUp;
+        panelCurrent = true;
+        paintClock();  // the panel's clock patch is the only part that moves on its own
+        return;
+      }
     }
-    spr.pushSprite(0, 0);
+    // An unconditional full render records the geometry in its own strip passes (same sample, same side
+    // effects in every strip), so the signatures are taken after it and no measure pass runs (A4).
+    bandRender(CydRect{0, 0, (int16_t)scrW, (int16_t)scrH});
     fullPushes++;
-    pushedSig = fs;
-    pushedLabelSig = ls;
-    pushedMarkSig = ms;
+    pushedSig = frameSig();
+    pushedLabelSig = labelSig();
+    pushedMarkSig = markSig();
     pushedValid = true;
   } else {
     renderScreen(tft);
@@ -1787,14 +1971,13 @@ void showLinkDown(const char *msg) {
   if (msg != linkDownMsg) strlcpy(linkDownMsg, msg, sizeof(linkDownMsg));
   applyStatusLed();
   lastFrameSig = "";
-  makeSprite();  // §4 buffer rule 1: every fetch exit gets its sprite back, pushed or not
   if (displayAsleep() || resetCountdown) {
     linkFrameShown = false;
     return;
   }
   const bool cold = cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD;
-  // A repeated outage only rebuilds the sprite from the current samples (fix 11); a transition pushes.
-  // Without a sprite a render goes straight to the panel, so a repeated outage draws nothing (as Day 6).
+  // A repeated outage pushes only if the panel no longer shows its frame (fix 11, rule 1); a transition pushes.
+  // Without the band a render goes straight to the panel, so a repeated outage draws nothing (as Day 6).
   const bool push = cydLinkLostPush(wasUp, linkFrameShown, cold, reasonChanged);
   if (push || sprOk) renderCurrent(!push);
 }
@@ -1807,10 +1990,7 @@ void showHttpDown() {
 
 // Every local repaint (buttons, touch, wake, reset cancel) goes through here. With the link down,
 // renderScreen draws the muted frame (or cold start), so old numbers never pass for live ones.
-void repaint() {
-  makeSprite();
-  renderCurrent();
-}
+void repaint() { renderCurrent(); }
 
 // A tap or BOOT while the OTA failure line shows dismisses it and repaints the usage frame (Day 8 fix 15), as
 // its 3 s timeout does; the page change, if any, follows in enterScreen.
@@ -1835,7 +2015,7 @@ void startWake() {
 // Rule 2: land the motion, end every flash, and with push (and a panel to push to) render once in full. Without
 // push the caller's own full render follows. Two strengths (Day 8 item 1):
 //   animFinish  routine: started tracks and charges commit; a pending demo tween survives (the poll that made
-//               it, a sprite drop inside a fetch, an orientation flip, the deadline and slow-step snaps);
+//               it, the start of a fetch, an orientation flip, the deadline and slow-step snaps);
 //   animCancel  everything commits, pending tracks snap to their targets: a page change (tap, BOOT,
 //               auto-rotate, the pin), link loss, quiet entry, the reset countdown, OTA and a web update.
 void animLand(bool cancel, bool push) {
@@ -1852,7 +2032,7 @@ void animCancel(bool push) { animLand(true, push); }
 
 // New readings: each feed's dial window retargets its track (matched by key, so a reordered roster keeps
 // its tweens), and the feed's other windows ride the same track (fix 7). relink snaps without an LED blink;
-// snap (no sprite, asleep, quiet hours, the reset countdown) and the page's snap switch snap, but an
+// snap (no band, asleep, quiet hours, the reset countdown) and the page's snap switch snap, but an
 // up-crossing on the same key still blinks the LED (fix 3). startAtMs is the tween's start: now, or the demo
 // clock's do + 8000k + 1000 (a pending tween, which a retarget to the same target keeps as it is).
 void retargetAll(uint32_t now, bool relink, bool snap, uint32_t startAtMs) {
@@ -1910,8 +2090,8 @@ bool animChargeFeed(int i, uint8_t kind, uint32_t startAtMs) {
 }
 
 // Page entry (§4): the zero frame is pushed in full, then the page charges over 450 ms: a detail page's dial
-// and digits, or the roster's bars, each visual row 30 ms after the one above (cydChargeRow: the landscape 5-8
-// roster staggers by i / 2). cydEntryChargeOn decides whether this page charges at all: CYD_ROSTER_CHARGE 0, a
+// and digits, or the roster's bars, each visual row 30 ms after the one above (cydRaChargeRow: layout A has one
+// row per feed in both orientations). cydEntryChargeOn decides whether this page charges at all: CYD_ROSTER_CHARGE 0, a
 // sampler slower than 33 ms or CYD_SNAP_ROSTER makes roster entry static; CYD_SNAP_DIAL makes detail entry (and
 // the boot detail self-test) static. Nothing charges without a live panel, on a lost link, in quiet hours or on
 // cold start. Without a charge this is one plain full render, with no zero frame. The caller has cancelled any
@@ -1925,7 +2105,7 @@ bool pageEnterRender(uint32_t now) {
       any = animChargeFeed(page, CHARGE_DETAIL, now);
     } else {
       for (int i = 0; i < feedCount; i++)
-        any = animChargeFeed(i, CHARGE_BARS, now + cydChargeRowStart(cydChargeRow(i, landscape, feedCount))) || any;
+        any = animChargeFeed(i, CHARGE_BARS, now + cydChargeRowStart(cydRaChargeRow(i))) || any;
     }
   }
   renderAt(false, now);  // the zero frame: every charging mark at 0, the rest of the page as it stands
@@ -1934,7 +2114,7 @@ bool pageEnterRender(uint32_t now) {
   const uint32_t t = millis();
   for (int i = 0; i < feedCount; i++) {
     if (chargeKind[i] == CHARGE_DETAIL) tracks[i].startMs = t;
-    else if (chargeKind[i] == CHARGE_BARS) tracks[i].startMs = t + cydChargeRowStart(cydChargeRow(i, landscape, feedCount));
+    else if (chargeKind[i] == CHARGE_BARS) tracks[i].startMs = t + cydChargeRowStart(cydRaChargeRow(i));
   }
   lastStepMs = t;
   return true;
@@ -1947,94 +2127,91 @@ void enterScreen(int next) {
   otaFailShown = false;
   animCancel(false);
   screen = next;
-  makeSprite();
+  raInvalidate();
   pageEnterRender(millis());
 }
 
-// One dirty rect from the sprite, clipped to the panel and clear of the clock patch.
-void pushRect(CydRect r) {
+// A step's dirty rects (rule 4), clipped to the panel and clear of the clock patch. They are all collected
+// first, against what the panel shows, and only then region-rendered: a region render re-records the bars,
+// digit boxes, bracket colour and dial ink from the current sample, so a check after one would miss its rect.
+CydRect stepRects[CYD_STEP_RECTS_MAX];
+int nStepRects = 0;
+
+void addRect(CydRect r) {
   r = cydRectClip(r, scrW, scrH);
   if (cydRectEmpty(r)) return;
-  spr.pushSprite(r.x, r.y, r.x, r.y, r.w, r.h);
-  rectPushes++;
+  if (nStepRects < CYD_STEP_RECTS_MAX) stepRects[nStepRects++] = r;
+  else stepRects[CYD_STEP_RECTS_MAX - 1] = cydRectUnion(stepRects[CYD_STEP_RECTS_MAX - 1], r);  // never (46 at most)
 }
 
-// Every recorded bar whose lit marks or level changed is redrawn into the sprite (cells, needles and ticks,
-// RAM only) and only the flipped span is pushed (fix 8).
+// The collected rects, region-rendered at the current sample by cydBandPlan (host-tested): rects inside another
+// are dropped (A2.1), the rest sorted by row, and every run whose rows fit one band shares one draw whose
+// primitives are tested against the run's own rects, not their union (A2.2); then each rect's own columns are
+// pushed from band row r.y - box.y, so only the flipped spans go out (fix 8). A rect taller than the band goes
+// strip by strip, and each strip counts as a push (A4).
+void flushRects() {
+  const int bandH = cydBandRows(scrW);
+  static CydBandGroup groups[CYD_STEP_RECTS_MAX];  // static: off the loop task's stack
+  int n = nStepRects;
+  const int ng = cydBandPlan(stepRects, &n, bandH, groups, CYD_STEP_RECTS_MAX);
+  digitMetricsWarned = false;
+  for (int k = 0; k < ng; k++) {
+    const CydBandGroup &g = groups[k];
+    if (g.tall) {
+      const int strips = bandRender(stepRects[g.first]);
+      rectPushes += strips;
+      stripPushes += strips;
+      continue;
+    }
+    bandDraw(g.box.y, g.box, &stepRects[g.first], g.end - g.first);
+    for (int j = g.first; j < g.end; j++) {
+      const CydRect &r = stepRects[j];
+      spr.pushSprite(r.x, r.y, r.x, r.y - g.box.y, r.w, r.h);
+      rectPushes++;
+    }
+  }
+  nStepRects = 0;
+}
+
+// Every recorded bar whose lit marks or level changed: its flipped span is a dirty rect (fix 8).
 void stepBars() {
   for (int b = 0; b < nBars; b++) {
     BarGeom &g = barGeoms[b];
     if (g.waiting || !tracks[g.feed].valid) continue;
-    const int lit = cydLitAt(barShown(g), SEG_BAR_CELLS);
+    const int lit = cydLitAt(barShown(g), g.cells);
     const uint8_t lv = barLevel(g);
     const uint8_t ink = barInk(g);
     int lo, hi;
     // A flash phase recolours every lit mark, as a level change does.
-    if (cydFlipRange(g.lit, lit, lv != g.lv || ink != g.ink, &lo, &hi)) {
-      drawBarGeom(spr, g);
-      pushRect(cydBarCellsBox(g.x, g.y, g.h, segBarCell(g.w), lo, hi));
-    }
+    if (cydFlipRange(g.lit, lit, lv != g.lv || ink != g.ink, &lo, &hi))
+      addRect(cydBarCellsBox(g.x, g.y, g.h, cydRaBarCell(g.w, g.cells), lo, hi, g.ticks));  // no ticks: the bar's own rows
     g.lit = (int8_t)lit;
     g.lv = lv;
     g.ink = ink;
   }
 }
 
-// The four L-bracket corners (8x8 each), pushed when a flash phase changes their colour. They sit below the
+// The four L-bracket corners (8x8 each), dirty when a flash phase changes their colour. They sit below the
 // header rule, clear of the clock patch.
 void stepBrackets() {
   const uint16_t bc = bracketInk();
   if (bc == drawnBracketCol) return;
-  drawBrackets(spr, bc);
   const int16_t a = CYD_BRACKET_ARM, top = CYD_CONTENT_TOP, bot = (int16_t)cydContentBottom(scrH);
   const int16_t r = (int16_t)(scrW - a);
-  pushRect({0, top, a, a});
-  pushRect({r, top, a, a});
-  pushRect({0, (int16_t)(bot - a), a, a});
-  pushRect({r, (int16_t)(bot - a), a, a});
+  addRect({0, top, a, a});
+  addRect({r, top, a, a});
+  addRect({0, (int16_t)(bot - a), a, a});
+  addRect({r, (int16_t)(bot - a), a, a});
   drawnBracketCol = bc;
 }
 
-// Roster step: no page render. Dirty bars as above; each digit box whose integer, reserved cells or level
-// changed is cleared and redrawn into the sprite, and the union of its old and new boxes is pushed, so a
-// narrower value (`999%` 33 px to `999+` 30 px) strands nothing (fixes 8 and 9).
-void stepRoster() {
-  stepBars();
-  for (int i = 0; i < feedCount; i++) {
-    DigitGeom &g = dgeom[i];
-    if (g.kind == DIGITS_NONE || g.waiting || !digitsTracked(i, g.rest)) continue;
-    const CydSample &a = drawn[i], &b = samp[i];
-    const uint8_t la = sampleLevel(a, true, g.restLv), lb = sampleLevel(b, true, g.restLv);
-    if (!cydDigitsChanged(a, b) && la == lb) continue;
-    const uint16_t col = g.muted ? COL_DIM : levelColor(lb);
-    CydRect box;
-    digitRedraws++;
-    if (g.kind == DIGITS_SEG) {
-      const int h = cydDigitH(g.h2, g.h3, b.value, false, b.minCells);
-      const int w = cydDigitGroupW(h, b.value, false, b.minCells);
-      box = {(int16_t)(g.right - w), g.top, (int16_t)w, (int16_t)h};
-      const CydRect u = cydRectUnion(g.box, box);
-      spr.fillRect(u.x, u.y, u.w, u.h, COL_BG);
-      drawDigits(spr, g.right, g.top, h, b.value, false, col, b.minCells);
-      pushRect(u);
-    } else {
-      char text[8];
-      cydPctText(text, sizeof(text), b.value);
-      box = cydValueBox(g.right, g.top, (int)spr.textWidth(text, 2));
-      const CydRect u = cydRectUnion(g.box, box);
-      spr.fillRect(u.x, u.y, u.w, u.h, COL_BG);
-      spr.setTextDatum(TR_DATUM);
-      spr.setTextColor(col, COL_BG);
-      spr.drawString(text, g.right, g.top, 2);
-      pushRect(u);
-    }
-    g.box = box;
-  }
-}
+// Roster step: the dirty bars only. Layout A prints each window's percent as a static label (labelSig), so a
+// roster step never redraws text.
+void stepRoster() { stepBars(); }
 
 // Detail step: only the dial segments that flipped (plus both needles), the digit box and the other windows'
-// row bars are redrawn into the sprite and pushed; the arcs are the expensive part, so the page is not
-// re-rendered.
+// row bars are dirty; the arcs are the expensive part, and a region render skips every segment outside its
+// rect before TFT_eSPI scans it.
 void stepDetail(int idx) {
   stepBars();  // the rows (fix 7)
   if (!tracks[idx].valid) return;
@@ -2048,22 +2225,21 @@ void stepDetail(int idx) {
   const uint8_t rest = dw ? dw->lv : f.lv;
   const CydSample &a = drawn[idx], &b = samp[idx];
   const uint8_t la = sampleLevel(a, true, rest), lb = sampleLevel(b, true, rest);
-  const uint16_t col = muted ? COL_DIM : levelColor(lb);
   const int litA = waiting ? 0 : cydLitAt(a.shown, SEG_DIAL_COUNT);
   const int litB = waiting ? 0 : cydLitAt(b.shown, SEG_DIAL_COUNT);
   const uint8_t ink = flashInk(idx, muted || waiting);
   int lo, hi;
+  // A wide flip (a level change or a flash phase recolours every lit segment) goes as tight runs of at most
+  // CYD_DIAL_RUN_MAX segments, so the ring's hollow centre is never rendered or pushed (A2.3).
   if (cydFlipRange(litA, litB, la != lb || ink != drawnDialInk, &lo, &hi)) {
-    drawDialSegs(spr, d, litB, lo, hi, muted || waiting, col, ink);
-    pushRect(cydDialSegBox(d.cx, d.cy, d.r, d.ir, lo, hi));
+    CydRect runs[CYD_DIAL_RUNS_MAX];
+    const int nr = cydDialRunBoxes(d.cx, d.cy, d.r, d.ir, lo, hi, runs, CYD_DIAL_RUNS_MAX);
+    for (int k = 0; k < nr; k++) addRect(runs[k]);
   }
   drawnDialInk = ink;
   if (digitsTracked(idx, pct) && (cydDigitsChanged(a, b) || la != lb)) {
-    const CydRect box = cydRectUnion(cydDetailDigitBox(d, a.value, waiting, a.minCells),
-                                     cydDetailDigitBox(d, b.value, waiting, b.minCells));
-    spr.fillRect(box.x, box.y, box.w, box.h, COL_BG);
-    drawDetailDigits(spr, d, b.value, waiting, col, b.minCells);
-    pushRect(box);
+    addRect(cydRectUnion(cydDetailDigitBox(d, a.value, waiting, a.minCells),
+                         cydDetailDigitBox(d, b.value, waiting, b.minCells)));
     digitRedraws++;
   }
 }
@@ -2074,7 +2250,7 @@ void stepDetail(int idx) {
 // push does not, as it sets no motion cadence (spec §4 frame budget).
 void animStep(uint32_t now) {
   const int64_t t0 = esp_timer_get_time();
-  const uint32_t pushes0 = rectPushes;
+  const uint32_t pushes0 = rectPushes, strips0 = stripPushes, regions0 = regionRenders;
   uint8_t kind = STEP_NONE;
   const int page = animPage();
   bool overdue = false;
@@ -2102,15 +2278,16 @@ void animStep(uint32_t now) {
       }
     }
     sampleAll(now);
-    if (!pushedValid || !sprFrame || frameSig() != pushedSig) {
+    if (!pushedValid || frameSig() != pushedSig) {
       for (int i = 0; i < feedCount; i++)
         if (barsLanded & (1u << i)) chargeKind[i] = CHARGE_NONE;  // a full render redraws every digit anyway
-      renderAt(false, now);  // rule 5: the layout changed (or the panel holds no sprite frame): one full push
+      renderAt(false, now);  // rule 5: the layout changed (or the panel holds no valid frame): one full render
       kind = STEP_FULL;
     } else {
       if (page == -1) stepRoster();
       else stepDetail(page);
       stepBrackets();
+      flushRects();  // every rect from this one sample; barsLanded rows still hold their digits (fix 5)
       for (int i = 0; i < feedCount; i++) drawn[i] = samp[i];
       for (int i = 0; i < feedCount; i++)
         if (barsLanded & (1u << i)) chargeKind[i] = CHARGE_NONE;  // drawn, so the mark signature sees it at rest
@@ -2132,6 +2309,9 @@ void animStep(uint32_t now) {
   }
   lastStepKind = kind;
   lastStepUs = us;
+  lastStepRegions = regionRenders - regions0;
+  lastStepStrips = stripPushes - strips0;
+  lastStepSubrects = rectPushes - pushes0 - lastStepStrips;
 }
 
 // ---- NVS config ------------------------------------------------------------
@@ -2179,7 +2359,7 @@ void factoryReset() {
 }
 
 void drawResetCountdown(int secsLeft) {
-  panelDirty();  // drawn straight to the panel, over the last sprite frame
+  panelDirty();  // drawn straight to the panel, over the last frame
   int bx = scrW / 2 - 100, by = scrH / 2 - 40;
   tft.fillRect(bx, by, 200, 80, COL_PANEL);
   tft.drawRect(bx, by, 200, 80, COL_CRIT);
@@ -2355,7 +2535,7 @@ void handlePortalRedirect() {
 }
 
 void drawPortalScreen() {
-  dropSprite();
+  panelDirty();  // drawn straight to the panel
   tft.fillScreen(COL_BG);
   drawHeader(tft, "--:--:--");
   tft.setTextDatum(MC_DATUM);
@@ -2448,8 +2628,7 @@ void setupOta() {
     otaActive = true;
     ledSetMode(CYD_LED_OTA, quietHours);  // quiet hours keep the LED dark through OTA too (fix 4)
     linkFrameShown = false;  // the OTA screen replaces any link-lost frame, so a failed OTA must push one again
-    dropSprite();
-    panelDirty();
+    panelDirty();  // the band stays: ArduinoOTA's buffers fit beside it
     tft.fillScreen(COL_BG);
     drawHeader(tft, "--:--:--");
     tft.setTextDatum(MC_DATUM);
@@ -2501,6 +2680,7 @@ void parseFeeds(JsonDocument &doc) {
   const int oldIndex = onDetail ? screen - pageCount : -1;
   char oldId[sizeof(feeds[0].id)] = "";
   if (onDetail) strlcpy(oldId, feeds[oldIndex].id, sizeof(oldId));
+  raInvalidate();  // a new payload: the roster is laid out again on its next use
   feedCount = 0;
   alerts = doc["a"] | 0;
   JsonArrayConst arr = doc["f"].as<JsonArrayConst>();
@@ -2508,7 +2688,6 @@ void parseFeeds(JsonDocument &doc) {
     if (feedCount >= MAX_FEEDS) break;
     FeedData &f = feeds[feedCount];
     strlcpy(f.id, item["id"] | "", sizeof(f.id));
-    f.checkedAge = item["age"] | -1L;
     cydAsciiFold(item["n"] | "FEED", f.name, sizeof(f.name));  // ASCII for FONT2/4, cut at a character
     strncpy(f.unit, item["u"] | "units", sizeof(f.unit) - 1);
     f.unit[sizeof(f.unit) - 1] = 0;
@@ -2526,7 +2705,7 @@ void parseFeeds(JsonDocument &doc) {
     JsonArrayConst wins = item["w"].as<JsonArrayConst>();
     int wi = 0;
     for (int i = 0; i < 3; i++) {
-      f.w[i] = {{'?', 0, 0, 0}, 0, 1, 0, 0, 0, {0}};
+      f.w[i] = {{'?', 0, 0, 0}, 0, 1, 0, 0, 0, {0}, false};
     }
     for (JsonObjectConst w : wins) {
       if (wi >= 3) break;
@@ -2539,6 +2718,14 @@ void parseFeeds(JsonDocument &doc) {
       f.w[wi].resetMin = w["r"] | -1L;  // absent or null: no reset to show (the phone's isFinite check)
       strncpy(f.w[wi].disp, w["d"] | "", sizeof(f.w[wi].disp) - 1);
       f.w[wi].disp[sizeof(f.w[wi].disp) - 1] = 0;
+      // "i":1, an idle window (part-1 contract): forced to 0%, ok and no reset here too, so nothing on the
+      // device (dial, soonest reset, levels, ETA) can read it as live; it draws as `idle` over an empty bar.
+      f.w[wi].idle = (w["i"] | 0) != 0;
+      if (f.w[wi].idle) {
+        f.w[wi].pct = 0;
+        f.w[wi].lv = 0;
+        f.w[wi].resetMin = -1;
+      }
       wi++;
     }
     // Zero windows means the server has no good reading yet: draw WAITING,
@@ -2800,10 +2987,10 @@ void runWebUpdate() {
     fail = "err:too-big";
   } else {
     Serial.printf("web update: v%s, %lu bytes\n", fwOffer.ver, (unsigned long)fwOffer.size);
-    animCancel(true);  // rule 2: everything lands, pending tweens too, before the sprite goes
+    animCancel(true);  // rule 2: everything lands, pending tweens too, before the update screen
     otaActive = true;  // keeps ArduinoOTA and repaints out of the way
     ledSetMode(CYD_LED_OTA, quietHours);  // quiet hours keep the LED dark (fix 4)
-    dropSprite();      // TLS + flash buffers need the heap
+    panelDirty();      // the update screen draws straight over the panel; the band stays (TLS fits beside it)
     took = true;
     if (cfgTls) {
       NetworkClientSecure client;
@@ -2825,7 +3012,6 @@ void runWebUpdate() {
   fwFailedAt = millis();
   Serial.printf("web update refused/failed: %s\n", fail);
   applyStatusLed();
-  makeSprite();
   lastFrameSig = "";  // full repaint on the next poll
   if (took) {
     // fix 16: the line shows for ~3 s without blocking; the loop then repaints the page (carry-forward 5).
@@ -2842,7 +3028,7 @@ void runWebUpdate() {
 void noteServerClock(int64_t epochMs, int64_t getEndMs) { srvBaseMs = clockWindow.add(epochMs - getEndMs); }
 
 // The network half of a poll: GET, parse, and fold a changed frame into feeds[]. Drawing waits for
-// fetchDevice, after the client (and its TLS and TCP buffers) is gone and the sprite is back.
+// fetchDevice, after the client (and its TLS and TCP buffers) is gone.
 enum FetchResult : uint8_t { FETCH_FAIL, FETCH_SAME, FETCH_NEW };
 
 FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
@@ -2945,6 +3131,9 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   doc.remove("t");
   doc.remove("e");
   doc.remove("do");
+  // A feed's `age` (minutes since its collector last succeeded) is drawn only on the phone; each feed's counter
+  // ticks over at its own phase, so left in it made nearly every poll a changed frame (Day 8 band notes).
+  for (JsonObject f : doc["f"].as<JsonArray>()) f.remove("age");
   String sig;
   serializeJson(doc, sig);
 
@@ -2970,7 +3159,7 @@ bool pinAllowed() {
 }
 
 bool fetchDevice() {
-  // Rule 2: a running tween lands (snap + full push) before the sprite goes. A routine finish: a pending demo
+  // Rule 2: a running tween lands (snap + full push) before the poll. A routine finish: a pending demo
   // tween keeps its start (the poll grid never lands inside one; Day 8 item 1). At the 700 ms poll cap this
   // commits a started tween, so the next tween eases from the committed target: §4's one exception to "an
   // interrupting poll tweens on from shown". A tween is 450 ms, so a capped poll only ever lands in a flash
@@ -2981,15 +3170,12 @@ bool fetchDevice() {
   const int pageWas = animPage();
   char pageWasId[sizeof(feeds[0].id)] = "";
   if (pageWas >= 0 && pageWas < feedCount) strlcpy(pageWasId, feeds[pageWas].id, sizeof(pageWasId));
-  // The full-frame sprite is freed around the poll on purpose: TLS alone wants
-  // ~45KB of heap, and even plain HTTP needs room for the TCP buffers. The panel keeps its frame (nothing
-  // draws on it during the fetch unless the orientation flips), so a rebuilt sprite need not be pushed.
-  const bool panelKept = pushedValid;
+  // The band stays through the poll (rule 1): it was made before Wi-Fi, so the HTTP client and TLS (~45 KB,
+  // largest single buffer ~17 KB) take their heap beside it. Nothing draws on the panel during the fetch, so
+  // pushedValid still describes what it shows.
   // The panel shows something other than the current page's last render (an overlay or a mid-tween frame),
-  // with or without a sprite before the fetch (Fable carry-forward 6).
+  // band or direct (Fable carry-forward 6).
   const bool panelStale = !panelCurrent;
-  const bool landWas = landscape;
-  dropSprite();
   FetchResult r;
   bool relink = false;
   if (cfgTls) {
@@ -3006,27 +3192,30 @@ bool fetchDevice() {
     NetworkClient client;
     r = fetchWith(client, false, relink);
   }
-  // Rule 1: every exit gets its sprite back, once the client is out of scope. If it fails, sprOk stays
-  // false: renders go direct and retargetAll snaps, so nothing animates.
-  makeSprite();
-  if (panelKept && sprOk && landscape == landWas) pushedValid = true;
   if (r == FETCH_FAIL) return false;  // the caller's showLinkDown draws (or rebuilds) the link-lost frame
+  // Once, with the client out of scope: the heap the band leaves Wi-Fi and the poll (read on the hardware run).
+  static bool heapLogged = false;
+  if (!heapLogged) {
+    heapLogged = true;
+    Serial.printf("heap: free %u, largest %u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    Serial.printf("heap: min free %u since boot\n", (unsigned)ESP.getMinFreeHeap());
+  }
   // Under the reset countdown the model and the tracks update, but nothing paints over the overlay; releasing
   // or cancelling the countdown repaints (fix 5).
   const bool paint = !displayAsleep() && !resetCountdown;
   if (r == FETCH_SAME) {
-    // Rule 1: the fresh sprite is rebuilt from the samples, not pushed (fix 11). Without a sprite a render
-    // goes straight to the panel, which already shows this frame: draw nothing (as Day 6) unless it was stale.
-    // A pending demo tween with no sprite back (Day 8 fix 10): nothing can step it, so renderAt commits it
-    // (commitAll without a sprite) and draws the target straight to the panel, once; it never stays on the old value.
+    // Rule 1: an unchanged poll re-measures the frame and pushes only if the panel does not already show it
+    // (fix 11). Without the band a render goes straight to the panel, which already shows this frame: draw
+    // nothing (as Day 6) unless it was stale or a demo tween is pending (Day 8 fix 10, now only the fallback:
+    // nothing can step it, so renderAt commits it and draws the target straight to the panel, once).
     if (paint && (sprOk || panelStale || anyMoving())) renderCurrent(true);
     applyStatusLed();
     applyBacklight();
     return true;
   }
   // A changed frame: the tracks retarget, then the tween's start frame (the old marks with the new labels) is
-  // rendered into the sprite and pushed only if a label or the layout changed (fix 11); the step loop
-  // animates from there. Relink, no sprite, asleep, quiet hours (a wake is static, fix 4) and the countdown
+  // measured and pushed only if the panel does not already show it (fix 11); the step loop animates from
+  // there. Relink, no band, asleep, quiet hours (a wake is static, fix 4) and the countdown
   // snap. In the showreel the tween starts at do + 8000k + 1000 on the server clock (k from the payload's `e`),
   // or at once if the poll landed later; the phone starts its tween on the same instant (§4 demo clock).
   const uint32_t now = millis();
@@ -3111,9 +3300,17 @@ void handleTouch(uint32_t now) {
 // tween settles, timing every whole step with esp_timer_get_time (commit, sample, draw, push, and any full
 // render). The runtime 50 ms snap is off, so a slow step is reported rather than hidden. Per case:
 //   anim  the worst step that is not a rule 5 full push: the §4 33/50 ms gate;
-//   full  the worst step of any kind (a rule 5 full push at commit is ~46 ms of SPI alone at 27 MHz);
+//   full  the worst step of any kind: a rule 5 full render, five band strips plus their push (~46 ms of SPI alone);
 //   steps / pushed  every step, and the steps that pushed something.
-// A case that snaps, ends early, times out, takes no steps or has no sprite is INVALID, never a green 0 us.
+//   regions  band renders a region step ran (max / mean over the region steps that pushed): each is one page
+//            draw list through BandDev, so this is the CPU side of the step.
+//   subrects / strips  what the region steps sent to the panel, apart from the count of steps that pushed
+//            (round-2 fix 12): subrects are the dirty rects pushed out of a shared band draw (total, and the most
+//            in one step), strips are the pieces of a rect taller than the band. This is the SPI side: each
+//            subrect is one pushSprite, a row-wise pushImage per row.
+// The loop task's stack high-water mark is printed before the cases and after them (the least stack ever left
+// free, in bytes): the band's draw lists and the layout run on that stack.
+// A case that snaps, ends early, times out or takes no steps is INVALID, never a green 0 us.
 // The flash cases are real tweens with up-crossings, run on through the engine's own flash (Day 8: marks and
 // L-brackets through four 60 ms phases, text, off, text, level, 450-690 ms after the start); "flash P 4" and
 // "flash L 8" cross twice at once. A flash case is INVALID unless every expected feed flashed through all its
@@ -3138,30 +3335,41 @@ void benchSet(int n, const int *pcts) {
     f.worst = pcts[i];
     f.lv = benchLevel(pcts[i]);
     f.nWins = 2;
-    f.w[0] = {{'5', 'H', 0, 0}, pcts[i], 100, pcts[i], benchLevel(pcts[i]), 120, {0}};
+    f.w[0] = {{'5', 'H', 0, 0}, pcts[i], 100, pcts[i], benchLevel(pcts[i]), 120, {0}, false};
     const int half = pcts[i] / 2;
-    f.w[1] = {{'W', 0, 0, 0}, half, 100, half, benchLevel(half), 4000, {0}};
+    f.w[1] = {{'W', 0, 0, 0}, half, 100, half, benchLevel(half), 4000, {0}, false};
   }
 }
 
 struct BenchResult {
   uint32_t animUs, fullUs, steps, pushed;
+  uint32_t rrMax, rrSum, rrSteps;  // band renders per region step: max, total, region steps that pushed
+  uint32_t subrects, subMax, strips;  // region steps: subrects pushed (total, most in one step) and tall-rect strips
   const char *invalid;  // nullptr = a valid measurement, else why not
   bool skipped;         // not run by this build's settings (reported, not counted as invalid)
 };
 
-void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed) {
+void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed, uint32_t regions, uint32_t subrects,
+               uint32_t strips) {
   r.steps++;
   if (pushed) r.pushed++;
+  if (pushed && !full) {
+    r.rrSteps++;
+    r.rrSum += regions;
+    if (regions > r.rrMax) r.rrMax = regions;
+    r.subrects += subrects;
+    if (subrects > r.subMax) r.subMax = subrects;
+    r.strips += strips;
+  }
   if (!full && us > r.animUs) r.animUs = us;
   if (us > r.fullUs) r.fullUs = us;
 }
 
-// The static start state: n feeds at pcts on screen scr, rendered and pushed in full. False without a sprite.
+// The static start state: n feeds at pcts on screen scr, rendered and pushed in full. False only without the band
+// (an allocation failure at boot, logged there).
 bool benchStart(int n, int scr, bool land, const int *pcts) {
   animCancel(false);  // a clean start: nothing from the last case moving, flashing or charging (Day 8 fix 13)
-  applyOrientation(land);
-  makeSprite();
+  applyOrientation(land);  // reshapes the band in place
   if (!sprOk) return false;
   for (int i = 0; i < MAX_FEEDS; i++) tracks[i].valid = false;
   benchSet(n, pcts);
@@ -3202,7 +3410,8 @@ void benchSteps(BenchResult &r, uint32_t now, uint32_t minRunMs, const BenchFlas
       lastStepMs = t;
       animStep(t);
       if (lastStepKind == STEP_SNAP) snapped = true;
-      benchNote(r, lastStepUs, lastStepKind == STEP_FULL, lastStepKind != STEP_NONE);
+      benchNote(r, lastStepUs, lastStepKind == STEP_FULL, lastStepKind != STEP_NONE, lastStepRegions, lastStepSubrects,
+                lastStepStrips);
       if (fl.mask) {
         const uint32_t s = benchRoleSig(fl.mask);
         if (s != sig && lastStepKind == STEP_NONE) unpushed = true;
@@ -3244,9 +3453,9 @@ void benchSteps(BenchResult &r, uint32_t now, uint32_t minRunMs, const BenchFlas
 // up-crossings, so the run goes on through the real on-screen flash (450-690 ms: marks and brackets). The
 // expected flashes are the feeds whose level rises (benchSet's thresholds, 70 and 90).
 BenchResult benchRun(int n, int scr, bool land, const int *from, const int *to, bool wantFlash) {
-  BenchResult r = {0, 0, 0, 0, nullptr, false};
+  BenchResult r = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr, false};
   if (!benchStart(n, scr, land, from)) {
-    r.invalid = "no sprite";
+    r.invalid = "no band";
     return r;
   }
   BenchFlash fl = {0, 0};
@@ -3277,9 +3486,9 @@ BenchResult benchRun(int n, int scr, bool land, const int *from, const int *to, 
 // failed. A run is INVALID unless the zero frame went out as one full push with every charged mark at 0, the
 // roster digits stayed put (no digit box redrawn), and every charged row, the last included, landed on its value.
 BenchResult benchCharge(int n, int scr, bool land, const int *pcts) {
-  BenchResult r = {0, 0, 0, 0, nullptr, false};
+  BenchResult r = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nullptr, false};
   if (!benchStart(n, scr, land, pcts)) {
-    r.invalid = "no sprite";
+    r.invalid = "no band";
     return r;
   }
   const bool roster = animPage() == -1;
@@ -3301,7 +3510,7 @@ BenchResult benchCharge(int n, int scr, bool land, const int *pcts) {
     if (drawn[i].shown != 0.0f) zeroOk = false;
   }
   const uint32_t digits0 = digitRedraws;
-  const uint32_t runMs = roster ? cydChargeRowEnd(cydChargeRow(n - 1, land, n)) : CYD_TWEEN_MS;
+  const uint32_t runMs = roster ? cydRaChargeEndMs(n) : CYD_TWEEN_MS;  // 660 ms for 8 rows (layout A)
   benchSteps(r, lastStepMs, runMs, BenchFlash{0, 0});  // from the zero frame's own `t` (pageEnterRender)
   if (r.invalid) return r;
   bool landed = charged != 0;
@@ -3313,6 +3522,43 @@ BenchResult benchCharge(int n, int scr, bool land, const int *pcts) {
   else if (roster && digitRedraws != digits0) r.invalid = "digits moved";
   else if (!landed) r.invalid = "not landed";
   return r;
+}
+
+// The colour test pattern (cyd-bench only, after the summary): ten labelled stripes, the nine theme roles in
+// g_theme order then COL_UNLIT (`line` at alpha 96 over `bg`), with a `line` swatch at the unlit stripe's right
+// end for comparison. Held 10 s in portrait, then 10 s in landscape, so the hardware run can judge the black
+// level, ghosting and the unlit ink. Straight to the panel (no band); the panel init (0x26 gamma, inversion,
+// driver) is untouched.
+void benchColourPattern() {
+  static const char *const roles[10] = {"bg", "panel", "line", "dim", "text", "green", "blue", "warn", "crit", "unlit"};
+  for (int pass = 0; pass < 2; pass++) {
+    applyOrientation(pass == 1);
+    panelDirty();
+    tft.fillScreen(COL_BG);
+    const int h = scrH / 10;
+    for (int i = 0; i < 10; i++) {
+      const uint16_t c = i < 9 ? g_theme[i] : COL_UNLIT;
+      const int y = i * h;
+      const int sh = i == 9 ? scrH - y : h;
+      tft.fillRect(0, y, scrW, sh, c);
+      if (i == 9) tft.fillRect(scrW - 64, y, 64, sh, COL_LINE);
+      char label[28];
+      snprintf(label, sizeof(label), "%d %s %04X", i, roles[i], c);
+      tft.setTextDatum(ML_DATUM);
+      tft.setTextColor(i <= 2 || i == 9 ? COL_TEXT : COL_BG, c);  // dark stripes get `text`, light ones `bg`
+      tft.drawString(label, 8, y + sh / 2, 2);
+      if (i == 9) {
+        tft.setTextDatum(MR_DATUM);
+        tft.setTextColor(COL_TEXT, COL_LINE);
+        tft.drawString("line", scrW - 8, y + sh / 2, 2);
+      }
+    }
+    Serial.printf("CYD_BENCH colours %s: bg %04X panel %04X line %04X dim %04X text %04X green %04X blue %04X "
+                  "warn %04X crit %04X unlit %04X\n",
+                  pass ? "landscape" : "portrait", COL_BG, COL_PANEL, COL_LINE, COL_DIM, COL_TEXT, COL_GREEN,
+                  COL_BLUE, COL_WARN, COL_CRIT, COL_UNLIT);
+    delay(10000);
+  }
 }
 
 void runBench() {
@@ -3334,7 +3580,7 @@ void runBench() {
       {"dial P 100>0", 2, 1, false, {100, 40}, {0, 40}, BENCH_TWEEN},
       {"dial L 0>100", 2, 1, true, {0, 40}, {100, 40}, BENCH_TWEEN},
       {"dial L 100>0", 2, 1, true, {100, 40}, {0, 40}, BENCH_TWEEN},
-      {"roster P 2", 2, 0, false, {10, 20}, {85, 95}, BENCH_TWEEN},  // the largest digits, two bar lines a feed
+      {"roster P 2", 2, 0, false, {10, 20}, {85, 95}, BENCH_TWEEN},  // the tallest rows: FONT4 names, 12 px bars
       {"roster P 4", 4, 0, false, {10, 20, 30, 40}, {85, 75, 95, 60}, BENCH_TWEEN},
       {"roster P 8", 8, 0, false, {10, 20, 30, 40, 50, 60, 5, 15}, {85, 75, 95, 60, 20, 99, 45, 70}, BENCH_TWEEN},
       {"roster L 4", 4, 0, true, {10, 20, 30, 40}, {85, 75, 95, 60}, BENCH_TWEEN},
@@ -3350,6 +3596,26 @@ void runBench() {
   BenchResult res[nc];
   Serial.printf("CYD_BENCH: step %u ms, runtime snap off, roster charge %d, snap switches %d/%d/%d\n", CYD_STEP_MS,
                 CYD_ROSTER_CHARGE, CYD_SNAP_DIAL, CYD_SNAP_ROSTER, CYD_SNAP_FLASH);
+  {
+    // Heap probe: a full 16-bit frame is 153,600 B in one block; what fits?
+    Serial.printf("CYD_BENCH heap: free %u, largest block %u, min free %u\n", ESP.getFreeHeap(),
+                  ESP.getMaxAllocHeap(), ESP.getMinFreeHeap());
+    void *a = malloc(153600);
+    Serial.printf("CYD_BENCH heap: 240x320x16 (153600) %s\n", a ? "ok" : "FAIL");
+    free(a);
+    void *h1 = malloc(76800), *h2 = malloc(76800);
+    Serial.printf("CYD_BENCH heap: 2 x 76800 (half frames or 8-bit full) %s/%s, largest after %u\n", h1 ? "ok" : "FAIL",
+                  h2 ? "ok" : "FAIL", ESP.getMaxAllocHeap());
+    free(h2);
+    free(h1);
+  }
+  // The band, made at boot before this probe ran (makeBand), and the heap it left.
+  Serial.printf("CYD_BENCH band: %s %dx%d, %u B; heap after it: free %u, largest %u\n", sprOk ? "ok" : "FAILED",
+                landscape ? 320 : 240, cydBandRows(landscape ? 320 : 240), (unsigned)(CYD_BAND_PX + 1) * 2,
+                (unsigned)bandHeapFree, (unsigned)bandHeapLargest);
+  // The loop task's stack: the least it has ever had free, before the cases (boot, the band, this probe).
+  Serial.printf("CYD_BENCH stack: loop task high-water %u B free before the cases\n",
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   uint32_t worstAnim = 0, worstFull = 0;
   int invalid = 0;
   for (int c = 0; c < nc; c++) {
@@ -3364,37 +3630,54 @@ void runBench() {
       if (r.animUs > worstAnim) worstAnim = r.animUs;
       if (r.fullUs > worstFull) worstFull = r.fullUs;
     }
-    Serial.printf("CYD_BENCH %-13s anim %6lu us, full %6lu us, %lu steps, %lu pushed, %s%s\n", k.name,
-                  (unsigned long)r.animUs, (unsigned long)r.fullUs, (unsigned long)r.steps, (unsigned long)r.pushed,
+    const unsigned rrMean10 = r.rrSteps ? (unsigned)((r.rrSum * 10 + r.rrSteps / 2) / r.rrSteps) : 0;
+    Serial.printf("CYD_BENCH %-13s anim %6lu us, full %6lu us, regions %lu max %u.%u mean, %lu steps, %lu pushed, "
+                  "subrects %lu (%lu max a step), strips %lu, %s%s\n",
+                  k.name, (unsigned long)r.animUs, (unsigned long)r.fullUs, (unsigned long)r.rrMax, rrMean10 / 10,
+                  rrMean10 % 10, (unsigned long)r.steps, (unsigned long)r.pushed, (unsigned long)r.subrects,
+                  (unsigned long)r.subMax, (unsigned long)r.strips,
                   r.skipped ? "skipped: " : (r.invalid ? "INVALID: " : "ok"), r.invalid ? r.invalid : "");
     delay(400);
   }
+  // After every case: the deepest the loop task's stack went (band draw lists, layout, the signatures).
+  Serial.printf("CYD_BENCH stack: loop task high-water %u B free after the cases; heap free %u, largest block %u, "
+                "min free %u\n",
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
+                ESP.getMinFreeHeap());
   // The gate (spec §4 frame budget): the anim maximum against CYD_STEP_MS. Rule 5 full pushes are reported only.
   const bool within = invalid == 0 && worstAnim <= CYD_STEP_MS * 1000u;
   Serial.printf("CYD_BENCH anim max %lu us (%s %u ms), full max %lu us (reported, not gated), %d invalid\n",
                 (unsigned long)worstAnim, within ? "within" : (invalid ? "UNPROVEN" : "OVER"), CYD_STEP_MS,
                 (unsigned long)worstFull, invalid);
-  applyOrientation(false);
-  dropSprite();
-  tft.fillScreen(COL_BG);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(COL_TEXT, COL_BG);
-  tft.drawString("CYD_BENCH us: anim / full", 4, 6, 2);
-  for (int c = 0; c < nc; c++) {
-    const BenchResult &r = res[c];
+  // The summary, drawn straight to the panel: panelDirty first, so nothing believes the last case's frame is
+  // still up (A4). Drawn before and again after the colour pattern.
+  auto summary = [&]() {
+    applyOrientation(false);
+    panelDirty();
+    tft.fillScreen(COL_BG);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(COL_TEXT, COL_BG);
+    tft.drawString("CYD_BENCH us: anim / full", 4, 6, 2);
+    for (int c = 0; c < nc; c++) {
+      const BenchResult &r = res[c];
+      char line[48];
+      if (r.skipped) snprintf(line, sizeof(line), "%-13s skipped", cases[c].name);
+      else if (r.invalid) snprintf(line, sizeof(line), "%-13s INVALID %s", cases[c].name, r.invalid);
+      else snprintf(line, sizeof(line), "%-13s %6lu %6lu", cases[c].name, (unsigned long)r.animUs, (unsigned long)r.fullUs);
+      const bool good = r.skipped || (!r.invalid && r.animUs <= CYD_STEP_MS * 1000u);
+      tft.setTextColor(r.skipped ? COL_LINE : (good ? COL_GREEN : COL_CRIT), COL_BG);
+      tft.drawString(line, 4, 28 + c * 18, 2);  // 14 cases at 18 px fit the 320 px portrait panel
+    }
     char line[48];
-    if (r.skipped) snprintf(line, sizeof(line), "%-13s skipped", cases[c].name);
-    else if (r.invalid) snprintf(line, sizeof(line), "%-13s INVALID %s", cases[c].name, r.invalid);
-    else snprintf(line, sizeof(line), "%-13s %6lu %6lu", cases[c].name, (unsigned long)r.animUs, (unsigned long)r.fullUs);
-    const bool good = r.skipped || (!r.invalid && r.animUs <= CYD_STEP_MS * 1000u);
-    tft.setTextColor(r.skipped ? COL_LINE : (good ? COL_GREEN : COL_CRIT), COL_BG);
-    tft.drawString(line, 4, 28 + c * 18, 2);  // 14 cases at 18 px fit the 320 px portrait panel
-  }
-  char line[48];
-  snprintf(line, sizeof(line), "anim %lu / full %lu (gate %u ms)", (unsigned long)worstAnim, (unsigned long)worstFull,
-           CYD_STEP_MS);
-  tft.setTextColor(within ? COL_TEXT : COL_CRIT, COL_BG);
-  tft.drawString(line, 4, 28 + nc * 18 + 6, 2);
+    snprintf(line, sizeof(line), "anim %lu / full %lu (gate %u ms)", (unsigned long)worstAnim, (unsigned long)worstFull,
+             CYD_STEP_MS);
+    tft.setTextColor(within ? COL_TEXT : COL_CRIT, COL_BG);
+    tft.drawString(line, 4, 28 + nc * 18 + 6, 2);
+  };
+  summary();
+  delay(5000);
+  benchColourPattern();
+  summary();
   for (;;) delay(1000);
 }
 #endif
@@ -3427,6 +3710,7 @@ void setup() {
 #endif
 
   delay(100);
+  themeChanged();  // the default palette's unlit ink, before anything draws
   tft.init();
   tft.setRotation(SCREEN_ROT);
   // USB-C / 2-USB CYD panels are inverted and washed-out without this gamma kick.
@@ -3452,6 +3736,8 @@ void setup() {
   }
   ledSetMode(CYD_LED_BOOT, false);  // lamp test (R, G, B), then dark while joining
   ledTimerStart();
+  // The band (§4), once and for good, before Wi-Fi, the HTTP client or OTA can fragment the heap.
+  makeBand();
 
 #ifdef CYD_BENCH
   runBench();  // never returns
@@ -3647,7 +3933,8 @@ void loop() {
   } else {
     if (lastBoot == LOW) {
       if (resetCountdown) {
-        resetCountdown = false;  // released mid-countdown: cancel, repaint
+        resetCountdown = false;  // released mid-countdown: cancel, apply a held rotation, repaint
+        if (pendingOrient >= 0) applyOrientation(pendingOrient != 0);
         repaint();
       } else if (!longFired && nowMs - bootDownMs >= 60) {
         // A manual flip parks auto-rotate (and the showreel pin) so the screen doesn't jump away.
