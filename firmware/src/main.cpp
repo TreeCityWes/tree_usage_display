@@ -37,7 +37,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.5.3"
+#define FW_VERSION "0.5.4"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -303,7 +303,36 @@ void themeChanged() {
 // never freed, so heap fragmentation cannot take it away. A rotation reshapes it inside the same block: the
 // pixel count never changes, and a free-then-malloc could lose the block to the Wi-Fi task in between.
 struct BandSprite : public TFT_eSprite {
-  explicit BandSprite(TFT_eSPI *t) : TFT_eSprite(t) {}
+  TFT_eSPI *panel;  // TFT_eSprite's own _tft is private
+  explicit BandSprite(TFT_eSPI *t) : TFT_eSprite(t), panel(t) {}
+  // Band rect (sx, sy, sw, sh) to the panel at (tx, ty): the pixels pushSprite(tx, ty, sx, sy, sw, sh) sends, in
+  // one SPI transaction and one address window. Sprite.cpp sends a rect narrower than the band as one pushImage
+  // per row, each with its own transaction and window (Day 9 bench: a dial step pushed ~14 rects of up to 64
+  // rows). Cropped to the band and the panel as setWindow and pushImage crop; 16-bit only (the band's depth).
+  void pushRect(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+    if (!_created || _bpp != 16) return;
+    if (sx < 0) { tx -= sx; sw += sx; sx = 0; }
+    if (sy < 0) { ty -= sy; sh += sy; sy = 0; }
+    if (sx + sw > _iwidth) sw = _iwidth - sx;
+    if (sy + sh > _iheight) sh = _iheight - sy;
+    if (tx < 0) { sx -= tx; sw += tx; tx = 0; }
+    if (ty < 0) { sy -= ty; sh += ty; ty = 0; }
+    if (tx + sw > panel->width()) sw = panel->width() - tx;
+    if (ty + sh > panel->height()) sh = panel->height() - ty;
+    if (sw < 1 || sh < 1) return;
+    const bool swap = panel->getSwapBytes();
+    panel->setSwapBytes(false);  // the band holds its pixels byte-swapped already, as pushSprite assumes
+    panel->startWrite();
+    panel->setAddrWindow(tx, ty, sw, sh);
+    const uint16_t *row = _img + sx + _iwidth * sy;
+    if (sw == _iwidth) {
+      panel->pushPixels(row, (uint32_t)sw * sh);  // whole rows: one contiguous block
+    } else {
+      for (int32_t k = 0; k < sh; k++, row += _iwidth) panel->pushPixels(row, sw);
+    }
+    panel->endWrite();
+    panel->setSwapBytes(swap);
+  }
   // The fields createSprite sets from w and h (Sprite.cpp), for a shape of the same pixel count.
   bool reshape(int16_t w, int16_t h) {
     if (!_created || w < 1 || h < 1 || (int32_t)w * h != CYD_BAND_PX) return false;
@@ -362,8 +391,9 @@ struct BandSink {
 // rects, lines and text are integer and translation-invariant.
 #ifdef CYD_BENCH
 // Where a step's time goes (Day 9, cyd-bench only): the dial's arcs (each cydRaSmoothArc with its two end caps),
-// the needles, the rest of each band draw, and the dirty-rect pushes. Zeroed at each step's start.
-uint32_t benchArcUs = 0, benchArcN = 0, benchLineUs = 0, benchDrawUs = 0, benchPushUs = 0;
+// the needles, the rest of each band draw, and the dirty-rect pushes with their pixel count (at 16 bits a pixel,
+// the SPI clock's share of the push). Zeroed at each step's start.
+uint32_t benchArcUs = 0, benchArcN = 0, benchLineUs = 0, benchDrawUs = 0, benchPushUs = 0, benchPushPx = 0;
 #define CYD_BENCH_T0 const int64_t benchT0 = esp_timer_get_time()
 #define CYD_BENCH_ADD(v) ((v) += (uint32_t)(esp_timer_get_time() - benchT0))
 #else
@@ -426,7 +456,7 @@ struct BandDev {
                      bool roundEnds = false) {
     (void)roundEnds;
     if (!live) return;
-    const CydRect box = cydArcBox(x, y, r, ir, (int)a0, (int)a1);
+    const CydRect box = cydArcBoxMemo(x, y, r, ir, (int)a0, (int)a1);
     if (!hits(box)) return;
     BandSink k = sink();
     CYD_BENCH_T0;
@@ -1907,7 +1937,7 @@ int bandRender(CydRect r) {
   const int n = cydBandStrips(r, scrW, scrH, cydBandRows(scrW), s, CYD_BAND_MAX_STRIPS);
   for (int k = 0; k < n; k++) {
     bandDraw(s[k].y, s[k]);
-    spr.pushSprite(s[k].x, s[k].y, s[k].x, 0, s[k].w, s[k].h);
+    spr.pushRect(s[k].x, s[k].y, s[k].x, 0, s[k].w, s[k].h);
   }
   return n;
 }
@@ -1931,7 +1961,7 @@ void paintClock() {
     spr.fillRect(px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
     BandDev dev(spr, 0, CydRect{px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H});
     drawClockText(dev, clockStr, scrW - CYD_EDGE, textInk());
-    spr.pushSprite(px, 0, px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H);
+    spr.pushRect(px, 0, px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H);
   } else {
     tft.fillRect(px, 0, CYD_CLOCK_PATCH_W, CYD_HEADER_H, COL_BG);
     drawClockText(tft, clockStr, scrW - CYD_EDGE, textInk());
@@ -2193,8 +2223,11 @@ void flushRects() {
     CYD_BENCH_T0;
     for (int j = g.first; j < g.end; j++) {
       const CydRect &r = stepRects[j];
-      spr.pushSprite(r.x, r.y, r.x, r.y - g.box.y, r.w, r.h);
+      spr.pushRect(r.x, r.y, r.x, r.y - g.box.y, r.w, r.h);
       rectPushes++;
+#ifdef CYD_BENCH
+      benchPushPx += (uint32_t)r.w * r.h;
+#endif
     }
     CYD_BENCH_ADD(benchPushUs);
   }
@@ -2279,7 +2312,7 @@ void stepDetail(int idx) {
 void animStep(uint32_t now) {
   const int64_t t0 = esp_timer_get_time();
 #ifdef CYD_BENCH
-  benchArcUs = benchArcN = benchLineUs = benchDrawUs = benchPushUs = 0;
+  benchArcUs = benchArcN = benchLineUs = benchDrawUs = benchPushUs = benchPushPx = 0;
 #endif
   const uint32_t pushes0 = rectPushes, strips0 = stripPushes, regions0 = regionRenders;
   uint8_t kind = STEP_NONE;
@@ -3379,7 +3412,7 @@ struct BenchResult {
   const char *invalid;  // nullptr = a valid measurement, else why not
   bool skipped;         // not run by this build's settings (reported, not counted as invalid)
   // The worst anim step's split (Day 9): band draws, of which arcs (count) and needles, and the rect pushes.
-  uint32_t wDraw, wArc, wArcN, wLine, wPush;
+  uint32_t wDraw, wArc, wArcN, wLine, wPush, wPushPx;
 };
 
 void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed, uint32_t regions, uint32_t subrects,
@@ -3401,6 +3434,7 @@ void benchNote(BenchResult &r, uint32_t us, bool full, bool pushed, uint32_t reg
     r.wArcN = benchArcN;
     r.wLine = benchLineUs;
     r.wPush = benchPushUs;
+    r.wPushPx = benchPushPx;
   }
   if (us > r.fullUs) r.fullUs = us;
 }
@@ -3678,9 +3712,9 @@ void runBench() {
                   (unsigned long)r.subMax, (unsigned long)r.strips,
                   r.skipped ? "skipped: " : (r.invalid ? "INVALID: " : "ok"), r.invalid ? r.invalid : "");
     Serial.printf("CYD_BENCH %-13s worst step split: band draws %lu us (arcs %lu us in %lu calls, needles %lu us), "
-                  "rect pushes %lu us\n",
+                  "rect pushes %lu us (%lu px)\n",
                   k.name, (unsigned long)r.wDraw, (unsigned long)r.wArc, (unsigned long)r.wArcN,
-                  (unsigned long)r.wLine, (unsigned long)r.wPush);
+                  (unsigned long)r.wLine, (unsigned long)r.wPush, (unsigned long)r.wPushPx);
     delay(400);
   }
   // After every case: the deepest the loop task's stack went (band draw lists, layout, the signatures).

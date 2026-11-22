@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static bool same(const CydRect& a, int x, int y, int w, int h) { return a.x == x && a.y == y && a.w == w && a.h == h; }
 static bool inside(const CydRect& r, float x, float y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
@@ -244,6 +245,37 @@ static void arcBoxes() {
   assert(cydRectMeets(cydArcBox(cx, cy, r, ir, 30, 330), CydRect{0, 64, 240, 64}));
   // A segment at the top of the ring (180 deg, twelve o'clock) misses the bottom strip.
   assert(!cydRectMeets(cydArcBox(cx, cy, r, ir, 177, 183), CydRect{0, 192, 240, 64}));
+}
+
+// The Day 9 caches return exactly what they replace: the degree table bit for bit against sinf/cosf with the
+// port's expression, and the arc box memo against cydArcBox through fills, hits and evictions.
+static void memos() {
+  for (uint32_t d = 0; d <= 400; d++) {
+    float s, c;
+    cydRaSinCos(d, &s, &c);
+    const float ws = sinf(d * CYD_RA_DEG2RAD), wc = cosf(d * CYD_RA_DEG2RAD);
+    assert(memcmp(&s, &ws, sizeof s) == 0 && memcmp(&c, &wc, sizeof c) == 0);
+  }
+  for (int pass = 0; pass < 3; pass++)
+    for (int a0 = 0; a0 < 360; a0 += 3)
+      for (int span = 0; a0 + span <= 380; span += 37)
+        for (int k = 0; k < 2; k++) {
+          const int cx = 120 + 40 * k, cy = 150 - 30 * k, r = 70 + 8 * k, ir = 56 + 6 * k;
+          const CydRect m = cydArcBoxMemo(cx, cy, r, ir, a0, a0 + span), b = cydArcBox(cx, cy, r, ir, a0, a0 + span);
+          assert(same(m, b.x, b.y, b.w, b.h));
+        }
+  // Every dial segment of both orientations has a slot of its own, so after the first band draw a step's boxes
+  // are all hits.
+  bool taken[CYD_ARC_BOX_SLOTS] = {};
+  for (int land = 0; land < 2; land++) {
+    const CydDetail d = cydDetail(land != 0);
+    for (int i = 0; i < SEG_DIAL_COUNT; i++) {
+      const int a0 = segDialStartDeg(i);
+      const uint32_t slot = cydArcBoxSlot(d.cy, d.r, a0, a0 + SEG_DIAL_LIT_DEG);
+      assert(!taken[slot]);
+      taken[slot] = true;
+    }
+  }
 }
 
 static void lineBoxes() {
@@ -798,6 +830,7 @@ int main() {
   plans();
   textBoxes();
   arcBoxes();
+  memos();
   lineBoxes();
   blends();
   coverage();

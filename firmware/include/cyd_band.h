@@ -242,6 +242,26 @@ static inline CydRect cydArcBox(int cx, int cy, int r, int ir, int a0, int a1) {
   return box;
 }
 
+// cydArcBox remembered: it is a pure function of its six ints, and every band draw asks for all 30 dial segment
+// boxes again (Day 9 bench: about 6 draws a dial step, each box four to six sinf/cosf pairs). Direct-mapped, 64
+// slots; a miss computes the box and takes the slot. Always the same rect cydArcBox returns.
+struct CydArcBoxSlot {
+  int32_t cx, cy, r, ir, a0, a1;
+  CydRect box;
+  bool used;
+};
+#define CYD_ARC_BOX_SLOTS 64
+static inline uint32_t cydArcBoxSlot(int cy, int r, int a0, int a1) {
+  return ((uint32_t)a0 * 7u + (uint32_t)a1 * 3u + (uint32_t)r + (uint32_t)cy) & (CYD_ARC_BOX_SLOTS - 1);
+}
+static inline CydRect cydArcBoxMemo(int cx, int cy, int r, int ir, int a0, int a1) {
+  static CydArcBoxSlot slots[CYD_ARC_BOX_SLOTS];
+  CydArcBoxSlot& s = slots[cydArcBoxSlot(cy, r, a0, a1)];
+  if (s.used && s.cx == cx && s.cy == cy && s.r == r && s.ir == ir && s.a0 == a0 && s.a1 == a1) return s.box;
+  s = {cx, cy, r, ir, a0, a1, cydArcBox(cx, cy, r, ir, a0, a1), true};
+  return s.box;
+}
+
 // The scan window for an arc whose box is `box`, drawn into `clip`: the two intersected (empty when they miss).
 static inline CydRaWindow cydArcWindow(const CydRect& box, const CydRect& clip) {
   const int32_t x0 = box.x > clip.x ? box.x : clip.x, y0 = box.y > clip.y ? box.y : clip.y;

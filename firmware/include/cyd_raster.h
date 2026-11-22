@@ -108,6 +108,28 @@ static inline uint8_t cydSqrtFraction(uint32_t num) {
   return (uint8_t)(fpr >> osh);
 }
 
+// sinf and cosf of a whole-degree angle, as the library takes them: the same float expression (deg * DEG2RAD),
+// read from a table filled on first use for 0-360, so the values are bit-identical to calling sinf/cosf there.
+// Day 9 bench: a dial step asked for the same 31 segment ends about 370 times. Any other angle is computed.
+static inline void cydRaSinCos(uint32_t deg, float* s, float* c) {
+  static float ts[361], tc[361];
+  static bool ready = false;
+  if (deg > 360) {
+    *s = sinf(deg * CYD_RA_DEG2RAD);
+    *c = cosf(deg * CYD_RA_DEG2RAD);
+    return;
+  }
+  if (!ready) {
+    for (uint32_t d = 0; d <= 360; d++) {
+      ts[d] = sinf(d * CYD_RA_DEG2RAD);
+      tc[d] = cosf(d * CYD_RA_DEG2RAD);
+    }
+    ready = true;
+  }
+  *s = ts[deg];
+  *c = tc[deg];
+}
+
 static inline bool cydRaRowIn(int32_t lo, int32_t hi, int32_t y) { return y >= lo && y < hi; }
 
 // TFT_eSPI::wedgeLineDistance.
@@ -254,8 +276,10 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
 
   const float minDivisor = 1.0f / 0x8000;
 
-  float fabscos = fabsf(cosf(startAngle * CYD_RA_DEG2RAD));
-  float fabssin = fabsf(sinf(startAngle * CYD_RA_DEG2RAD));
+  float sn, cs;
+  cydRaSinCos(startAngle, &sn, &cs);
+  float fabscos = fabsf(cs);
+  float fabssin = fabsf(sn);
   uint32_t slope = (uint32_t)((fabscos / (fabssin + minDivisor)) * (float)(1UL << 16));
 
   if (startAngle <= 90) {
@@ -271,8 +295,9 @@ void cydRaArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t star
     startSlope[3] = slope;
   }
 
-  fabscos = fabsf(cosf(endAngle * CYD_RA_DEG2RAD));
-  fabssin = fabsf(sinf(endAngle * CYD_RA_DEG2RAD));
+  cydRaSinCos(endAngle, &sn, &cs);
+  fabscos = fabsf(cs);
+  fabssin = fabsf(sn);
   slope = (uint32_t)((fabscos / (fabssin + minDivisor)) * (float)(1UL << 16));
 
   if (endAngle <= 90) {
@@ -379,10 +404,13 @@ template <typename S>
 void cydRaSmoothArc(S& out, int32_t x, int32_t y, int32_t r, int32_t ir, uint32_t startAngle, uint32_t endAngle,
                     uint32_t fg_color, uint32_t bg_color, CydRaWindow win = CYD_RA_ALL) {
   if (endAngle != startAngle && (startAngle != 0 || endAngle != 360)) {
-    float sx = -sinf(startAngle * CYD_RA_DEG2RAD);
-    float sy = +cosf(startAngle * CYD_RA_DEG2RAD);
-    float ex = -sinf(endAngle * CYD_RA_DEG2RAD);
-    float ey = +cosf(endAngle * CYD_RA_DEG2RAD);
+    float sn, cs;
+    cydRaSinCos(startAngle, &sn, &cs);
+    float sx = -sn;
+    float sy = +cs;
+    cydRaSinCos(endAngle, &sn, &cs);
+    float ex = -sn;
+    float ey = +cs;
 
     float asx = sx * ir + x;
     float asy = sy * ir + y;
