@@ -480,6 +480,37 @@ function showreelOrigin(store: Store, now: number): number {
   return Math.floor(now / SHOWREEL_PERIOD_MS) * SHOWREEL_PERIOD_MS;
 }
 
+/**
+ * Feeds that are two meters of one subscription, keyed follower → leader by collector source:
+ * Fable's weekly limit is part of the Claude plan, the partner-model pool part of Antigravity.
+ */
+const STACKED_UNDER: Partial<Record<FeedSource, FeedSource>> = {
+  "claude-fable": "claude",
+  "antigravity-3p": "antigravity",
+};
+
+/**
+ * Moves each follower to the row directly below its leader, so one subscription's
+ * meters always sit on top of each other whatever tier each would sort into. A
+ * follower whose leader is not on the roster keeps its place. Everything else
+ * keeps its order.
+ */
+export function stackSiblings<T>(feeds: T[], sourceOf: (feed: T) => FeedSource | undefined): T[] {
+  const followerOf = (f: T) => {
+    const source = sourceOf(f);
+    const leader = source ? STACKED_UNDER[source] : undefined;
+    return leader && feeds.some((g) => sourceOf(g) === leader) ? leader : undefined;
+  };
+  const out: T[] = [];
+  for (const f of feeds) {
+    if (followerOf(f)) continue;
+    out.push(f);
+    const source = sourceOf(f);
+    if (source) out.push(...feeds.filter((g) => followerOf(g) === source));
+  }
+  return out;
+}
+
 /** The displayed roster (at most DEVICE_FEEDS_MAX feeds) from real state, or from the full-roster QA demo. */
 function realRoster(store: Store, now: number, configured?: Set<FeedSource>): DeviceFeed[] {
   const source = store.demo ? demoStore(store, now) : store;
@@ -488,8 +519,11 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
   // Collector feeds without a credential are dropped too (no ghost rows for
   // keyless providers) — except in demo mode, where numbers are synthesized
   // anyway and an empty screen would defeat the recording.
+  // With apiOnScreens off, the screens show subscriptions only (the dashboard still
+  // lists API feeds). Demo mode keeps its own roster, API feeds included.
+  const apiShown = store.demo || store.apiOnScreens !== false;
   const feeds = buildSnapshots(source, now, configured).feeds.filter(
-    (f) => f.enabled && (store.demo || f.configured),
+    (f) => f.enabled && (store.demo || f.configured) && (apiShown || f.group !== "api"),
   );
   // Page order: SUBSCRIPTION feeds then API feeds. Within a page: short-window
   // plan meters first, week/month-only plans below them, then dollar feeds and
@@ -504,7 +538,10 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
   const rosterGroup = (f: FeedSnapshot) =>
     (f.group === "api" ? 8 : 0) +
     (f.ghost ? 6 : f.unit === "usd" ? 4 : longWindowOnly(f) ? 2 : 0);
-  const sorted = feeds.slice().sort((a, b) => rosterGroup(a) - rosterGroup(b));
+  const sorted = stackSiblings(
+    feeds.slice().sort((a, b) => rosterGroup(a) - rosterGroup(b)),
+    (f) => configs.get(f.id)?.source,
+  );
 
   return sorted.slice(0, DEVICE_FEEDS_MAX).map((f): DeviceFeed => {
     const usd = f.unit === "usd";
@@ -560,7 +597,12 @@ export function toSnapshot(store: Store, now: number, configured?: Set<FeedSourc
     pollIntervalMs: store.pollIntervalMs,
     // The dashboard badge and the device footer must never disagree, so the
     // count is taken from the device payload — same roster, same ghost rule.
-    alerts: device.a,
+    // With API feeds hidden from the screens the dashboard still lists them, so
+    // its badge counts the roster as it would be with them on.
+    alerts:
+      store.demo || store.apiOnScreens !== false
+        ? device.a
+        : countAlerts(realRoster({ ...store, apiOnScreens: undefined }, now, configured)),
     demo: Boolean(store.demo),
     feeds,
     device,

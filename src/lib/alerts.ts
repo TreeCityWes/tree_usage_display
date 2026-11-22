@@ -110,7 +110,7 @@ export function alertTransitions(
       continue;
     }
     const prev = previous[feed.id];
-    // Every metered window idle (Claude's 5H between sessions on a 5H-only feed): there is no reading, so
+    // Every metered window idle (a collector that reports its only window as not running): there is no reading, so
     // the snapshot's 0% and `ok` are placeholders, not a recovery. Keep the last alert state and send
     // nothing; the next live reading is then compared with the level the feed really had.
     if (allIdle(feed)) {

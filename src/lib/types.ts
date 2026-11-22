@@ -119,6 +119,11 @@ export type Store = {
   quiet?: QuietHours | null;
   /** Undefined = portrait (older stores, and the shipped default). */
   orientation?: Orientation;
+  /**
+   * False = API feeds (group "api") stay off the CYD and phone display; the dashboard still lists them.
+   * Undefined = shown (older stores, and the shipped default). Demo mode always shows its own roster.
+   */
+  apiOnScreens?: boolean;
   /** Keyed by feed id. */
   alerts?: Record<string, FeedAlertState>;
   collectors?: CollectorRunLog;

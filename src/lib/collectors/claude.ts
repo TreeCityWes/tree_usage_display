@@ -128,10 +128,10 @@ export function parseFableLimits(json: unknown): CollectorWindows {
 }
 
 /**
- * The plan-wide windows from one usage payload. Between sessions the API sends
- * no 5-hour meter (null, or a null utilization) while the weekly one is there:
- * the 5H window is then kept as `idle` (used 0, no reset) so the screens can say
- * so instead of dropping it. Null when neither meter is present.
+ * The plan-wide windows from one usage payload. Plans without a 5-hour limit
+ * (Ultra, since 30 Oct 2026) send no 5-hour meter (null, or a null utilization):
+ * the window is then left out, so the screens show the weekly meter alone. A
+ * plan that does send one gets its 5H row. Null when neither meter is present.
  */
 export function parseClaudeWindows(json: unknown): CollectorWindows | null {
   const body = asRecord(json);
@@ -143,7 +143,7 @@ export function parseClaudeWindows(json: unknown): CollectorWindows | null {
   const week = meter(body?.seven_day);
   if (!five && !week) return null;
   return {
-    ...(five ? { hour: { ...five, code: "5H" } } : { hour: { used: 0, code: "5H", idle: true as const } }),
+    ...(five ? { hour: { ...five, code: "5H" } } : {}),
     ...(week ? { week } : {}),
   };
 }
@@ -158,13 +158,16 @@ export async function collectClaude(): Promise<AdapterResult> {
   }
 
   const { hour, week } = windows;
-  const five = hour?.idle ? "idle" : hour ? `${Math.round(hour.used)}%` : "—";
+  const parts = [
+    ...(hour ? [`5h ${Math.round(hour.used)}%`] : []),
+    `week ${week ? `${Math.round(week.used)}%` : "—"}`,
+  ];
   return {
     feedId: "claude",
     windows,
     status: {
       state: "ok",
-      detail: `5h ${five} · week ${week ? Math.round(week.used) : "—"}%`,
+      detail: parts.join(" · "),
     },
   };
 }
