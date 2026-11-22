@@ -1,5 +1,6 @@
 import { notifyAlerts } from "@/lib/alerts";
 import { collectAnthropic } from "@/lib/collectors/anthropic";
+import { collectAntigravity, collectAntigravityPartner } from "@/lib/collectors/antigravity";
 import { collectClaude, collectClaudeFable } from "@/lib/collectors/claude";
 import { collectCodex } from "@/lib/collectors/codex";
 import { collectCursor } from "@/lib/collectors/cursor";
@@ -13,7 +14,7 @@ import type { AdapterResult } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
 import { applyCollectorWindows, isEnabledFeed } from "@/lib/quotas";
 import { readStore, writeStore } from "@/lib/store";
-import type { CollectorProviderStatus, CollectorStatus, FeedSource } from "@/lib/types";
+import type { CollectorProviderStatus, CollectorStatus, FeedSource, Store } from "@/lib/types";
 
 export const COLLECT_STALE_MS = 3 * 60 * 1000;
 
@@ -30,6 +31,8 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "cursor", label: "Cursor", run: collectCursor },
   { id: "grok", label: "Grok", run: collectGrok },
   { id: "grok-sub", label: "SuperGrok", run: collectGrokSub },
+  { id: "antigravity", label: "Antigravity Gemini", run: collectAntigravity },
+  { id: "antigravity-3p", label: "Antigravity partner models", run: collectAntigravityPartner },
 ];
 
 let lastStatus: CollectorStatus = {
@@ -65,8 +68,7 @@ async function safeRun(entry: (typeof PROVIDERS)[number]): Promise<{
 }
 
 /** A feed switched off at /config must not talk to its vendor at all. */
-async function disabledSources(): Promise<Set<FeedSource>> {
-  const store = await readStore();
+function disabledSources(store: Store): Set<FeedSource> {
   return new Set(
     store.feeds.flatMap((feed) =>
       feed.source && !isEnabledFeed(feed) ? [feed.source] : [],
@@ -75,7 +77,13 @@ async function disabledSources(): Promise<Set<FeedSource>> {
 }
 
 async function collectAll(): Promise<CollectorStatus> {
-  const disabled = await disabledSources();
+  const store = await readStore();
+  // Checked again here so a collect queued just before demo was switched on stays quiet too.
+  if (store.demo) {
+    lastStatus = demoPausedStatus();
+    return lastStatus;
+  }
+  const disabled = disabledSources(store);
   const settled = await Promise.all(
     PROVIDERS.map((entry) =>
       disabled.has(entry.id)
@@ -97,7 +105,7 @@ async function collectAll(): Promise<CollectorStatus> {
   const okNow = settled.flatMap((item) => (item.status.state === "ok" ? [item.status.id] : []));
   const now = Date.now();
 
-  await writeStore((store) => {
+  const written = await writeStore((store) => {
     const patched = patches.reduce(
       (next, patch) => applyCollectorWindows(next, patch.feedId, patch.windows, now),
       store,
@@ -112,6 +120,13 @@ async function collectAll(): Promise<CollectorStatus> {
       },
     };
   });
+
+  // Demo was switched on while the vendors were answering: the readings are kept, but no alert
+  // goes out and the status reads paused, as it will on every poll from here.
+  if (written.demo) {
+    lastStatus = demoPausedStatus();
+    return lastStatus;
+  }
 
   // Never let a webhook (or a store hiccup) turn a finished collect into a failed request.
   try {
@@ -128,7 +143,30 @@ async function collectAll(): Promise<CollectorStatus> {
   return lastStatus;
 }
 
+export const DEMO_PAUSED_DETAIL = "Demo mode is on: collectors are paused.";
+
+/**
+ * Demo mode shows synthetic data, so it must not call any vendor (or fire alerts) behind it.
+ * lastAt stays null, so the first poll after demo is switched off collects straight away.
+ */
+function demoPausedStatus(): CollectorStatus {
+  return {
+    lastAt: null,
+    staleAfterMs: COLLECT_STALE_MS,
+    providers: PROVIDERS.map((p) => ({
+      id: p.id,
+      label: p.label,
+      state: "skipped",
+      detail: DEMO_PAUSED_DETAIL,
+    })),
+  };
+}
+
 export async function maybeCollect(opts?: { force?: boolean; wait?: boolean }): Promise<CollectorStatus> {
+  if ((await readStore()).demo) {
+    lastStatus = demoPausedStatus();
+    return lastStatus;
+  }
   const fresh = lastStatus.lastAt !== null && Date.now() - lastStatus.lastAt < COLLECT_STALE_MS;
   if (!opts?.force && fresh) return lastStatus;
   if (inFlight) return opts?.wait === false ? lastStatus : inFlight;

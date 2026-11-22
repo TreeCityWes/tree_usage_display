@@ -16,12 +16,16 @@ export type FeedSource =
   | "zai"
   | "grok"
   | "grok-sub"
-  | "cursor";
+  | "cursor"
+  | "antigravity"
+  | "antigravity-3p";
 
 /** Which device page a feed renders on: metered subscriptions vs pay-per-use API spend. */
 export type FeedGroup = "api" | "sub";
 
 export type Orientation = "portrait" | "landscape";
+
+export type DemoMode = "showreel" | "full";
 
 export type FeedConfig = {
   id: string;
@@ -57,6 +61,11 @@ export type WindowState = {
   resetAt?: number;
   /** Display label override from the collector ("5H", "M", "BAL"); default is H/D/W. */
   code?: string;
+  /**
+   * The provider knows this window but has no meter running right now (Claude's
+   * 5-hour session between sessions). Stored with `used` 0 and no `resetAt`.
+   */
+  idle?: boolean;
 };
 
 export type FeedState = {
@@ -99,6 +108,13 @@ export type Store = {
   lastTickAt: number;
   /** Screen-recording mode: the device payload is synthesized, real state is untouched. */
   demo?: boolean;
+  /**
+   * Which demo: "showreel" (default) is the scripted 64 s story on four published-API
+   * feeds; "full" synthesizes numbers for the real roster (QA for 5-8 feed layouts).
+   */
+  demoMode?: DemoMode;
+  /** Epoch ms when demo was last switched on; the showreel story is timed from it. */
+  demoOrigin?: number;
   /** Null/undefined = never dim. */
   quiet?: QuietHours | null;
   /** Undefined = portrait (older stores, and the shipped default). */
@@ -126,6 +142,11 @@ export type WindowSnapshot = {
   metered: boolean;
   /** Short display label ("H", "5H", "W", "M", "BAL"). */
   code: string;
+  /**
+   * Shown but not running (see WindowState.idle): pct 0, level ok, and never
+   * part of the worst value, the level, the ETA, alerts or the dial window.
+   */
+  idle?: boolean;
 };
 
 export type FeedSnapshot = {
@@ -159,10 +180,28 @@ export type DeviceWindow = {
   l: number;
   p: number;
   lv: AlertLevel;
-  /** Minutes until this window resets. */
-  r: number;
-  /** Display text overriding the bare percent — dollars for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise). */
+  /** Minutes until this window resets. Omitted on an idle window, which has no reset. */
+  r?: number;
+  /**
+   * Dollar text for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise).
+   * On the redesigned screens it never replaces the numerals: dials, bars,
+   * digits and window rows draw `p`, and the status slot prints the feed's `pd`.
+   * The layout-A roster prints a BAL window's `d` as its status ("$8.85 left");
+   * detail screens and older firmware still print `d` in place of the percent.
+   * Never sent on an idle window.
+   */
   d?: string;
+  /**
+   * 1 = idle: the provider has no meter running for this window right now
+   * (Claude's 5H between sessions). Sent with `u` 0, `p` 0, `lv` "ok" and no
+   * `r`: an idle window has no reset, and a countdown that slides forward on
+   * every poll would read as one. Screens draw an empty bar and the word
+   * `idle` in `dim`, and leave the window out of the alert count, the
+   * dial-window choice, the feed's worst value and level, and the
+   * soonest-reset text. Omitted otherwise; older firmware ignores the key,
+   * reads the missing `r` as no reset, and shows "5H 0%".
+   */
+  i?: 1;
 };
 
 export type DeviceFeed = {
@@ -187,14 +226,27 @@ export type DeviceFeed = {
   st?: 0 | 1;
   /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM"). Omitted when there is nothing to project. */
   eta?: string;
+  /** Warn threshold, percent (the feed's warnAt; 70 by default). Drawn as a tick on dials and bars. */
+  wa?: number;
+  /** Crit threshold, percent (the feed's critAt; 90 by default). */
+  ca?: number;
   w: DeviceWindow[];
 };
 
 export type DevicePayload = {
   i: number;
   t: string;
+  /** Server epoch, ms. Screens phase their heartbeat from it; never part of a redraw signature. */
+  e?: number;
+  /**
+   * Showreel origin epoch, ms. Present only while the showreel plays (never in
+   * the full-roster QA demo, never 0), so its presence is the showreel flag.
+   * Both screens poll at do + 8000k + 150 and pin the climbing feed.
+   */
+  do?: number;
   /** Header title, upper-cased and capped at 14 chars so it fits beside the clock on a 240px header. */
   hdr: string;
+  /** Displayed feeds that are fresh, metered, non-ghost and at warn or crit. */
   a: number;
   /** Full roster: every feed with its metered windows, so the device renders and cycles screens locally. */
   f: DeviceFeed[];

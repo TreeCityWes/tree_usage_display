@@ -8,10 +8,12 @@ The factory image from `npm run firmware:bundle`, `npm run flash` and the browse
 
 | Library | Version | Licence | Copyright |
 | --- | --- | --- | --- |
-| [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) | ^2.5.43 | FreeBSD (Bodmer's code). It also contains MIT code from Adafruit_ILI9341 and BSD code from Adafruit_GFX; see its `license.txt`. | Bodmer; Adafruit Industries |
+| [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) | 2.5.43 (pinned exactly in `firmware/platformio.ini`) | FreeBSD (Bodmer's code). It also contains MIT code from Adafruit_ILI9341 and BSD code from Adafruit_GFX; see its `license.txt`. | Bodmer; Adafruit Industries |
 | [ArduinoJson](https://github.com/bblanchon/ArduinoJson) | ^7.3.0 | MIT | Benoît Blanchon |
 | [XPT2046_Touchscreen](https://github.com/PaulStoffregen/XPT2046_Touchscreen) | commit d57f64c (v1.4) | MIT | Paul Stoffregen |
 | [Arduino core for the ESP32](https://github.com/espressif/arduino-esp32) | from PlatformIO `espressif32` | LGPL-2.1. Its ESP-IDF base is Apache-2.0. | Espressif Systems and contributors |
+
+**Code ported from TFT_eSPI.** `firmware/include/cyd_raster.h` is this project's own file, but it contains code copied and adapted from TFT_eSPI 2.5.43 (`TFT_eSPI.cpp` and `TFT_eSPI.h`): the dial's raster routines `drawSmoothArc`, `drawArc`, `drawWedgeLine` and `drawWideLine`, with their helpers `alphaBlend` / `fastBlend`, `sqrt_fraction` and `wedgeLineDistance`. They were moved to panel coordinates so that a strip render and a full render give the same pixels. That code stays under Bodmer's FreeBSD licence (Copyright (c) 2023 Bodmer). The file carries the copyright notice, the two conditions and the disclaimer in full, so they travel with the source; this section is the notice for binary images. The port is checked against the exact 2.5.43 pin, so the pin and the port must change together.
 
 The Arduino core is LGPL-2.1. Because this project's full source and build setup are public, you can rebuild the image with a changed core: run `npm run firmware:bundle` after editing it.
 

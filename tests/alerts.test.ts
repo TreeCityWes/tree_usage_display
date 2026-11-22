@@ -120,6 +120,21 @@ describe("notifyAlerts", () => {
     expect(posts).toHaveLength(1);
   });
 
+  it("posts nothing in demo mode, and sends the alert once demo is switched off", async () => {
+    const { notifyAlerts } = await import("@/lib/alerts");
+    const { writeStore } = await import("../src/lib/store");
+    const now = Date.now();
+    await seed(92);
+    await writeStore((store: Store) => ({ ...store, demo: true }));
+
+    expect(await notifyAlerts(now)).toEqual([]);
+    expect(posts).toHaveLength(0);
+
+    await writeStore((store: Store) => ({ ...store, demo: false }));
+    expect(await notifyAlerts(now + MINUTE)).toEqual(["AI Usage Monitor: Claude at 92% (5H window)"]);
+    expect(posts).toHaveLength(1);
+  });
+
   it("sends one recovery line once the feed drops back to ok", async () => {
     const { notifyAlerts } = await import("@/lib/alerts");
     const now = Date.now();

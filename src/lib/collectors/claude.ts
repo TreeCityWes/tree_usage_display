@@ -127,29 +127,44 @@ export function parseFableLimits(json: unknown): CollectorWindows {
   return out;
 }
 
-export async function collectClaude(): Promise<AdapterResult> {
-  const gate = await loadUsagePayload();
-  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
-
+/**
+ * The plan-wide windows from one usage payload. Between sessions the API sends
+ * no 5-hour meter (null, or a null utilization) while the weekly one is there:
+ * the 5H window is then kept as `idle` (used 0, no reset) so the screens can say
+ * so instead of dropping it. Null when neither meter is present.
+ */
+export function parseClaudeWindows(json: unknown): CollectorWindows | null {
+  const body = asRecord(json);
   // Only the plan-wide meters. The payload also carries other per-model weekly
   // windows (seven_day_opus / seven_day_sonnet ...) and the extra-usage
   // overage block; those are deliberately not shown (Fable is the exception —
   // it has its own feed via parseFableLimits).
-  const five = meter(gate.body?.five_hour);
-  const week = meter(gate.body?.seven_day);
-  if (!five && !week) {
+  const five = meter(body?.five_hour);
+  const week = meter(body?.seven_day);
+  if (!five && !week) return null;
+  return {
+    ...(five ? { hour: { ...five, code: "5H" } } : { hour: { used: 0, code: "5H", idle: true as const } }),
+    ...(week ? { week } : {}),
+  };
+}
+
+export async function collectClaude(): Promise<AdapterResult> {
+  const gate = await loadUsagePayload();
+  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
+
+  const windows = parseClaudeWindows(gate.body);
+  if (!windows) {
     return { status: { state: "error", detail: "Usage payload had no 5-hour or weekly meters." } };
   }
 
+  const { hour, week } = windows;
+  const five = hour?.idle ? "idle" : hour ? `${Math.round(hour.used)}%` : "—";
   return {
     feedId: "claude",
-    windows: {
-      ...(five ? { hour: { ...five, code: "5H" } } : {}),
-      ...(week ? { week } : {}),
-    },
+    windows,
     status: {
       state: "ok",
-      detail: `5h ${five ? Math.round(five.used) : "—"}% · week ${week ? Math.round(week.used) : "—"}%`,
+      detail: `5h ${five} · week ${week ? Math.round(week.used) : "—"}%`,
     },
   };
 }

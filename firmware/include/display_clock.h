@@ -34,3 +34,32 @@ class DisplayClock {
   unsigned seconds_ = 0;
   uint64_t syncedAt_ = 0;
 };
+
+// Server clock base (spec §4): base = e - (esp_timer ms when GET() returned). Every sample is low by that
+// poll's return trip, so the largest base in a short window is the closest one. The window is cleared on
+// relink, so a clock from before an outage never outvotes the new link.
+class ServerClockWindow {
+ public:
+  static const int kSize = 5;
+  void clear() {
+    count_ = 0;
+    next_ = 0;
+  }
+  // Adds a sample and returns the window's largest base.
+  int64_t add(int64_t base) {
+    samples_[next_] = base;
+    next_ = (next_ + 1) % kSize;
+    if (count_ < kSize) count_++;
+    int64_t best = samples_[0];
+    for (int i = 1; i < count_; i++) {
+      if (samples_[i] > best) best = samples_[i];
+    }
+    return best;
+  }
+  int count() const { return count_; }
+
+ private:
+  int64_t samples_[kSize] = {};
+  int count_ = 0;
+  int next_ = 0;
+};

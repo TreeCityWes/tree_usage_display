@@ -10,7 +10,7 @@ import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/
 const TITLE_MAX = 14;
 
 /** On/off opt-ins rendered as toggles, not password fields; mirrors FLAG_SECRET_KEYS on the server. */
-const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE"];
+const FLAG_SECRET_KEYS = ["CLAUDE_USAGE", "CODEX_USAGE", "GROK_USAGE", "ANTIGRAVITY_USAGE"];
 
 /** Sources a restore can bring back; mirrors DEFAULT_FEEDS on the server. */
 const RESTORABLE_SOURCES = [
@@ -26,6 +26,8 @@ const RESTORABLE_SOURCES = [
   "grok",
   "grok-sub",
   "cursor",
+  "antigravity",
+  "antigravity-3p",
 ] as const;
 
 /** feed.source → the `provider` string used by SECRET_FIELDS, so keys render inside their feed. */
@@ -42,6 +44,8 @@ const SOURCE_PROVIDER: Record<string, string> = {
   grok: "Grok",
   "grok-sub": "SuperGrok",
   cursor: "Cursor",
+  antigravity: "Antigravity",
+  "antigravity-3p": "Antigravity",
 };
 
 /** "How this feed gets data" per collector — shown on each provider card. */
@@ -69,6 +73,10 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Reads the Grok CLI login already on this machine (opt-in via GROK_USAGE=1; run `grok login`) and reports the SuperGrok/X Premium shared weekly usage pool from cli-chat-proxy.grok.com/v1/billing.",
   cursor:
     "Polls cursor.com/api/usage-summary with your session cookie for the plan's included-usage percent.",
+  antigravity:
+    "Runs the official agy CLI's /usage command on the server host (opt-in via ANTIGRAVITY_USAGE=1; agy must be installed and signed in there, tested with 1.5.13) and reports the Gemini models pool's 5-hour and weekly limits and when they reset. Never reads agy's login or calls Google directly; the JSON shape is undocumented. Pauses itself if a run is not a clean zero-cost /usage result.",
+  "antigravity-3p":
+    "The partner-models pool (Antigravity's Claude and GPT models) from the same agy /usage run (same ANTIGRAVITY_USAGE=1 opt-in): 5-hour and weekly limits and their resets.",
 };
 
 type ConfigFeed = {
@@ -124,6 +132,7 @@ type SecretStatus = { set: boolean; hint: string; source: "env" | "file" | "none
 type ConfigPayload = {
   title: string;
   demo: boolean;
+  demoMode?: "showreel" | "full";
   quiet: QuietHours | null;
   orientation: "portrait" | "landscape";
   pollIntervalMs: number;
@@ -257,6 +266,7 @@ function ConfigForm() {
   const [collectors, setCollectors] = useState<CollectorStatus | null>(null);
   const [feedDraft, setFeedDraft] = useState<FeedDraft>(EMPTY_FEED_DRAFT);
   const [demo, setDemo] = useState(false);
+  const [demoFull, setDemoFull] = useState(false);
   const [quiet, setQuiet] = useState<QuietHours | null>(null);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const [pollSec, setPollSec] = useState(8);
@@ -281,6 +291,7 @@ function ConfigForm() {
     setTitle(next.title);
     setFeeds(next.feeds);
     setDemo(next.demo);
+    setDemoFull(next.demoMode === "full");
     setQuiet(next.quiet);
     setOrientation(next.orientation ?? "portrait");
     setPollSec(Math.round(next.pollIntervalMs / 1000));
@@ -372,6 +383,7 @@ function ConfigForm() {
       title?: string;
       feeds?: (Partial<ConfigFeed> & { limits?: Record<WindowKey, number> })[];
       demo?: boolean;
+      demoMode?: "showreel" | "full";
       quiet?: QuietHours | null;
       orientation?: "portrait" | "landscape";
       pollIntervalMs?: number;
@@ -456,7 +468,14 @@ function ConfigForm() {
   const onDemo = async (next: boolean) => {
     setDemo(next);
     await flushQueuedSave();
-    await saveConfig({ demo: next });
+    // Undo the optimistic tick if the server refused, so the box matches the screens.
+    if (!(await saveConfig({ demo: next }))) setDemo(!next);
+  };
+
+  const onDemoFull = async (next: boolean) => {
+    setDemoFull(next);
+    await flushQueuedSave();
+    if (!(await saveConfig({ demoMode: next ? "full" : "showreel" }))) setDemoFull(!next);
   };
 
   const onQuiet = async (next: QuietHours | null) => {
@@ -728,7 +747,7 @@ function ConfigForm() {
     const status = config?.secrets[field.key];
     const fromEnv = status?.source === "env";
     const draft = drafts[field.key] ?? "";
-    // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE are on/off opt-ins, not
+    // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE / ANTIGRAVITY_USAGE are on/off opt-ins, not
     // credentials — a masked password field asking for a "1" is the wrong control.
     const isFlag = FLAG_SECRET_KEYS.includes(field.key);
     const flagLabel =
@@ -736,7 +755,9 @@ function ConfigForm() {
         ? "READING THE LOCAL CODEX LOGIN"
         : field.key === "GROK_USAGE"
           ? "READING THE LOCAL GROK LOGIN"
-          : "READING THE LOCAL CLAUDE CODE LOGIN";
+          : field.key === "ANTIGRAVITY_USAGE"
+            ? "RUNNING THE LOCAL AGY /USAGE"
+            : "READING THE LOCAL CLAUDE CODE LOGIN";
     return (
       <div key={field.key} className="rounded-sm p-2.5" style={wellStyle}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1091,10 +1112,27 @@ function ConfigForm() {
               </span>
             </label>
             <p className="mt-2 text-[11px]" style={{ color: phosphor.dim }}>
-              For screen recordings: the device and the LCD preview show plausible animated fake
-              usage instead of your real numbers. The dashboard&apos;s FEEDS panel still shows the
-              real values, collectors keep running, and nothing stored is changed — switch it off
-              and the device is back to real numbers on the next poll.
+              For screen recordings: the device and the LCD preview play a 64-second scripted story
+              on four API feeds (one climbs through warn and crit, then resets) instead of your real
+              numbers. Switching it on restarts the story on both screens. The dashboard&apos;s FEEDS
+              panel still shows the real values, collectors keep running, and nothing stored is
+              changed — switch it off and the device is back to real numbers on the next poll.
+            </p>
+            <label className="mt-3 flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={demoFull}
+                disabled={busy}
+                onChange={(event) => void onDemoFull(event.target.checked)}
+                style={{ accentColor: phosphor.warn, width: 14, height: 14 }}
+              />
+              <span className="text-[12px] tracking-[0.14em]" style={{ color: phosphor.text }}>
+                FULL ROSTER (QA)
+              </span>
+            </label>
+            <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
+              Instead of the story, fake numbers on every configured feed, for checking layouts with
+              a full screen.
             </p>
           </div>
 

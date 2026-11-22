@@ -473,13 +473,13 @@ describe("toDevicePayload", () => {
     );
     const payload = toDevicePayload({ ...store, feeds }, T0);
 
-    // Roster sorts by worst% descending (f4 4% > f2 2% > f1 1%).
-    expect(payload.f.map((f) => f.id)).toEqual(["f4", "f2", "f1"]);
+    // Config order holds within a tier; usage never re-sorts the roster.
+    expect(payload.f.map((f) => f.id)).toEqual(["f1", "f2", "f4"]);
     // f5 (crit) and f3 (warn) were the only alerts.
     expect(payload.a).toBe(0);
   });
 
-  it("orders the roster: plan meters by worst% desc, then usd feeds, ghosts last", () => {
+  it("orders the roster: plan meters in config order, then usd feeds, ghosts last", () => {
     const feeds: FeedConfig[] = [
       makeFeed({ id: "ghosty", unit: "usd", ghost: true }),
       makeFeed({ id: "cool", unit: "%" }),
@@ -502,8 +502,8 @@ describe("toDevicePayload", () => {
       lastTickAt: T0,
     };
     const payload = toDevicePayload(store, T0);
-    // hot (80%) > cool (5%), then the usd feed despite its 50% > cool, then the ghost despite 99%.
-    expect(payload.f.map((f) => f.id)).toEqual(["hot", "cool", "balance", "ghosty"]);
+    // cool before hot (config order, despite 5% < 80%), then the usd feed, then the ghost despite 99%.
+    expect(payload.f.map((f) => f.id)).toEqual(["cool", "hot", "balance", "ghosty"]);
   });
 
   it("places week/month-only plans below subscription feeds with short windows", () => {
@@ -534,7 +534,8 @@ describe("toDevicePayload", () => {
     };
 
     const payload = toDevicePayload(makeStore({ simulate: false, feeds, state }), T0);
-    expect(payload.f.map((f) => f.id)).toEqual(["kimi", "claude", "codex", "cursor"]);
+    // Short-window plans first (config order: claude, kimi), then week/month-only plans.
+    expect(payload.f.map((f) => f.id)).toEqual(["claude", "kimi", "codex", "cursor"]);
   });
 
   it("renders a BAL-coded window as dollars even on a percent feed", () => {
@@ -577,8 +578,8 @@ describe("toDevicePayload", () => {
     // Untagged feeds default to the SUBSCRIPTION page; API feeds sort below the
     // whole sub block even when hotter, so the device pages stay contiguous.
     expect(payload.f.map((f) => [f.id, f.pg])).toEqual([
-      ["untagged", "S"],
       ["plan", "S"],
+      ["untagged", "S"],
       ["spend", "A"],
     ]);
   });
@@ -610,7 +611,7 @@ describe("toDevicePayload", () => {
     expect(payload.f.map((f) => f.id).sort()).toEqual(["claude", "hand"]);
     expect(payload.a).toBe(1);
 
-    const demo = toDevicePayload({ ...store, demo: true }, T0, configured);
+    const demo = toDevicePayload({ ...store, demo: true, demoMode: "full" }, T0, configured);
     expect(demo.f.map((f) => f.id).sort()).toEqual(["claude", "hand", "openai"]);
   });
 
@@ -633,7 +634,7 @@ describe("toDevicePayload", () => {
     expect(toDevicePayload(reported, T0).f[0].w).toHaveLength(2);
 
     // Demo recordings still synthesize every window for a feed that never reported.
-    expect(toDevicePayload({ ...store, demo: true }, T0).f[0].w).toHaveLength(3);
+    expect(toDevicePayload({ ...store, demo: true, demoMode: "full" }, T0).f[0].w).toHaveLength(3);
   });
 
   it("shows the true balance above the budget and pins overdraft at $0 left", () => {

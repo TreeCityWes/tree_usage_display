@@ -25,8 +25,12 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=43127
 # server.js serves public/ and .next/static itself once they sit inside the
-# standalone folder (see Next's `output: standalone` docs).
-COPY --from=build /app/.next/standalone ./
+# standalone folder (see Next's `output: standalone` docs). Only what server.js
+# needs comes out of standalone: the tracer can copy loose repo files into it
+# (the same allowlist as scripts/phone-bundle.mjs).
+COPY --from=build /app/.next/standalone/server.js /app/.next/standalone/package.json ./
+COPY --from=build /app/.next/standalone/.next ./.next
+COPY --from=build /app/.next/standalone/node_modules ./node_modules
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 RUN mkdir -p /data && chown node:node /data

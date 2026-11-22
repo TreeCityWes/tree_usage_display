@@ -20,10 +20,18 @@ jobs:
       - run: npx next typegen
       - run: npm run typecheck
       - run: npm run test
-      - name: Firmware clock and touch regression checks
+      - name: Firmware clock, touch and layout regression checks
         run: |
           g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/display_clock_test.cpp -o /tmp/display-clock-test
           /tmp/display-clock-test
           g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/touch_navigation_test.cpp -o /tmp/touch-navigation-test
           /tmp/touch-navigation-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_layout_test.cpp -o /tmp/cyd-layout-test -lm
+          /tmp/cyd-layout-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_motion_test.cpp -o /tmp/cyd-motion-test -lm
+          /tmp/cyd-motion-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_band_test.cpp -o /tmp/cyd-band-test -lm
+          /tmp/cyd-band-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_roster_test.cpp -o /tmp/cyd-roster-test -lm
+          /tmp/cyd-roster-test
       - run: npm run build

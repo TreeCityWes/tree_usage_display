@@ -9,14 +9,22 @@
 //   # copy the .tar.gz to the phone, then in Termux:
 //   tar xzf usage-monitor-phone.tar.gz && sh usage-monitor/start.sh
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { APP_IMAGE, findForbidden, STANDALONE_KEEP } from "./bundle-scan.mjs";
 import { repoRoot } from "./pio-util.mjs";
 
 const distDir = path.join(repoRoot, "dist");
 const stageRoot = path.join(distDir, "phone");
 const appDir = path.join(stageRoot, "usage-monitor");
 const archive = path.join(distDir, "usage-monitor-phone.tar.gz");
+const archiveTmp = `${archive}.partial`;
+
+// An old archive must never pass for this run's output: it goes before anything else, and the new one only
+// takes its name after the scan and tar both succeed.
+rmSync(archive, { force: true });
+rmSync(archiveTmp, { force: true });
+mkdirSync(distDir, { recursive: true });
 
 function run(cmd, args, env = {}, cwd = repoRoot) {
   const result = spawnSync(cmd, args, { cwd, stdio: "inherit", env: { ...process.env, ...env } });
@@ -39,14 +47,33 @@ if (!existsSync(path.join(standalone, "server.js"))) {
 
 rmSync(stageRoot, { recursive: true, force: true });
 mkdirSync(appDir, { recursive: true });
-cpSync(standalone, appDir, { recursive: true });
+// Copy only what `node server.js` needs. The tracer can pull loose repo files into the standalone
+// folder (a dynamic path once dragged in backups/, an old dist/ and a CYD flash dump holding Wi-Fi
+// credentials), so nothing outside this allowlist ships.
+for (const name of STANDALONE_KEEP) {
+  const src = path.join(standalone, name);
+  if (!existsSync(src)) {
+    console.error(`No .next/standalone/${name} after the build; refusing to pack a bundle that cannot start.`);
+    process.exit(1);
+  }
+  cpSync(src, path.join(appDir, name), { recursive: true });
+}
+const dropped = readdirSync(standalone).filter((name) => !STANDALONE_KEEP.includes(name));
+if (dropped.length) console.log(`Left out of the bundle (traced, not needed): ${dropped.join(", ")}`);
+// Build leftovers that can carry cached responses or a nested copy of the tree.
+for (const name of ["cache", "standalone"]) rmSync(path.join(appDir, ".next", name), { recursive: true, force: true });
 // server.js serves these itself once they sit next to it.
 cpSync(path.join(repoRoot, ".next", "static"), path.join(appDir, ".next", "static"), { recursive: true });
-cpSync(path.join(repoRoot, "public"), path.join(appDir, "public"), {
-  recursive: true,
-  // Keep the app image (for the web updater); the factory image is USB-only.
-  filter: (src) => !/firmware\.factory\.bin$|version\.json$/.test(src),
-});
+// public/ by allowlist: the icons, and the app image for the web updater (the factory image is USB-only).
+cpSync(path.join(repoRoot, "public", "icons"), path.join(appDir, "public", "icons"), { recursive: true });
+const appImage = path.join(repoRoot, ...APP_IMAGE.split("/"));
+if (existsSync(path.join(repoRoot, "firmware", "include", "secrets.h"))) {
+  // A filled-in secrets.h compiles the Wi-Fi and OTA passwords into the image (flasher-site.mjs refuses too).
+  console.warn("firmware/include/secrets.h exists, so the local app image may hold credentials: leaving it out.");
+} else if (existsSync(appImage)) {
+  mkdirSync(path.join(appDir, "public", "firmware"), { recursive: true });
+  cpSync(appImage, path.join(appDir, ...APP_IMAGE.split("/")));
+}
 
 // sharp is Next's image optimizer, unused here (no next/image), and its
 // prebuilt binaries are for this PC's OS. Drop it so nothing platform-specific
@@ -101,9 +128,18 @@ writeFileSync(
   ].join("\n"),
 );
 
-rmSync(archive, { force: true });
-// Relative paths: Git Bash's GNU tar reads "C:\..." as a remote host.
-run("tar", ["-czf", path.basename(archive), "-C", "phone", "usage-monitor"], {}, distDir);
+// Last gate before packing (scripts/bundle-scan.mjs): local state, credentials, flash dumps, repo sources.
+const forbidden = findForbidden(appDir);
+if (forbidden.length) {
+  console.error(`\nRefusing to pack: these must not ship:\n  ${forbidden.join("\n  ")}`);
+  rmSync(stageRoot, { recursive: true, force: true });
+  process.exit(1);
+}
+
+// Relative paths: Git Bash's GNU tar reads "C:\..." as a remote host. Pack under a temporary name and rename,
+// so a failed tar never leaves a half-written file at the advertised path.
+run("tar", ["-czf", path.basename(archiveTmp), "-C", "phone", "usage-monitor"], {}, distDir);
+renameSync(archiveTmp, archive);
 
 function sizeOf(dir) {
   let total = 0;

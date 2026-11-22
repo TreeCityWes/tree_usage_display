@@ -22,6 +22,7 @@ const KEY_ENVS = [
   "ZAI_API_KEY",
   "CLAUDE_USAGE",
   "CODEX_USAGE",
+  "ANTIGRAVITY_USAGE",
 ];
 
 type FetchCall = { url: string; init: RequestInit | undefined };
@@ -242,6 +243,29 @@ describe("live collectors", () => {
     expect(result.status.state).toBe("error");
     expect(result.status.detail).toContain("Fable");
     expect(result.feedId).toBeUndefined();
+  });
+
+  it("collectClaude keeps an idle 5H (no session running) instead of dropping it", async () => {
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
+    stubFetch({ five_hour: null, seven_day: { utilization: 41.6, resets_at: "2026-09-16T19:00:00Z" } });
+
+    const { collectClaude } = await import("@/lib/collectors/claude");
+    const result = await collectClaude();
+    expect(result.status).toEqual({ state: "ok", detail: "5h idle · week 42%" });
+    expect(result.windows?.hour).toEqual({ used: 0, code: "5H", idle: true });
+    expect(result.windows?.week).toMatchObject({ used: 41.6 });
+  });
+
+  it("collectClaude errors when the payload has neither meter", async () => {
+    vi.stubEnv("CLAUDE_USAGE", "1");
+    await seedClaudeHome(storeDir, { accessToken: "tok", expiresAt: Date.now() + 3600_000 });
+    stubFetch({ five_hour: null, seven_day: null });
+
+    const { collectClaude } = await import("@/lib/collectors/claude");
+    const result = await collectClaude();
+    expect(result.status.state).toBe("error");
+    expect(result.windows).toBeUndefined();
   });
 
   it("collectClaudeFable skips without the CLAUDE_USAGE opt-in or a login", async () => {

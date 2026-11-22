@@ -12,6 +12,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "gen:segments": "node --experimental-strip-types --no-warnings scripts/gen-segments.ts",
     "smoke": "node scripts/smoke.mjs",
     "flash": "node scripts/flash.mjs",
     "firmware:bundle": "node scripts/firmware-bundle.mjs",
