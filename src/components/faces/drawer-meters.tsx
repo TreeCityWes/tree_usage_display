@@ -1,0 +1,454 @@
+"use client";
+
+import { memo, useEffect, useState, type CSSProperties } from "react";
+import type { FaceProps } from "@/components/faces/types";
+import { dimText, levelColor } from "@/components/phone-tile";
+import { contrastRatio } from "@/lib/contrast";
+import { resetDuration } from "@/lib/display";
+import {
+  IDLE_NEEDLE_T,
+  PEG_T,
+  arcPath,
+  canChrome,
+  clampPct,
+  detailFrames,
+  meterAngle,
+  meterDial,
+  numeralBox,
+  polar,
+  rackSlots,
+  type Box,
+} from "@/lib/faces/drawer-meters-layout";
+import type { ThemeSpec } from "@/lib/theme";
+import {
+  IDLE_WORD,
+  WINDOW_WORDS,
+  dialWindow,
+  feedState,
+  hasReset,
+  isIdle,
+  pctText,
+  spokenDuration,
+  statusItem,
+  tileDescription,
+  windowWord,
+} from "@/lib/tile-layout";
+import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
+
+const LCD = "var(--font-lcd), ui-monospace, Consolas, monospace";
+
+type CanProps = {
+  spec: ThemeSpec;
+  box: Box;
+  title: string;
+  feed: DeviceFeed;
+  windows: readonly DeviceWindow[];
+  offline: boolean;
+  ambient: FaceProps["ambient"];
+  snap: boolean;
+  delay: number;
+  sig: string;
+  button: boolean;
+  label: string;
+  onSelect?: () => void;
+};
+
+function feedSig(feed: DeviceFeed): string {
+  return [
+    feed.id,
+    feed.n,
+    feed.lv,
+    feed.p,
+    feed.g,
+    feed.st ?? "",
+    feed.eta ?? "",
+    feed.pd ?? "",
+    feed.wa ?? "",
+    feed.ca ?? "",
+    feed.w.map((w) => [w.k, w.p, w.lv, w.r ?? "", w.d ?? "", w.i ?? ""].join(",")).join(";"),
+  ].join("|");
+}
+
+/** A role that clears `bg` by 3:1, preferring the earlier candidates. Graphics, not body text. */
+function inkOn(spec: ThemeSpec, bg: string, prefer: string[]): string {
+  for (const color of prefer) if (contrastRatio(color, bg) >= 3) return color;
+  return prefer[prefer.length - 1] ?? spec.text;
+}
+
+function dimOn(spec: ThemeSpec, bg: string): string {
+  const dim = dimText(spec);
+  if (contrastRatio(dim, bg) >= 4.5) return dim;
+  return spec.text;
+}
+
+function needlePaint(spec: ThemeSpec, lv: AlertLevel, role: "a" | "b", quiet: boolean, idle: boolean): string {
+  if (quiet || idle) return inkOn(spec, spec.text, [spec.dim, spec.line, spec.bg]);
+  if (lv === "warn" || lv === "crit") return levelColor(spec, lv);
+  if (role === "b") return inkOn(spec, spec.text, [spec.accent, spec.bg, spec.line]);
+  return inkOn(spec, spec.text, [spec.bg, spec.line, spec.panel]);
+}
+
+function captionPaint(spec: ThemeSpec, lv: AlertLevel, quiet: boolean, dim: boolean): string {
+  if (quiet || dim) return dimOn(spec, spec.panel);
+  if (lv === "warn" || lv === "crit") return levelColor(spec, lv);
+  return contrastRatio(spec.glow, spec.panel) >= 3 ? spec.glow : spec.text;
+}
+
+/** Numeral sits on an ink (`bg`) window, so ok uses `glow` rather than the needle's ink. */
+function numeralPaint(spec: ThemeSpec, lv: AlertLevel, quiet: boolean): string {
+  if (quiet) return dimOn(spec, spec.bg);
+  if (lv === "warn" || lv === "crit") return levelColor(spec, lv);
+  return contrastRatio(spec.glow, spec.bg) >= 3 ? spec.glow : spec.text;
+}
+
+type Caption = { text: string; lv: AlertLevel; dim: boolean; title?: string };
+
+function windowLabel(code: string, wide: boolean): string {
+  if (!wide || !WINDOW_WORDS[code]) return code;
+  return windowWord(code, 96, 11);
+}
+
+function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: number, wide: boolean): Caption[] {
+  const state = feedState(feed);
+  if (windows.length === 0) {
+    const empty: Caption[] = [
+      { text: state ?? "waiting", lv: "ok", dim: true },
+      { text: "NO WINDOW", lv: "ok", dim: true },
+    ];
+    return empty.slice(0, Math.max(1, lines));
+  }
+  const primary: Caption[] = windows.map((w) =>
+    isIdle(w)
+      ? { text: `${windowLabel(w.k, wide)} ${IDLE_WORD}`, lv: "ok", dim: true }
+      : { text: `${windowLabel(w.k, wide)} ${pctText(w.p)}`, lv: w.lv, dim: false },
+  );
+  const extra: Caption[] = [];
+  for (const w of windows) {
+    if (isIdle(w)) continue;
+    if (hasReset(w)) extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
+    if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
+  }
+  if (feed.eta) extra.push({ text: feed.eta, lv: "ok", dim: true });
+  if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });
+  const worst = primary.reduce<AlertLevel>((lv, line) => (line.lv === "crit" || lv === "crit" ? "crit" : line.lv === "warn" || lv === "warn" ? "warn" : "ok"), "ok");
+  if (lines <= 1) {
+    const text = [state, primary.map((line) => line.text).join("  ")].filter(Boolean).join("  ");
+    return [{ text, lv: state ? "ok" : worst, dim: Boolean(state) || primary.every((line) => line.dim) }];
+  }
+  const out: Caption[] = [...primary, ...extra];
+  if (state && out.length + 1 > lines && out.length > 0) out[0] = { ...out[0], text: `${state}  ${out[0].text}`, dim: true };
+  else if (state) out.unshift({ text: state, lv: "ok", dim: true });
+  return out.slice(0, lines);
+}
+
+function lampKind(quiet: boolean, dormant: boolean, lv: AlertLevel): "off" | "dim" | "warn" | "crit" {
+  if (quiet || dormant) return "dim";
+  if (lv === "crit") return "crit";
+  if (lv === "warn") return "warn";
+  return "off";
+}
+
+function lampVisual(kind: "off" | "dim" | "warn" | "crit", spec: ThemeSpec, ambient: FaceProps["ambient"], snap: boolean) {
+  const color = kind === "crit" ? spec.crit : kind === "warn" ? spec.warn : kind === "dim" ? spec.dim : spec.bg;
+  if (kind !== "crit" || snap || ambient !== "live") {
+    return { color, opacity: kind === "crit" && ambient === "static" && !snap ? 0.5 : 1, animation: undefined as string | undefined };
+  }
+  return { color, opacity: 1, animation: "drawer-meters-lamp 560ms linear infinite" };
+}
+
+function Screw({ x, y, s, spec }: { x: number; y: number; s: number; spec: ThemeSpec }) {
+  if (s < 2) return null;
+  const mid = Math.floor(s / 2);
+  return (
+    <span aria-hidden style={{ position: "absolute", left: x, top: y, width: s, height: s, background: spec.line }}>
+      <span style={{ position: "absolute", left: mid, top: 0, width: 1, height: s, background: spec.bg }} />
+      <span style={{ position: "absolute", left: 0, top: mid, width: s, height: 1, background: spec.bg }} />
+    </span>
+  );
+}
+
+function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: ThemeSpec; plate: Box; feed: DeviceFeed; windows: readonly DeviceWindow[]; quiet: boolean; snap: boolean; delay: number }) {
+  const dial = meterDial(plate.w, plate.h);
+  const ink = inkOn(spec, spec.text, [spec.bg, spec.line, spec.panel]);
+  const wa = Number.isFinite(feed.wa) ? (feed.wa as number) : 70;
+  const ca = Number.isFinite(feed.ca) ? (feed.ca as number) : 90;
+  const ticks = dial.fine ? 21 : 5;
+  const step = 100 / (ticks - 1);
+  const live = windows.filter((w) => !isIdle(w));
+  const dormant = live.length === 0;
+  const first = windows[0];
+  const hero = first && !isIdle(first) ? first : dialWindow(feed);
+  const numeral = hero ? numeralBox(plate.w, plate.h, dial.cx, dial.cy) : null;
+  const shown = hero ? pctText(hero.p).replace("%", "") : "";
+  const thick = Math.max(2.75, dial.r / 32);
+  const thin = Math.max(1.75, dial.r / 48);
+  const reach = dial.r - (dial.r > 40 ? 10 : 6);
+  const tail = Math.min(6, reach * 0.16);
+  const deg = (t: number) => (meterAngle(t) * 180) / Math.PI;
+  const needles = dormant
+    ? [{ key: "park", t: IDLE_NEEDLE_T, color: inkOn(spec, spec.text, [spec.dim, spec.line, spec.bg]), girth: thick }]
+    : windows.slice(0, 2).map((w, i) => ({
+        key: `${w.k}${i}`,
+        t: isIdle(w) ? IDLE_NEEDLE_T : clampPct(w.p) / 100,
+        color: needlePaint(spec, w.lv, i === 0 ? "a" : "b", quiet, isIdle(w)),
+        girth: i === 0 ? thick : thin,
+      }));
+  const faceWord = dormant ? (feed.w.length === 0 ? (feedState(feed) ?? "waiting") : IDLE_WORD) : null;
+  const tween: CSSProperties = snap
+    ? { transition: "none" }
+    : { transition: "transform 700ms ease-out", transitionDelay: `${delay}ms` };
+  return (
+    <svg width={plate.w} height={plate.h} viewBox={`0 0 ${plate.w} ${plate.h}`} aria-hidden style={{ display: "block" }}>
+      <rect x={0.5} y={0.5} width={Math.max(0, plate.w - 1)} height={Math.max(0, plate.h - 1)} fill={spec.text} stroke={spec.line} />
+      <path d={arcPath(dial.cx, dial.cy, dial.r, 0, 1)} fill="none" stroke={ink} strokeWidth={1.5} />
+      {dial.mirror && <path d={arcPath(dial.cx, dial.cy, dial.r * 0.62, 0.08, 0.92)} fill="none" stroke={spec.line} strokeWidth={1} />}
+      {ca < 100 && (
+        <path d={arcPath(dial.cx, dial.cy, Math.min(dial.r + 3, dial.cy - 1, dial.cx - 1, plate.w - dial.cx - 1), ca / 100, 1)} fill="none" stroke={quiet ? ink : spec.crit} strokeWidth={2} />
+      )}
+      {Array.from({ length: ticks }, (_, i) => {
+        const t = i / (ticks - 1);
+        const pct = t * 100;
+        const major = !dial.fine || i % 5 === 0;
+        const inner = polar(dial.cx, dial.cy, dial.r - (major ? 8 : 4), t);
+        const outer = polar(dial.cx, dial.cy, dial.r - 1, t);
+        let stroke = ink;
+        if (!quiet && pct >= ca) stroke = spec.crit;
+        else if (!quiet && Math.abs(pct - wa) <= step / 2) stroke = spec.warn;
+        return <line key={i} x1={inner.x} y1={inner.y} x2={outer.x} y2={outer.y} stroke={stroke} strokeWidth={major ? 1.6 : 1} />;
+      })}
+      {dial.labels && !faceWord &&
+        [0, 50, 100].map((mark) => {
+          const p = polar(dial.cx, dial.cy, dial.r - 16, mark / 100);
+          if (p.x < 8 || p.x > plate.w - 8 || p.y < 8 || p.y > plate.h - 8) return null;
+          return (
+            <text key={mark} x={p.x} y={p.y} fill={ink} fontSize={11} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+              {mark}
+            </text>
+          );
+        })}
+      {(() => {
+        const a = polar(dial.cx, dial.cy, dial.r - 2, PEG_T);
+        const b = polar(dial.cx, dial.cy, dial.r + 4, PEG_T);
+        return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={spec.line} strokeWidth={2} />;
+      })()}
+      {faceWord && (
+        <text x={dial.cx} y={Math.max(14, dial.cy - Math.min(dial.r * 0.42, 36))} fill={ink} fontSize={12} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+          {faceWord}
+        </text>
+      )}
+      {needles.map((needle) => (
+        <line
+          key={needle.key}
+          x1={dial.cx - tail}
+          y1={dial.cy}
+          x2={dial.cx + reach}
+          y2={dial.cy}
+          stroke={needle.color}
+          strokeWidth={needle.girth}
+          strokeLinecap="butt"
+          style={{ transform: `rotate(${deg(needle.t)}deg)`, transformOrigin: `${dial.cx}px ${dial.cy}px`, transformBox: "view-box", ...tween }}
+        />
+      ))}
+      <circle cx={dial.cx} cy={dial.cy} r={Math.max(3, Math.min(5, dial.r / 12))} fill={spec.line} />
+      <circle cx={dial.cx} cy={dial.cy} r={Math.max(1.5, Math.min(2.2, dial.r / 24))} fill={spec.bg} />
+      {numeral && shown && (
+        <>
+          <rect x={numeral.x} y={numeral.y} width={numeral.w} height={numeral.h} fill={spec.bg} />
+          <text x={numeral.x + numeral.w / 2} y={numeral.y + numeral.h / 2} fill={hero ? numeralPaint(spec, hero.lv, quiet) : spec.glow} fontSize={shown.length > 3 ? 12 : 16} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+            {shown}
+          </text>
+        </>
+      )}
+    </svg>
+  );
+}
+
+const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offline, ambient, snap, delay, button, label, onSelect }: CanProps) {
+  const state = feedState(feed);
+  const quiet = offline || state !== null;
+  const chrome = canChrome(box.w, box.h, box.h > 160 ? 4 : windows.length > 1 ? 2 : 2);
+  const wide = box.w > 150;
+  const lines = captionsFor(feed, windows, chrome.lines, wide);
+  const dormant = windows.length === 0 || windows.every(isIdle);
+  const lampLv = windows.length === 1 ? windows[0].lv : feed.lv;
+  const lamp = lampVisual(lampKind(quiet, dormant, lampLv), spec, ambient, snap);
+  const frame: CSSProperties = {
+    position: "absolute",
+    left: box.x,
+    top: box.y,
+    width: box.w,
+    height: box.h,
+    minWidth: box.w >= 44 ? 44 : undefined,
+    minHeight: box.h >= 44 ? 44 : undefined,
+    boxSizing: "border-box",
+    overflow: "hidden",
+    background: spec.panel,
+    color: spec.text,
+    fontFamily: LCD,
+    padding: 0,
+    margin: 0,
+    border: "none",
+    textAlign: "left",
+    cursor: button ? "pointer" : "default",
+  };
+  const body = (
+    <>
+      <span aria-hidden style={{ position: "absolute", inset: 0, boxSizing: "border-box", border: `1px solid ${spec.line}`, pointerEvents: "none" }} />
+      {chrome.screw > 0 && (
+        <>
+          <Screw x={2} y={2} s={chrome.screw} spec={spec} />
+          <Screw x={box.w - chrome.screw - 2} y={2} s={chrome.screw} spec={spec} />
+          <Screw x={2} y={box.h - chrome.screw - 2} s={chrome.screw} spec={spec} />
+          <Screw x={box.w - chrome.screw - 2} y={box.h - chrome.screw - 2} s={chrome.screw} spec={spec} />
+        </>
+      )}
+      <span style={{ position: "absolute", left: chrome.name.x, top: chrome.name.y, width: chrome.name.w, height: chrome.name.h, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", fontSize: chrome.nameSize, letterSpacing: "0.06em", lineHeight: 1.1 }}>
+        {title}
+      </span>
+      <span aria-hidden style={{ position: "absolute", left: chrome.lamp.x, top: chrome.lamp.y, width: chrome.lamp.w, height: chrome.lamp.h, boxSizing: "border-box", border: `1px solid ${spec.line}`, background: spec.bg }}>
+        <span style={{ display: "block", width: "100%", height: "100%", background: lamp.color, opacity: lamp.opacity, animation: lamp.animation }} />
+      </span>
+      <span aria-hidden style={{ position: "absolute", left: chrome.plate.x, top: chrome.plate.y, width: chrome.plate.w, height: chrome.plate.h, overflow: "hidden" }}>
+        <FacePlate spec={spec} plate={{ ...chrome.plate, x: 0, y: 0 }} feed={feed} windows={windows} quiet={quiet} snap={snap} delay={delay} />
+      </span>
+      <span style={{ position: "absolute", left: chrome.captions.x, top: chrome.captions.y, width: chrome.captions.w, height: chrome.captions.h, overflow: "hidden" }}>
+        {lines.map((line, i) => (
+          <span key={`${line.text}${i}`} title={line.title} style={{ display: "block", fontSize: chrome.captionSize, lineHeight: "14px", color: captionPaint(spec, line.lv, quiet, line.dim), whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {line.text}
+          </span>
+        ))}
+      </span>
+    </>
+  );
+  if (!button) return <div style={frame}>{body}</div>;
+  return (
+    <button type="button" className="drawer-meters-can" aria-label={label} onClick={() => onSelect?.()} style={frame}>
+      {body}
+    </button>
+  );
+}, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.ambient === b.ambient && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.label === b.label);
+
+function EmptyBay({ spec, box }: { spec: ThemeSpec; box: Box }) {
+  return (
+    <div aria-hidden style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, boxSizing: "border-box", background: spec.panel, border: `1px solid ${spec.line}`, overflow: "hidden" }}>
+      <Screw x={3} y={3} s={3} spec={spec} />
+      <Screw x={box.w - 6} y={box.h - 6} s={3} spec={spec} />
+      <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: dimOn(spec, spec.panel), fontSize: 12, letterSpacing: "0.08em" }}>EMPTY</span>
+    </div>
+  );
+}
+
+function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; warn: boolean }[] {
+  const state = feedState(feed);
+  const bits: { text: string; warn: boolean }[] = [];
+  if (state) bits.push({ text: state, warn: false });
+  if (feed.eta) bits.push({ text: feed.eta, warn: !quiet });
+  if (feed.pd) bits.push({ text: feed.pd, warn: false });
+  const status = statusItem(feed);
+  if (status && !bits.some((bit) => bit.text.toLowerCase() === status.text.toLowerCase())) bits.push({ text: status.text, warn: status.tone === "warn" && !quiet });
+  for (const w of feed.w) {
+    if (isIdle(w) || !w.d || bits.some((bit) => bit.text === w.d)) continue;
+    bits.push({ text: w.d, warn: false });
+  }
+  return bits;
+}
+
+/** A can's windows in the rack: the worst live one first (it owns the numeral), then payload order. */
+function worstFirst(feed: DeviceFeed): DeviceWindow[] {
+  const worst = dialWindow(feed);
+  return (worst ? [worst, ...feed.w.filter((w) => w !== worst)] : feed.w).slice(0, 3);
+}
+
+/**
+ * Junk-drawer VU rack. The printed card is the `text` role and the ink is `bg`,
+ * so the same drawing reads on a cream card and on a light theme's dark card.
+ * `selectedId` is only for static previews; the live face keeps the tap itself.
+ */
+export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
+  void fontEpoch;
+  const [picked, pick] = useState<string | null>(null);
+  const controlled = selectedId !== undefined;
+  const roster = feeds.map((feed) => feed.id).join("\0");
+  const [seenRoster, setSeenRoster] = useState(roster);
+  if (roster !== seenRoster) {
+    setSeenRoster(roster);
+    if (picked && !roster.split("\0").includes(picked)) pick(null);
+  }
+  const activeId = controlled ? selectedId : picked;
+  const selected = activeId && roster.split("\0").includes(activeId) ? feeds.find((feed) => feed.id === activeId) : undefined;
+  useEffect(() => {
+    if (!picked) return;
+    const timer = setTimeout(() => pick(null), 60_000);
+    return () => clearTimeout(timer);
+  }, [picked]);
+  // Remaining wait until the demo's shared clock. Read here so the first paint already holds.
+  // eslint-disable-next-line react-hooks/purity -- startAt is an epoch; the delay is max(0, startAt - now)
+  const delay = motion.snap || motion.startAt == null ? 0 : Math.max(0, motion.startAt - Date.now());
+  const root: CSSProperties = { position: "relative", width, height, overflow: "hidden", background: spec.bg, color: spec.text, fontFamily: LCD, userSelect: "none" };
+  if (!(width > 0) || !(height > 0)) return <div style={root} />;
+  const rack = rackSlots(feeds.length, width, height);
+  const detail = selected ? detailFrames(Math.max(1, Math.min(3, selected.w.length)), width, height) : null;
+  const quietSelected = selected ? offline || feedState(selected) !== null : false;
+  return (
+    <div style={root}>
+      <style>{`@keyframes drawer-meters-lamp{0%,49%{opacity:1}50%,100%{opacity:0}}.drawer-meters-can{outline:none}.drawer-meters-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
+      {feeds.length === 0 && (
+        <div style={{ position: "absolute", inset: 8, background: spec.panel, border: `1px solid ${spec.line}`, color: dimOn(spec, spec.panel), display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, letterSpacing: "0.12em" }}>
+          EMPTY
+        </div>
+      )}
+      {!detail &&
+        rack.empties.map((box, i) => <EmptyBay key={`empty${i}`} spec={spec} box={box} />)}
+      {!detail &&
+        feeds.map((feed, i) => (
+          <MeterCan
+            key={`${feed.id}:${i}`}
+            spec={spec}
+            box={rack.cells[i]}
+            title={feed.n}
+            feed={feed}
+            windows={worstFirst(feed)}
+            offline={offline}
+            ambient={ambient}
+            snap={motion.snap}
+            delay={delay}
+            sig={feedSig(feed)}
+            button
+            label={tileDescription(feed)}
+            onSelect={() => pick(feed.id)}
+          />
+        ))}
+      {detail && selected && (
+        <button type="button" className="drawer-meters-can" aria-label={tileDescription(selected)} onClick={() => pick(null)} style={{ position: "absolute", inset: 0, minWidth: 44, minHeight: 44, padding: 0, margin: 0, border: "none", background: spec.bg, color: spec.text, fontFamily: LCD, textAlign: "left", cursor: "pointer" }}>
+          <span style={{ position: "absolute", left: 8, top: 0, right: 8, height: detail.header.h, display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
+            <strong style={{ fontSize: Math.max(14, Math.min(22, Math.round(detail.header.h * 0.55))), letterSpacing: "0.08em", fontWeight: 650, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{selected.n}</strong>
+            {headerBits(selected, quietSelected).map((bit) => (
+              <span key={bit.text} style={{ fontSize: 12, color: bit.warn ? spec.warn : dimOn(spec, spec.bg), whiteSpace: "nowrap" }}>{bit.text}</span>
+            ))}
+          </span>
+          {(selected.w.length === 0 ? [undefined] : selected.w.slice(0, 3)).map((win, i) => {
+            const frame = detail.frames[i];
+            if (!frame) return null;
+            return (
+              <MeterCan
+                key={win ? `${win.k}${i}` : "waiting"}
+                spec={spec}
+                box={frame}
+                title={win ? windowLabel(win.k, frame.w > 140) : (feedState(selected) ?? "waiting")}
+                feed={selected}
+                windows={win ? [win] : []}
+                offline={offline}
+                ambient={ambient}
+                snap={motion.snap}
+                delay={delay}
+                sig={`${feedSig(selected)}#${win?.k ?? "wait"}`}
+                button={false}
+                label=""
+              />
+            );
+          })}
+        </button>
+      )}
+    </div>
+  );
+}

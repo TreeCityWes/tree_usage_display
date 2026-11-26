@@ -1,11 +1,31 @@
 import type { ComponentType } from "react";
+import { FlightDeckFace } from "@/components/faces/flight-deck";
+import { AssayBankFace } from "@/components/faces/assay-bank";
+import { QuotaTapeFace } from "@/components/faces/quota-tape";
+import { SignalPlanFace } from "@/components/faces/signal-plan";
+import { DrawerMetersFace } from "@/components/faces/drawer-meters";
+import { FilamentBayFace } from "@/components/faces/filament-bay";
+import { HaloFace } from "@/components/faces/halo";
+import { FloodFace } from "@/components/faces/flood";
+import { MeridianFace } from "@/components/faces/meridian";
+import { TesseraFace } from "@/components/faces/tessera";
 import type { FaceProps } from "@/components/faces/types";
 
 /**
  * Phone face components by face key (src/lib/faces.ts). A key without one here
- * (and "classic") renders the classic dial tiles, so the server can offer a
- * face before its phone component lands.
+ * (and "classic") renders the classic dial tiles.
  */
-export const FACE_COMPONENTS: Partial<Record<string, ComponentType<FaceProps>>> = {};
+export const FACE_COMPONENTS: Partial<Record<string, ComponentType<FaceProps>>> = {
+  "flight-deck": FlightDeckFace,
+  "assay-bank": AssayBankFace,
+  "quota-tape": QuotaTapeFace,
+  "signal-plan": SignalPlanFace,
+  "drawer-meters": DrawerMetersFace,
+  "filament-bay": FilamentBayFace,
+  "halo": HaloFace,
+  "flood": FloodFace,
+  "meridian": MeridianFace,
+  "tessera": TesseraFace,
+};
 
 export type { FaceProps } from "@/components/faces/types";
