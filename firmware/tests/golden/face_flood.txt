@@ -1,0 +1,645 @@
+# flood cyd golden
+feed 0 "CLAUDE" st=0 nW=3 dial=0 wa=80 ca=95 pd="" | 5H p=73 lv=0 r=134 i=0 d="" | W p=40 lv=0 r=5100 i=0 d="" | M p=12 lv=0 r=20000 i=0 d=""
+feed 1 "ANTIGRAVITY 3P" st=0 nW=1 dial=0 wa=70 ca=90 pd="$9.60" | BAL p=150 lv=2 r=-1 i=0 d="$9.60"
+feed 2 "OPENCODE GO" st=2 nW=2 dial=0 wa=70 ca=90 pd="" | H p=55 lv=1 r=45 i=0 d="" | D p=10 lv=0 r=800 i=0 d=""
+feed 3 "CURSOR" st=1 nW=0 dial=-1 wa=70 ca=90 pd=""
+feed 4 "GEMINI" st=3 nW=1 dial=0 wa=70 ca=90 pd="" | W p=100 lv=1 r=8000 i=0 d=""
+feed 5 "KIRO" st=0 nW=2 dial=-1 wa=70 ca=90 pd="" | 5H p=0 lv=0 r=-1 i=1 d="" | W p=0 lv=0 r=-1 i=1 d=""
+feed 6 "OPENAI" st=0 nW=1 dial=0 wa=70 ca=90 pd="" | H p=0 lv=0 r=15 i=0 d=""
+feed 7 "GROK" st=0 nW=3 dial=2 wa=70 ca=90 pd="" | M p=20 lv=0 r=10000 i=0 d="" | 5H p=0 lv=0 r=-1 i=1 d="" | W p=88 lv=2 r=2000 i=0 d=""
+P1 0 cell 2,28 236x264 ves 3,29 234x262 liq 3,100 234x191
+P1 0 name 4,30 2 "CLAUDE"
+P1 0 hero 4,46 4 "73%"
+P1 0 under 4,72 49
+P1 0 note 4,74 2 "RST 2H"
+P1 0 tag none
+P1 0 tick 82 43
+P1 0 caps 2
+P1 0 cap0 17,261 191x6 fw 75 code 4,256 "W" pct 211,256 "40%"
+P1 0 cap1 17,279 191x6 fw 22 code 4,274 "M" pct 211,274 "12%"
+P2 0 cell 2,28 236x130 ves 3,29 234x128 liq 3,64 234x93
+P2 0 name 4,30 2 "CLAUDE"
+P2 0 hero 4,46 4 "73%"
+P2 0 under 4,72 49
+P2 0 note 4,74 2 "RST 2H"
+P2 0 tag none
+P2 0 tick 55 36
+P2 0 caps 2
+P2 0 cap0 17,127 191x6 fw 75 code 4,122 "W" pct 211,122 "40%"
+P2 0 cap1 17,145 191x6 fw 22 code 4,140 "M" pct 211,140 "12%"
+P2 1 cell 2,161 236x130 ves 3,162 234x128 liq 3,162 234x128
+P2 1 name 4,163 2 "ANTIGRAVITY 3P"
+P2 1 hero 4,179 4 "150%"
+P2 1 under 4,205 63
+P2 1 note 4,207 2 "$9.60"
+P2 1 tag none
+P2 1 tick 201 175
+P2 1 caps 0
+P3 0 cell 2,28 116x130 ves 3,29 114x128 liq 3,64 114x93
+P3 0 name 4,30 2 "CLAUDE"
+P3 0 hero 4,46 4 "73%"
+P3 0 under 4,72 49
+P3 0 note 4,74 2 "RST 2H"
+P3 0 tag none
+P3 0 tick 55 36
+P3 0 caps 2
+P3 0 cap0 17,127 71x6 fw 27 code 4,122 "W" pct 91,122 "40%"
+P3 0 cap1 17,145 71x6 fw 8 code 4,140 "M" pct 91,140 "12%"
+P3 1 cell 121,28 116x130 ves 122,29 114x128 liq 122,29 114x128
+P3 1 name 123,30 2 "ANTIGRAVITY 3P"
+P3 1 hero 123,46 4 "150%"
+P3 1 under 123,72 63
+P3 1 note 123,74 2 "$9.60"
+P3 1 tag none
+P3 1 tick 68 42
+P3 1 caps 0
+P3 2 cell 2,161 116x130 ves 3,162 114x128 liq 3,220 114x70
+P3 2 name 4,163 2 "OPENCODE GO"
+P3 2 hero 4,179 4 "55%"
+P3 2 under 4,205 49
+P3 2 note 4,207 2 "STALE"
+P3 2 tag none
+P3 2 tick 201 175
+P3 2 caps 1
+P3 2 cap0 15,278 73x6 fw 7 code 4,273 "D" pct 91,273 "10%"
+P4 0 cell 2,28 116x130 ves 3,29 114x128 liq 3,64 114x93
+P4 0 name 4,30 2 "CLAUDE"
+P4 0 hero 4,46 4 "73%"
+P4 0 under 4,72 49
+P4 0 note 4,74 2 "RST 2H"
+P4 0 tag none
+P4 0 tick 55 36
+P4 0 caps 2
+P4 0 cap0 17,127 71x6 fw 27 code 4,122 "W" pct 91,122 "40%"
+P4 0 cap1 17,145 71x6 fw 8 code 4,140 "M" pct 91,140 "12%"
+P4 1 cell 121,28 116x130 ves 122,29 114x128 liq 122,29 114x128
+P4 1 name 123,30 2 "ANTIGRAVITY 3P"
+P4 1 hero 123,46 4 "150%"
+P4 1 under 123,72 63
+P4 1 note 123,74 2 "$9.60"
+P4 1 tag none
+P4 1 tick 68 42
+P4 1 caps 0
+P4 2 cell 2,161 116x130 ves 3,162 114x128 liq 3,220 114x70
+P4 2 name 4,163 2 "OPENCODE GO"
+P4 2 hero 4,179 4 "55%"
+P4 2 under 4,205 49
+P4 2 note 4,207 2 "STALE"
+P4 2 tag none
+P4 2 tick 201 175
+P4 2 caps 1
+P4 2 cap0 15,278 73x6 fw 7 code 4,273 "D" pct 91,273 "10%"
+P4 3 cell 121,161 116x130 ves 122,162 114x128 liq none
+P4 3 name 123,163 2 "CURSOR"
+P4 3 hero 123,179 4 "WAITING"
+P4 3 under none
+P4 3 note none
+P4 3 tag none
+P4 3 tick -1 -1
+P4 3 caps 0
+P5 0 cell 2,28 116x86 ves 3,29 114x84 liq 3,52 114x61
+P5 0 name 4,30 2 "CLAUDE"
+P5 0 hero 4,46 4 "73%"
+P5 0 under 4,72 49
+P5 0 note none
+P5 0 tag none
+P5 0 tick 46 34
+P5 0 caps 2
+P5 0 cap0 17,83 71x6 fw 27 code 4,78 "W" pct 91,78 "40%"
+P5 0 cap1 17,101 71x6 fw 8 code 4,96 "M" pct 91,96 "12%"
+P5 1 cell 121,28 116x86 ves 122,29 114x84 liq 122,29 114x84
+P5 1 name 123,30 2 "ANTIGRAVITY 3P"
+P5 1 hero 123,46 4 "150%"
+P5 1 under 123,72 63
+P5 1 note 123,74 2 "$9.60"
+P5 1 tag none
+P5 1 tick 54 38
+P5 1 caps 0
+P5 2 cell 2,117 116x86 ves 3,118 114x84 liq 3,156 114x46
+P5 2 name 4,119 2 "OPENCODE GO"
+P5 2 hero 4,135 4 "55%"
+P5 2 under 4,161 49
+P5 2 note 4,163 2 "STALE"
+P5 2 tag none
+P5 2 tick 143 127
+P5 2 caps 1
+P5 2 cap0 15,190 73x6 fw 7 code 4,185 "D" pct 91,185 "10%"
+P5 3 cell 121,117 116x86 ves 122,118 114x84 liq none
+P5 3 name 123,119 2 "CURSOR"
+P5 3 hero 123,135 4 "WAITING"
+P5 3 under none
+P5 3 note none
+P5 3 tag none
+P5 3 tick -1 -1
+P5 3 caps 0
+P5 4 cell 2,206 116x86 ves 3,207 114x84 liq 3,207 114x84
+P5 4 name 4,208 2 "GEMINI"
+P5 4 hero 4,224 4 "100%"
+P5 4 under 4,250 63
+P5 4 note 4,252 2 "RST 5D"
+P5 4 tag 60,208 2 "TRACKED"
+P5 4 tick 232 216
+P5 4 caps 0
+P6 0 cell 2,28 116x86 ves 3,29 114x84 liq 3,52 114x61
+P6 0 name 4,30 2 "CLAUDE"
+P6 0 hero 4,46 4 "73%"
+P6 0 under 4,72 49
+P6 0 note none
+P6 0 tag none
+P6 0 tick 46 34
+P6 0 caps 2
+P6 0 cap0 17,83 71x6 fw 27 code 4,78 "W" pct 91,78 "40%"
+P6 0 cap1 17,101 71x6 fw 8 code 4,96 "M" pct 91,96 "12%"
+P6 1 cell 121,28 116x86 ves 122,29 114x84 liq 122,29 114x84
+P6 1 name 123,30 2 "ANTIGRAVITY 3P"
+P6 1 hero 123,46 4 "150%"
+P6 1 under 123,72 63
+P6 1 note 123,74 2 "$9.60"
+P6 1 tag none
+P6 1 tick 54 38
+P6 1 caps 0
+P6 2 cell 2,117 116x86 ves 3,118 114x84 liq 3,156 114x46
+P6 2 name 4,119 2 "OPENCODE GO"
+P6 2 hero 4,135 4 "55%"
+P6 2 under 4,161 49
+P6 2 note 4,163 2 "STALE"
+P6 2 tag none
+P6 2 tick 143 127
+P6 2 caps 1
+P6 2 cap0 15,190 73x6 fw 7 code 4,185 "D" pct 91,185 "10%"
+P6 3 cell 121,117 116x86 ves 122,118 114x84 liq none
+P6 3 name 123,119 2 "CURSOR"
+P6 3 hero 123,135 4 "WAITING"
+P6 3 under none
+P6 3 note none
+P6 3 tag none
+P6 3 tick -1 -1
+P6 3 caps 0
+P6 4 cell 2,206 116x86 ves 3,207 114x84 liq 3,207 114x84
+P6 4 name 4,208 2 "GEMINI"
+P6 4 hero 4,224 4 "100%"
+P6 4 under 4,250 63
+P6 4 note 4,252 2 "RST 5D"
+P6 4 tag 60,208 2 "TRACKED"
+P6 4 tick 232 216
+P6 4 caps 0
+P6 5 cell 121,206 116x86 ves 122,207 114x84 liq none
+P6 5 name 123,208 2 "KIRO"
+P6 5 hero 123,224 4 "idle"
+P6 5 under none
+P6 5 note none
+P6 5 tag none
+P6 5 tick -1 -1
+P6 5 caps 2
+P6 5 cap0 142,261 68x6 fw 0 code 123,256 "5H" pct 213,256 "idle"
+P6 5 cap1 136,279 74x6 fw 0 code 123,274 "W" pct 213,274 "idle"
+P7 0 cell 2,28 116x63 ves 3,29 114x61 liq 3,46 114x44
+P7 0 name 4,30 2 "CLAUDE"
+P7 0 hero 4,46 4 "73%"
+P7 0 under 4,72 49
+P7 0 note none
+P7 0 tag none
+P7 0 tick -1 -1
+P7 0 caps 2
+P7 0 cap0 4,75 112x6 fw 44 code none pct none
+P7 0 cap1 4,83 112x6 fw 13 code none pct none
+P7 1 cell 121,28 116x63 ves 122,29 114x61 liq 122,29 114x61
+P7 1 name 123,30 2 "ANTIGRAVITY 3P"
+P7 1 hero 123,46 4 "150%"
+P7 1 under 123,72 63
+P7 1 note none
+P7 1 tag none
+P7 1 tick -1 -1
+P7 1 caps 0
+P7 2 cell 2,94 116x63 ves 3,95 114x61 liq 3,123 114x33
+P7 2 name 4,96 2 "OPENCODE GO"
+P7 2 hero 4,112 4 "55%"
+P7 2 under 4,138 49
+P7 2 note none
+P7 2 tag none
+P7 2 tick -1 -1
+P7 2 caps 1
+P7 2 cap0 4,149 112x6 fw 11 code none pct none
+P7 3 cell 121,94 116x63 ves 122,95 114x61 liq none
+P7 3 name 123,96 2 "CURSOR"
+P7 3 hero 123,112 4 "WAITING"
+P7 3 under none
+P7 3 note none
+P7 3 tag none
+P7 3 tick -1 -1
+P7 3 caps 0
+P7 4 cell 2,160 116x63 ves 3,161 114x61 liq 3,161 114x61
+P7 4 name 4,162 2 "GEMINI"
+P7 4 hero 4,178 4 "100%"
+P7 4 under 4,204 63
+P7 4 note none
+P7 4 tag 60,162 2 "TRACKED"
+P7 4 tick -1 -1
+P7 4 caps 0
+P7 5 cell 121,160 116x63 ves 122,161 114x61 liq none
+P7 5 name 123,162 2 "KIRO"
+P7 5 hero 123,178 4 "idle"
+P7 5 under none
+P7 5 note none
+P7 5 tag none
+P7 5 tick -1 -1
+P7 5 caps 2
+P7 5 cap0 123,207 112x6 fw 0 code none pct none
+P7 5 cap1 123,215 112x6 fw 0 code none pct none
+P7 6 cell 2,226 116x63 ves 3,227 114x61 liq none
+P7 6 name 4,228 2 "OPENAI"
+P7 6 hero 4,244 4 "0%"
+P7 6 under 4,270 35
+P7 6 note none
+P7 6 tag none
+P7 6 tick -1 -1
+P7 6 caps 0
+P8 0 cell 2,28 116x63 ves 3,29 114x61 liq 3,46 114x44
+P8 0 name 4,30 2 "CLAUDE"
+P8 0 hero 4,46 4 "73%"
+P8 0 under 4,72 49
+P8 0 note none
+P8 0 tag none
+P8 0 tick -1 -1
+P8 0 caps 2
+P8 0 cap0 4,75 112x6 fw 44 code none pct none
+P8 0 cap1 4,83 112x6 fw 13 code none pct none
+P8 1 cell 121,28 116x63 ves 122,29 114x61 liq 122,29 114x61
+P8 1 name 123,30 2 "ANTIGRAVITY 3P"
+P8 1 hero 123,46 4 "150%"
+P8 1 under 123,72 63
+P8 1 note none
+P8 1 tag none
+P8 1 tick -1 -1
+P8 1 caps 0
+P8 2 cell 2,94 116x63 ves 3,95 114x61 liq 3,123 114x33
+P8 2 name 4,96 2 "OPENCODE GO"
+P8 2 hero 4,112 4 "55%"
+P8 2 under 4,138 49
+P8 2 note none
+P8 2 tag none
+P8 2 tick -1 -1
+P8 2 caps 1
+P8 2 cap0 4,149 112x6 fw 11 code none pct none
+P8 3 cell 121,94 116x63 ves 122,95 114x61 liq none
+P8 3 name 123,96 2 "CURSOR"
+P8 3 hero 123,112 4 "WAITING"
+P8 3 under none
+P8 3 note none
+P8 3 tag none
+P8 3 tick -1 -1
+P8 3 caps 0
+P8 4 cell 2,160 116x63 ves 3,161 114x61 liq 3,161 114x61
+P8 4 name 4,162 2 "GEMINI"
+P8 4 hero 4,178 4 "100%"
+P8 4 under 4,204 63
+P8 4 note none
+P8 4 tag 60,162 2 "TRACKED"
+P8 4 tick -1 -1
+P8 4 caps 0
+P8 5 cell 121,160 116x63 ves 122,161 114x61 liq none
+P8 5 name 123,162 2 "KIRO"
+P8 5 hero 123,178 4 "idle"
+P8 5 under none
+P8 5 note none
+P8 5 tag none
+P8 5 tick -1 -1
+P8 5 caps 2
+P8 5 cap0 123,207 112x6 fw 0 code none pct none
+P8 5 cap1 123,215 112x6 fw 0 code none pct none
+P8 6 cell 2,226 116x63 ves 3,227 114x61 liq none
+P8 6 name 4,228 2 "OPENAI"
+P8 6 hero 4,244 4 "0%"
+P8 6 under 4,270 35
+P8 6 note none
+P8 6 tag none
+P8 6 tick -1 -1
+P8 6 caps 0
+P8 7 cell 121,226 116x63 ves 122,227 114x61 liq 122,235 114x53
+P8 7 name 123,228 2 "GROK"
+P8 7 hero 123,244 4 "88%"
+P8 7 under 123,270 49
+P8 7 note none
+P8 7 tag none
+P8 7 tick -1 -1
+P8 7 caps 2
+P8 7 cap0 123,273 112x6 fw 22 code none pct none
+P8 7 cap1 123,281 112x6 fw 0 code none pct none
+L1 0 cell 2,28 316x184 ves 3,29 314x182 liq 3,79 314x132
+L1 0 name 4,30 2 "CLAUDE"
+L1 0 hero 4,46 4 "73%"
+L1 0 under 4,72 49
+L1 0 note 4,74 2 "RST 2H"
+L1 0 tag none
+L1 0 tick 66 39
+L1 0 caps 2
+L1 0 cap0 17,181 271x6 fw 107 code 4,176 "W" pct 291,176 "40%"
+L1 0 cap1 17,199 271x6 fw 32 code 4,194 "M" pct 291,194 "12%"
+L2 0 cell 2,28 156x184 ves 3,29 154x182 liq 3,79 154x132
+L2 0 name 4,30 2 "CLAUDE"
+L2 0 hero 4,46 4 "73%"
+L2 0 under 4,72 49
+L2 0 note 4,74 2 "RST 2H"
+L2 0 tag none
+L2 0 tick 66 39
+L2 0 caps 2
+L2 0 cap0 17,181 111x6 fw 43 code 4,176 "W" pct 131,176 "40%"
+L2 0 cap1 17,199 111x6 fw 13 code 4,194 "M" pct 131,194 "12%"
+L2 1 cell 161,28 156x184 ves 162,29 154x182 liq 162,29 154x182
+L2 1 name 163,30 2 "ANTIGRAVITY 3P"
+L2 1 hero 163,46 4 "150%"
+L2 1 under 163,72 63
+L2 1 note 163,74 2 "$9.60"
+L2 1 tag none
+L2 1 tick 84 48
+L2 1 caps 0
+L3 0 cell 2,28 156x90 ves 3,29 154x88 liq 3,53 154x64
+L3 0 name 4,30 2 "CLAUDE"
+L3 0 hero 4,46 4 "73%"
+L3 0 under 4,72 49
+L3 0 note none
+L3 0 tag none
+L3 0 tick 47 34
+L3 0 caps 2
+L3 0 cap0 17,87 111x6 fw 43 code 4,82 "W" pct 131,82 "40%"
+L3 0 cap1 17,105 111x6 fw 13 code 4,100 "M" pct 131,100 "12%"
+L3 1 cell 161,28 156x90 ves 162,29 154x88 liq 162,29 154x88
+L3 1 name 163,30 2 "ANTIGRAVITY 3P"
+L3 1 hero 163,46 4 "150%"
+L3 1 under 163,72 63
+L3 1 note 163,74 2 "$9.60"
+L3 1 tag none
+L3 1 tick 56 38
+L3 1 caps 0
+L3 2 cell 2,121 156x90 ves 3,122 154x88 liq 3,162 154x48
+L3 2 name 4,123 2 "OPENCODE GO"
+L3 2 hero 4,139 4 "55%"
+L3 2 under 4,165 49
+L3 2 note 4,167 2 "RST 45M"
+L3 2 tag 117,123 2 "STALE"
+L3 2 tick 149 131
+L3 2 caps 1
+L3 2 cap0 15,198 113x6 fw 11 code 4,193 "D" pct 131,193 "10%"
+L4 0 cell 2,28 156x90 ves 3,29 154x88 liq 3,53 154x64
+L4 0 name 4,30 2 "CLAUDE"
+L4 0 hero 4,46 4 "73%"
+L4 0 under 4,72 49
+L4 0 note none
+L4 0 tag none
+L4 0 tick 47 34
+L4 0 caps 2
+L4 0 cap0 17,87 111x6 fw 43 code 4,82 "W" pct 131,82 "40%"
+L4 0 cap1 17,105 111x6 fw 13 code 4,100 "M" pct 131,100 "12%"
+L4 1 cell 161,28 156x90 ves 162,29 154x88 liq 162,29 154x88
+L4 1 name 163,30 2 "ANTIGRAVITY 3P"
+L4 1 hero 163,46 4 "150%"
+L4 1 under 163,72 63
+L4 1 note 163,74 2 "$9.60"
+L4 1 tag none
+L4 1 tick 56 38
+L4 1 caps 0
+L4 2 cell 2,121 156x90 ves 3,122 154x88 liq 3,162 154x48
+L4 2 name 4,123 2 "OPENCODE GO"
+L4 2 hero 4,139 4 "55%"
+L4 2 under 4,165 49
+L4 2 note 4,167 2 "RST 45M"
+L4 2 tag 117,123 2 "STALE"
+L4 2 tick 149 131
+L4 2 caps 1
+L4 2 cap0 15,198 113x6 fw 11 code 4,193 "D" pct 131,193 "10%"
+L4 3 cell 161,121 156x90 ves 162,122 154x88 liq none
+L4 3 name 163,123 2 "CURSOR"
+L4 3 hero 163,139 4 "WAITING"
+L4 3 under none
+L4 3 note none
+L4 3 tag none
+L4 3 tick -1 -1
+L4 3 caps 0
+L5 0 cell 2,28 103x90 ves 3,29 101x88 liq 3,53 101x64
+L5 0 name 4,30 2 "CLAUDE"
+L5 0 hero 4,46 4 "73%"
+L5 0 under 4,72 49
+L5 0 note none
+L5 0 tag none
+L5 0 tick 47 34
+L5 0 caps 2
+L5 0 cap0 17,87 58x6 fw 22 code 4,82 "W" pct 78,82 "40%"
+L5 0 cap1 17,105 58x6 fw 6 code 4,100 "M" pct 78,100 "12%"
+L5 1 cell 108,28 103x90 ves 109,29 101x88 liq 109,29 101x88
+L5 1 name 110,30 2 "ANTIGRAVITY 3."
+L5 1 hero 110,46 4 "150%"
+L5 1 under 110,72 63
+L5 1 note 110,74 2 "$9.60"
+L5 1 tag none
+L5 1 tick 56 38
+L5 1 caps 0
+L5 2 cell 214,28 103x90 ves 215,29 101x88 liq 215,69 101x48
+L5 2 name 216,30 2 "OPENCODE GO"
+L5 2 hero 216,46 4 "55%"
+L5 2 under 216,72 49
+L5 2 note 216,74 2 "STALE"
+L5 2 tag none
+L5 2 tick 56 38
+L5 2 caps 1
+L5 2 cap0 227,105 60x6 fw 5 code 216,100 "D" pct 290,100 "10%"
+L5 3 cell 2,121 103x90 ves 3,122 101x88 liq none
+L5 3 name 4,123 2 "CURSOR"
+L5 3 hero 4,139 2 "WAITING"
+L5 3 under none
+L5 3 note none
+L5 3 tag none
+L5 3 tick -1 -1
+L5 3 caps 0
+L5 4 cell 108,121 103x90 ves 109,122 101x88 liq 109,122 101x88
+L5 4 name 110,123 2 "GEMINI"
+L5 4 hero 110,139 4 "100%"
+L5 4 under 110,165 63
+L5 4 note 110,167 2 "TRACKED"
+L5 4 tag none
+L5 4 tick 149 131
+L5 4 caps 0
+L6 0 cell 2,28 103x90 ves 3,29 101x88 liq 3,53 101x64
+L6 0 name 4,30 2 "CLAUDE"
+L6 0 hero 4,46 4 "73%"
+L6 0 under 4,72 49
+L6 0 note none
+L6 0 tag none
+L6 0 tick 47 34
+L6 0 caps 2
+L6 0 cap0 17,87 58x6 fw 22 code 4,82 "W" pct 78,82 "40%"
+L6 0 cap1 17,105 58x6 fw 6 code 4,100 "M" pct 78,100 "12%"
+L6 1 cell 108,28 103x90 ves 109,29 101x88 liq 109,29 101x88
+L6 1 name 110,30 2 "ANTIGRAVITY 3."
+L6 1 hero 110,46 4 "150%"
+L6 1 under 110,72 63
+L6 1 note 110,74 2 "$9.60"
+L6 1 tag none
+L6 1 tick 56 38
+L6 1 caps 0
+L6 2 cell 214,28 103x90 ves 215,29 101x88 liq 215,69 101x48
+L6 2 name 216,30 2 "OPENCODE GO"
+L6 2 hero 216,46 4 "55%"
+L6 2 under 216,72 49
+L6 2 note 216,74 2 "STALE"
+L6 2 tag none
+L6 2 tick 56 38
+L6 2 caps 1
+L6 2 cap0 227,105 60x6 fw 5 code 216,100 "D" pct 290,100 "10%"
+L6 3 cell 2,121 103x90 ves 3,122 101x88 liq none
+L6 3 name 4,123 2 "CURSOR"
+L6 3 hero 4,139 2 "WAITING"
+L6 3 under none
+L6 3 note none
+L6 3 tag none
+L6 3 tick -1 -1
+L6 3 caps 0
+L6 4 cell 108,121 103x90 ves 109,122 101x88 liq 109,122 101x88
+L6 4 name 110,123 2 "GEMINI"
+L6 4 hero 110,139 4 "100%"
+L6 4 under 110,165 63
+L6 4 note 110,167 2 "TRACKED"
+L6 4 tag none
+L6 4 tick 149 131
+L6 4 caps 0
+L6 5 cell 214,121 103x90 ves 215,122 101x88 liq none
+L6 5 name 216,123 2 "KIRO"
+L6 5 hero 216,139 4 "idle"
+L6 5 under none
+L6 5 note none
+L6 5 tag none
+L6 5 tick -1 -1
+L6 5 caps 2
+L6 5 cap0 235,180 55x6 fw 0 code 216,175 "5H" pct 293,175 "idle"
+L6 5 cap1 229,198 61x6 fw 0 code 216,193 "W" pct 293,193 "idle"
+L7 0 cell 2,28 76x90 ves 3,29 74x88 liq 3,53 74x64
+L7 0 name 4,30 2 "CLAUDE"
+L7 0 hero 4,46 4 "73%"
+L7 0 under 4,72 49
+L7 0 note none
+L7 0 tag none
+L7 0 tick 47 34
+L7 0 caps 2
+L7 0 cap0 17,87 31x6 fw 11 code 4,82 "W" pct 51,82 "40%"
+L7 0 cap1 17,105 31x6 fw 3 code 4,100 "M" pct 51,100 "12%"
+L7 1 cell 81,28 76x90 ves 82,29 74x88 liq 82,29 74x88
+L7 1 name 83,30 2 "ANTIGRAVI."
+L7 1 hero 83,46 4 "150%"
+L7 1 under 83,72 63
+L7 1 note 83,74 2 "$9.60"
+L7 1 tag none
+L7 1 tick 56 38
+L7 1 caps 0
+L7 2 cell 160,28 76x90 ves 161,29 74x88 liq 161,69 74x48
+L7 2 name 162,30 2 "OPENCODE."
+L7 2 hero 162,46 4 "55%"
+L7 2 under 162,72 49
+L7 2 note 162,74 2 "STALE"
+L7 2 tag none
+L7 2 tick 56 38
+L7 2 caps 1
+L7 2 cap0 173,105 33x6 fw 3 code 162,100 "D" pct 209,100 "10%"
+L7 3 cell 239,28 76x90 ves 240,29 74x88 liq none
+L7 3 name 241,30 2 "CURSOR"
+L7 3 hero 241,46 2 "WAITING"
+L7 3 under none
+L7 3 note none
+L7 3 tag none
+L7 3 tick -1 -1
+L7 3 caps 0
+L7 4 cell 2,121 76x90 ves 3,122 74x88 liq 3,122 74x88
+L7 4 name 4,123 2 "GEMINI"
+L7 4 hero 4,139 4 "100%"
+L7 4 under 4,165 63
+L7 4 note 4,167 2 "TRACKED"
+L7 4 tag none
+L7 4 tick 149 131
+L7 4 caps 0
+L7 5 cell 81,121 76x90 ves 82,122 74x88 liq none
+L7 5 name 83,123 2 "KIRO"
+L7 5 hero 83,139 4 "idle"
+L7 5 under none
+L7 5 note none
+L7 5 tag none
+L7 5 tick -1 -1
+L7 5 caps 2
+L7 5 cap0 102,180 28x6 fw 0 code 83,175 "5H" pct 133,175 "idle"
+L7 5 cap1 96,198 34x6 fw 0 code 83,193 "W" pct 133,193 "idle"
+L7 6 cell 160,121 76x90 ves 161,122 74x88 liq none
+L7 6 name 162,123 2 "OPENAI"
+L7 6 hero 162,139 4 "0%"
+L7 6 under 162,165 35
+L7 6 note 162,167 2 "RST 15M"
+L7 6 tag none
+L7 6 tick 149 131
+L7 6 caps 0
+L8 0 cell 2,28 76x90 ves 3,29 74x88 liq 3,53 74x64
+L8 0 name 4,30 2 "CLAUDE"
+L8 0 hero 4,46 4 "73%"
+L8 0 under 4,72 49
+L8 0 note none
+L8 0 tag none
+L8 0 tick 47 34
+L8 0 caps 2
+L8 0 cap0 17,87 31x6 fw 11 code 4,82 "W" pct 51,82 "40%"
+L8 0 cap1 17,105 31x6 fw 3 code 4,100 "M" pct 51,100 "12%"
+L8 1 cell 81,28 76x90 ves 82,29 74x88 liq 82,29 74x88
+L8 1 name 83,30 2 "ANTIGRAVI."
+L8 1 hero 83,46 4 "150%"
+L8 1 under 83,72 63
+L8 1 note 83,74 2 "$9.60"
+L8 1 tag none
+L8 1 tick 56 38
+L8 1 caps 0
+L8 2 cell 160,28 76x90 ves 161,29 74x88 liq 161,69 74x48
+L8 2 name 162,30 2 "OPENCODE."
+L8 2 hero 162,46 4 "55%"
+L8 2 under 162,72 49
+L8 2 note 162,74 2 "STALE"
+L8 2 tag none
+L8 2 tick 56 38
+L8 2 caps 1
+L8 2 cap0 173,105 33x6 fw 3 code 162,100 "D" pct 209,100 "10%"
+L8 3 cell 239,28 76x90 ves 240,29 74x88 liq none
+L8 3 name 241,30 2 "CURSOR"
+L8 3 hero 241,46 2 "WAITING"
+L8 3 under none
+L8 3 note none
+L8 3 tag none
+L8 3 tick -1 -1
+L8 3 caps 0
+L8 4 cell 2,121 76x90 ves 3,122 74x88 liq 3,122 74x88
+L8 4 name 4,123 2 "GEMINI"
+L8 4 hero 4,139 4 "100%"
+L8 4 under 4,165 63
+L8 4 note 4,167 2 "TRACKED"
+L8 4 tag none
+L8 4 tick 149 131
+L8 4 caps 0
+L8 5 cell 81,121 76x90 ves 82,122 74x88 liq none
+L8 5 name 83,123 2 "KIRO"
+L8 5 hero 83,139 4 "idle"
+L8 5 under none
+L8 5 note none
+L8 5 tag none
+L8 5 tick -1 -1
+L8 5 caps 2
+L8 5 cap0 102,180 28x6 fw 0 code 83,175 "5H" pct 133,175 "idle"
+L8 5 cap1 96,198 34x6 fw 0 code 83,193 "W" pct 133,193 "idle"
+L8 6 cell 160,121 76x90 ves 161,122 74x88 liq none
+L8 6 name 162,123 2 "OPENAI"
+L8 6 hero 162,139 4 "0%"
+L8 6 under 162,165 35
+L8 6 note 162,167 2 "RST 15M"
+L8 6 tag none
+L8 6 tick 149 131
+L8 6 caps 0
+L8 7 cell 239,121 76x90 ves 240,122 74x88 liq 240,133 74x77
+L8 7 name 241,123 2 "GROK"
+L8 7 hero 241,139 4 "88%"
+L8 7 under 241,165 49
+L8 7 note none
+L8 7 tag none
+L8 7 tick 149 131
+L8 7 caps 2
+L8 7 cap0 254,180 31x6 fw 5 code 241,175 "M" pct 288,175 "20%"
+L8 7 cap1 260,198 28x6 fw 0 code 241,193 "5H" pct 291,193 "idle"

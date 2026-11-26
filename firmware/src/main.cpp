@@ -7,6 +7,7 @@
 #include "cyd_roster.h"  // §3 roster layout A: rows, slots and strings (golden table shared with the phone)
 #include "cyd_band.h"    // §4 band buffer: strips, groups and the region-vs-box skips, host-tested
 #include "cyd_raster.h"  // §4 the dial's arc and wedge raster (TFT_eSPI 2.5.43 port), in panel coordinates
+#include "cyd_face.h"    // display faces: the roster page as Signal Plan, Drawer Meters, Filament Bay or Flood
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
 #include <WiFi.h>
@@ -37,7 +38,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.5.4"
+#define FW_VERSION "0.6.0"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -582,6 +583,8 @@ bool longFired = false;
 // Server-pushed flags (part of the frame signature, so flips force a repaint).
 bool quietHours = false;  // payload dim=1: backlight off, repaints paused
 bool demoMode = false;    // payload demo=1: server is feeding sample data
+uint8_t g_face = CYD_FACE_CLASSIC;  // payload fc: the roster page's face (cyd_face.h); classic is layout A
+bool faceOn() { return g_face != CYD_FACE_CLASSIC; }
 bool wakeActive = false;  // BOOT or a tap during quiet hours lights the panel for CYD_WAKE_MS
 uint32_t wakeStartMs = 0;
 
@@ -1386,7 +1389,85 @@ void drawRosterA(D &dev) {
   }
 }
 
-// The roster: every feed on one page (the server's sort puts the subscription tier first), layout A.
+// ---- Display faces (cyd_face.h) -------------------------------------------------
+// A face draws the roster page's box from these views of feeds[] at the payload's values: no tween on a face
+// page (retargetAll snaps it and pageEnterRender does not charge it), so markSig has no bars to track and
+// faceSig() carries everything the face draws into frameSig and labelSig.
+int faceFeeds(CydFaceFeed *out) {
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  for (int i = 0; i < n; i++) {
+    const FeedData &f = feeds[i];
+    CydFaceFeed &x = out[i];
+    x.name = f.name;
+    x.state = feedState(f);
+    x.nW = f.nWins < 3 ? f.nWins : 3;
+    x.wa = f.wa;
+    x.ca = f.ca;
+    x.pd = f.worstDisp;
+    x.eta = f.eta;
+    x.dial = (int8_t)dialIndex(f);
+    for (int k = 0; k < 3; k++) {
+      const bool has = k < x.nW;
+      x.w[k].k = has ? f.w[k].k : "";
+      x.w[k].pct = has ? f.w[k].pct : 0;
+      x.w[k].lv = has ? f.w[k].lv : 0;
+      x.w[k].resetMin = has ? f.w[k].resetMin : -1;
+      x.w[k].disp = has ? f.w[k].disp : "";
+      x.w[k].idle = has && f.w[k].idle;
+    }
+  }
+  return n;
+}
+CydFaceInk faceInk() {
+  return CydFaceInk{COL_BG, COL_PANEL, COL_LINE, COL_DIM, COL_TEXT, COL_GREEN, COL_BLUE, COL_WARN, COL_CRIT,
+                    COL_UNLIT, linkUp};
+}
+// Every input a face reads: the face, the panel size, the link, and per feed its name, state, thresholds,
+// dollar text, ETA and each window. A reset is hashed as the text the face can print: the short duration
+// (cydDurShort), so a minute that leaves it alone repaints nothing, or for Drawer Meters, which prints the full
+// one ("4H 59M") where it fits, cydDurFull (strictly finer, so it covers its short fallback too).
+uint32_t faceSig(uint32_t h) {
+  const bool fullDur = g_face == CYD_FACE_DRAWER_METERS;
+  const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
+  const int32_t page[5] = {g_face, scrW, scrH, linkUp, n};
+  h = cydFnv(h, page, sizeof(page));
+  char dur[16];
+  for (int i = 0; i < n; i++) {
+    const FeedData &f = feeds[i];
+    const int32_t fv[5] = {feedState(f), f.nWins, f.wa, f.ca, dialIndex(f)};
+    h = cydFnv(h, fv, sizeof(fv));
+    h = cydFnvStr(h, f.id);
+    h = cydFnvStr(h, f.name);
+    h = cydFnvStr(h, f.worstDisp);
+    h = cydFnvStr(h, f.eta);
+    for (int k = 0; k < f.nWins && k < 3; k++) {
+      const WinData &w = f.w[k];
+      const int32_t wv[3] = {w.pct, w.lv, w.idle};
+      h = cydFnv(h, wv, sizeof(wv));
+      h = cydFnvStr(h, w.k);
+      h = cydFnvStr(h, w.disp);
+      if (w.resetMin < 0) dur[0] = 0;
+      else if (fullDur) cydDurFull(dur, sizeof(dur), w.resetMin);
+      else cydDurShort(dur, sizeof(dur), w.resetMin);
+      h = cydFnvStr(h, dur);
+    }
+  }
+  return h;
+}
+// A face records nothing the signatures read (no bars, digit boxes or dial ink; faceSig reads feeds[]), so the
+// geometry-only measure pass (an empty clip) skips it. The direct-to-panel fallback (no band) always draws.
+template <typename D>
+bool faceDevLive(D &) { return true; }
+bool faceDevLive(BandDev &dev) { return dev.live; }
+template <typename D>
+void drawFaceRoster(D &dev) {
+  if (!faceDevLive(dev)) return;
+  static CydFaceFeed in[MAX_FEEDS];  // 8 x ~96 B off the loop task's stack (as drawRosterA's raRows)
+  const int n = faceFeeds(in);
+  cydFaceDraw(g_face, dev, cydFaceBox(scrW, scrH), in, n, faceInk());
+}
+
+// The roster: every feed on one page (the server's sort puts the subscription tier first), layout A or a face.
 template <typename D>
 void drawRosterScreen(D &dev) {
   dev.fillScreen(COL_BG);
@@ -1401,6 +1482,8 @@ void drawRosterScreen(D &dev) {
     dev.setTextColor(COL_DIM, COL_BG);
     dev.drawString("Open /config on your server", scrW / 2, mid + 10, 2);
     dev.drawString("Add a feed or turn on demo mode", scrW / 2, mid + 30, 2);
+  } else if (faceOn()) {
+    drawFaceRoster(dev);
   } else {
     drawRosterA(dev);
   }
@@ -1783,6 +1866,7 @@ uint32_t frameSig() {
   if (ap == -2) return h;
   if (ap >= 0) return cydFnvStr(h, feeds[ap].id);
   if (feedCount <= 0) return h;
+  if (faceOn()) return faceSig(h);  // a face page has no tween: any drawn input is a full render
   const CydRaPage &p = rosterLayout();
   const int32_t pm[2] = {p.font, p.mode};
   h = cydFnv(h, pm, sizeof(pm));
@@ -1827,6 +1911,7 @@ uint32_t labelSig() {
   const auto measure2 = [](const char *s) { return (int)tft.textWidth(s, 2); };
   if (ap == -1) {
     if (feedCount <= 0) return h;
+    if (faceOn()) return faceSig(h);
     const CydRaPage &p = rosterLayout();
     const int32_t pm[3] = {p.font, p.mode, p.transparent};
     h = cydFnv(h, pm, sizeof(pm));
@@ -2091,7 +2176,8 @@ void retargetAll(uint32_t now, bool relink, bool snap, uint32_t startAtMs) {
   CydTrack old[MAX_FEEDS];
   memcpy(old, tracks, sizeof(old));
   for (int i = 0; i < MAX_FEEDS; i++) chargeKind[i] = CHARGE_NONE;  // slots may move: a charge never carries over
-  const bool pageSnap = animPage() == -1 ? CYD_SNAP_ROSTER : CYD_SNAP_DIAL;
+  // A face roster draws the payload's values, so its tracks snap (an up-crossing still blinks the LED).
+  const bool pageSnap = animPage() == -1 ? (CYD_SNAP_ROSTER || faceOn()) : CYD_SNAP_DIAL;
   const bool snapIt = relink || snap || pageSnap;
   for (int i = 0; i < MAX_FEEDS; i++) {
     const WinData *dw = i < feedCount ? dialWin(feeds[i]) : nullptr;
@@ -2155,7 +2241,7 @@ bool pageEnterRender(uint32_t now) {
       cydEntryChargeOn(page == -1, CYD_ROSTER_CHARGE, CYD_STEP_MS, CYD_SNAP_DIAL, CYD_SNAP_ROSTER)) {
     if (page >= 0) {
       any = animChargeFeed(page, CHARGE_DETAIL, now);
-    } else {
+    } else if (!faceOn()) {  // a face roster enters static
       for (int i = 0; i < feedCount; i++)
         any = animChargeFeed(i, CHARGE_BARS, now + cydChargeRowStart(cydRaChargeRow(i))) || any;
     }
@@ -3170,6 +3256,8 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   // `th` rides in the signature too: a theme change alters it and forces the
   // full repaint below, so the new palette lands on the very next poll.
   applyThemeWire(doc["th"] | "");
+  // `fc` rides in the signature as well, so a face change repaints on the next poll.
+  g_face = cydFaceFromKey(doc["fc"] | "");
   // The backlight follows a changed quiet flag in fetchDevice, after the frame is rendered (fix 4), as
   // startWake does: quiet exit never lights the pre-quiet frame.
   // The server clock and the showreel origin drive timing, not the picture: they leave the signature with
