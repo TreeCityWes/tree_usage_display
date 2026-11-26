@@ -1,7 +1,8 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
-import { resolveTheme, themeWireHex } from "@/lib/theme";
+import { cydFace, DEFAULT_FACE_KEY, findFace } from "@/lib/faces";
+import { screenTheme, themeWireHex } from "@/lib/theme";
 import { WINDOW_KEYS, type AlertLevel, type DeviceFeed, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
 import { clamp } from "@/lib/utils";
 
@@ -464,7 +465,19 @@ export function toDevicePayload(
     o: store.orientation === "landscape" ? 1 : 0,
     dim: isQuietHour(store.quiet, now) ? 1 : 0,
     demo: store.demo ? 1 : 0,
-    th: themeWireHex(resolveTheme(store)),
+    ...screenFields(store),
+  };
+}
+
+/** The face and palettes: `th` for the face the CYD draws, `ph` only when the phone's differs. */
+function screenFields(store: Store): Pick<DevicePayload, "th" | "fc" | "ph"> {
+  const face = findFace(store.face).key;
+  const th = themeWireHex(screenTheme(store, cydFace(face)));
+  const ph = themeWireHex(screenTheme(store, face));
+  return {
+    th,
+    ...(face !== DEFAULT_FACE_KEY ? { fc: face } : {}),
+    ...(ph !== th ? { ph } : {}),
   };
 }
 

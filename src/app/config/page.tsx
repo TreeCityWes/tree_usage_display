@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthGate } from "@/components/auth-gate";
 import { FirmwareUpdater } from "@/components/firmware-updater";
 import { SiteNav } from "@/components/site-nav";
-import { deriveCustomTheme, phosphor, THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
+import { cydFace, DEFAULT_FACE_KEY, FACE_LIST, findFace } from "@/lib/faces";
+import { faceColorways, phosphor, screenTheme, THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
 import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
 
 const TITLE_MAX = 14;
@@ -141,6 +142,8 @@ type ConfigPayload = {
   customBg: string | null;
   customGlow: string | null;
   themeKeys: string[];
+  /** Older servers omit it: classic. */
+  face?: string;
   feeds: ConfigFeed[];
   secretFields: SecretField[];
   secrets: Record<string, SecretStatus>;
@@ -275,6 +278,7 @@ function ConfigForm() {
   const [themeKey, setThemeKey] = useState("phosphor");
   const [customBg, setCustomBg] = useState("#040a12");
   const [customGlow, setCustomGlow] = useState("#36ff9a");
+  const [faceKey, setFaceKey] = useState(DEFAULT_FACE_KEY);
   /** Numeric inputs edit as text so clearing a field mid-type does not send a 0. */
   const [thresholdDrafts, setThresholdDrafts] = useState<Record<string, string>>({});
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
@@ -301,6 +305,7 @@ function ConfigForm() {
     setThemeKey(next.theme ?? "phosphor");
     if (next.customBg) setCustomBg(next.customBg);
     if (next.customGlow) setCustomGlow(next.customGlow);
+    setFaceKey(findFace(next.face).key);
     setThresholdDrafts({});
     setLimitDrafts({});
   }, []);
@@ -394,6 +399,7 @@ function ConfigForm() {
       theme?: string;
       customBg?: string;
       customGlow?: string;
+      face?: string;
     }) => {
       setBusy(true);
       try {
@@ -531,11 +537,34 @@ function ConfigForm() {
     await saveConfig({ theme: "custom", customBg: bg, customGlow: glow });
   };
 
-  /** The palette the LCD preview and the mini swatch render with — updates live while picking. */
-  const activeTheme: ThemeSpec =
-    themeKey === "custom"
-      ? deriveCustomTheme(customBg, customGlow)
-      : THEME_PRESETS.find((preset) => preset.key === themeKey) ?? THEME_PRESETS[0];
+  /**
+   * A new face brings its own first colorway, unless the theme is already one
+   * of its colorways or a classic preset or custom (those suit every face).
+   * Face and theme go in one patch, so the screens never paint a half-switch.
+   */
+  const onFace = async (next: string) => {
+    if (next === faceKey) return;
+    const own = faceColorways(next);
+    const themeSuits =
+      themeKey === "custom" || THEME_PRESETS.some((preset) => preset.key === themeKey) || own.some((c) => c.key === themeKey);
+    const nextTheme = themeSuits ? undefined : (own[0]?.key ?? "phosphor");
+    setFaceKey(next);
+    if (nextTheme) setThemeKey(nextTheme);
+    await flushQueuedSave();
+    const ok = await saveConfig(nextTheme ? { face: next, theme: nextTheme } : { face: next });
+    if (!ok && lastConfig.current) {
+      setFaceKey(findFace(lastConfig.current.face).key);
+      setThemeKey(lastConfig.current.theme ?? "phosphor");
+    }
+  };
+
+  const themeStore = { theme: themeKey, customBg, customGlow };
+  /** The palette the mini swatch renders with — updates live while picking. */
+  const activeTheme: ThemeSpec = screenTheme(themeStore, faceKey);
+  /** What the CYD paints: the face it draws (classic when its firmware lacks this one) decides the palette. */
+  const cydTheme: ThemeSpec = screenTheme(themeStore, cydFace(faceKey));
+  const faceSpec = findFace(faceKey);
+  const ownColorways = faceColorways(faceKey);
 
   const commitPollInterval = async (sec: number) => {
     // Tabbing through the slider fires onKeyUp without changing the value.
@@ -1217,11 +1246,93 @@ function ConfigForm() {
 
           <div className="mt-3 rounded-sm p-3" style={wellStyle}>
             <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
+              DISPLAY FACE
+            </span>
+            <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
+              The look of both screens. The phone draws every face; the CYD draws the ones marked CYD and
+              shows Classic for the rest. Picking a face also picks its first colorway.
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Display face">
+              {FACE_LIST.map((face) => {
+                const active = faceKey === face.key;
+                return (
+                  <button
+                    key={face.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    onClick={() => void onFace(face.key)}
+                    className="rounded-sm px-2 py-2 text-left transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
+                    style={{
+                      background: active ? `${phosphor.glow}18` : "transparent",
+                      border: `1px solid ${active ? phosphor.glow : phosphor.line}`,
+                    }}
+                  >
+                    <span className="flex items-center justify-between gap-2 text-[11px] tracking-[0.12em]" style={{ color: active ? phosphor.glow : phosphor.text }}>
+                      {face.name.toUpperCase()}
+                      <span className="text-[9px] tracking-[0.1em]" style={{ color: phosphor.dim }}>
+                        {face.cyd ? "PHONE + CYD" : "PHONE"}
+                      </span>
+                    </span>
+                    <span className="mt-1 block text-[10px] leading-snug" style={{ color: phosphor.dim }}>
+                      {face.pitch}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-sm p-3" style={wellStyle}>
+            <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
               DISPLAY THEME
             </span>
             <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
               Palette for the device LCD and the web preview. The device repaints on its next poll.
             </p>
+            {ownColorways.length > 0 && (
+              <>
+                <span className="mt-2 block text-[10px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
+                  {faceSpec.name.toUpperCase()} COLORWAYS
+                </span>
+                <div className="mt-1 flex gap-2" role="radiogroup" aria-label={`${faceSpec.name} colorways`}>
+                  {ownColorways.map((preset) => {
+                    const active = themeKey === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={busy}
+                        title={preset.name}
+                        onClick={() => void onTheme(preset.key)}
+                        className="flex-1 rounded-sm px-2 py-2 text-[11px] tracking-[0.12em] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
+                        style={{
+                          background: preset.bg,
+                          border: `1px solid ${active ? preset.glow : phosphor.line}`,
+                          color: preset.inkOnPanel ? preset.panel : preset.text,
+                          boxShadow: active ? `inset 0 0 0 1px ${preset.glow}` : "none",
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mb-1 block h-3 w-full rounded-sm"
+                          style={{
+                            background: `linear-gradient(90deg, ${preset.panel} 25%, ${preset.glow} 25%, ${preset.glow} 50%, ${preset.accent} 50%, ${preset.accent} 75%, ${preset.crit} 75%)`,
+                          }}
+                        />
+                        {preset.name.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="mt-3 block text-[10px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
+                  CLASSIC PALETTES
+                </span>
+              </>
+            )}
             <div
               className="mt-2 flex gap-2"
               role="radiogroup"
@@ -1317,36 +1428,36 @@ function ConfigForm() {
             <div
               className="mt-3 rounded-sm p-3"
               style={{
-                background: activeTheme.bg,
-                border: `1px solid ${activeTheme.line}`,
+                background: cydTheme.bg,
+                border: `1px solid ${cydTheme.line}`,
                 fontFamily: "var(--font-lcd)",
               }}
               aria-hidden="true"
             >
-              <div className="flex items-center justify-between text-[10px]" style={{ color: activeTheme.glow }}>
+              <div className="flex items-center justify-between text-[10px]" style={{ color: cydTheme.glow }}>
                 <span>{(title || "USAGE MONITOR").toUpperCase()}</span>
-                <span style={{ color: activeTheme.text }}>18:52:08</span>
+                <span style={{ color: cydTheme.text }}>18:52:08</span>
               </div>
               <div className="mt-2 flex flex-col gap-1.5">
                 {[
-                  { n: "CLAUDE", p: 82, lv: activeTheme.crit },
-                  { n: "Z.AI", p: 23, lv: activeTheme.glow },
-                  { n: "CURSOR", p: 47, lv: activeTheme.warn },
+                  { n: "CLAUDE", p: 82, lv: cydTheme.crit },
+                  { n: "Z.AI", p: 23, lv: cydTheme.glow },
+                  { n: "CURSOR", p: 47, lv: cydTheme.warn },
                 ].map((row) => (
                   <div key={row.n} className="flex items-center gap-2">
-                    <span className="w-16 text-[9px]" style={{ color: activeTheme.text }}>
+                    <span className="w-16 text-[9px]" style={{ color: cydTheme.text }}>
                       {row.n}
                     </span>
                     <div
                       className="h-2 flex-1 rounded-sm"
-                      style={{ background: activeTheme.panel }}
+                      style={{ background: cydTheme.panel }}
                     >
                       <div
                         className="h-2 rounded-sm"
                         style={{ width: `${row.p}%`, background: row.lv }}
                       />
                     </div>
-                    <span className="w-8 text-right text-[9px]" style={{ color: activeTheme.dim }}>
+                    <span className="w-8 text-right text-[9px]" style={{ color: cydTheme.dim }}>
                       {row.p}%
                     </span>
                   </div>

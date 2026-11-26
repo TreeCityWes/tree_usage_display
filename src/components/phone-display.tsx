@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { FACE_COMPONENTS } from "@/components/faces";
 import { Aura, PhoneFooter, PhoneHeader, QuietLayer, toneColor, useFontsLoaded, type Hairline } from "@/components/phone-chrome";
 import { levelColor, PhoneTile } from "@/components/phone-tile";
 import type { MotionOptions } from "@/components/use-motion";
@@ -379,8 +380,10 @@ export function PhoneDisplay() {
 
   // The theme and the geometry are stable across polls, so a tap or a drift step re-renders no tile. A poll
   // still re-renders them all: its feeds are freshly parsed objects, even when no reading changed.
-  const theme = payload?.th;
+  // The phone's own palette rides on `ph` when it differs from the CYD's `th`.
+  const theme = payload?.ph ?? payload?.th;
   const spec = useMemo(() => themeFromWire(theme), [theme]);
+  const Face = payload?.fc ? FACE_COMPONENTS[payload.fc] : undefined;
   const roster = useMemo(() => (payload?.f ?? []).slice(0, 8), [payload]);
   // The geometry depends only on the box, the viewport, and each feed's window count and state.
   const layoutKey = `${contentSize.w}x${contentSize.h}|${viewport.key}|${roster.map((f) => `${f.w.length}${feedState(f) ?? ""}`).join(",")}`;
@@ -492,6 +495,21 @@ export function PhoneDisplay() {
               </Link>
               , or turn on demo mode there to see the display with sample numbers.
             </CenterNote>
+          ) : Face ? (
+            <div ref={contentRef} className="relative h-full w-full overflow-hidden">
+              {contentSize.w > 0 && contentSize.h > 0 && (
+                <Face
+                  feeds={roster}
+                  spec={spec}
+                  width={contentSize.w}
+                  height={contentSize.h}
+                  offline={offline}
+                  ambient={ambient}
+                  motion={motion}
+                  fontEpoch={fontEpoch}
+                />
+              )}
+            </div>
           ) : (
             // The measured box never scrolls, so a scrollbar cannot shrink it and re-run the layout;
             // the scroller inside it only ever scrolls when tileLayout fell back to its scrolling grid.

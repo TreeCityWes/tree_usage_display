@@ -1,4 +1,5 @@
 import { emptyWindows } from "@/lib/quotas";
+import { isValidFaceKey } from "@/lib/faces";
 import { FEED_COLORS, isValidThemeKey } from "@/lib/theme";
 import type { FeedConfig, Store } from "@/lib/types";
 
@@ -214,12 +215,15 @@ export function migrateStore(store: Store, now = Date.now()): Store {
   const theme =
     typeof store.theme === "string" && isValidThemeKey(store.theme) ? store.theme : undefined;
   const needsTheme = theme !== store.theme;
+  // Same for the face: a key this server does not know falls back to classic.
+  const face = typeof store.face === "string" && isValidFaceKey(store.face) ? store.face : undefined;
+  const needsFace = face !== store.face;
   // A store saved in demo mode before the showreel existed has no origin; give it
   // one so the story starts at step 0 instead of an arbitrary epoch phase.
   const needsOrigin =
     Boolean(store.demo) &&
     !(typeof store.demoOrigin === "number" && Number.isFinite(store.demoOrigin) && store.demoOrigin > 0);
-  if (missing.length === 0 && !feedsMigrated && !needsTitle && !needsTheme && !needsOrigin) return store;
+  if (missing.length === 0 && !feedsMigrated && !needsTitle && !needsTheme && !needsFace && !needsOrigin) return store;
   const nextFeeds = missing.length ? [...feeds, ...missing] : feeds;
 
   const state = { ...store.state };
@@ -232,6 +236,7 @@ export function migrateStore(store: Store, now = Date.now()): Store {
     feeds: nextFeeds,
     state,
     theme,
+    face,
     ...(needsOrigin ? { demoOrigin: now } : {}),
   };
 }

@@ -133,6 +133,8 @@ export type Store = {
   customBg?: string;
   /** Custom-mode glow/accent hex (#rrggbb). Only read when theme === "custom". */
   customGlow?: string;
+  /** Display face: a key from FACE_KEYS (src/lib/faces.ts). Undefined = "classic". */
+  face?: string;
 };
 
 export type WindowSnapshot = {
@@ -265,8 +267,19 @@ export type DevicePayload = {
    * Display theme: nine 6-hex roles (bg panel line dim text glow accent warn crit),
    * space separated, positional per THEME_ROLES. Older firmware ignores it; newer
    * firmware repaints from it. Omitted = firmware keeps its current palette.
+   * It is the palette for the face the CYD draws (screenTheme with cydFace).
    */
   th?: string;
+  /**
+   * Display face key (src/lib/faces.ts). Omitted = "classic". The CYD draws the
+   * faces its firmware has and classic for any other; older firmware ignores it.
+   */
+  fc?: string;
+  /**
+   * The phone's palette, in `th`'s format, sent only when it differs from `th`
+   * (an ink-on-panel colorway on its own face, which the CYD never draws).
+   */
+  ph?: string;
 };
 
 export type CollectorProviderState = "ok" | "skipped" | "error";
