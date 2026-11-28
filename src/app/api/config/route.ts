@@ -12,6 +12,7 @@ import { readStore, writeStore } from "@/lib/store";
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { SECRET_FIELDS, secretStatuses } from "@/lib/secrets";
 import { configuredSources } from "@/lib/collectors/configured";
+import { DEFAULT_FACE_KEY, FACE_KEYS, findFace, isValidFaceKey } from "@/lib/faces";
 import { customFeedColor, isValidThemeKey, THEME_KEYS } from "@/lib/theme";
 import type { FeedConfig, FeedGroup, QuietHours, Store, WindowKey } from "@/lib/types";
 import { clamp } from "@/lib/utils";
@@ -117,6 +118,8 @@ async function configPayload(store: Store) {
     customBg: store.customBg ?? null,
     customGlow: store.customGlow ?? null,
     themeKeys: THEME_KEYS,
+    face: findFace(store.face).key,
+    faceKeys: FACE_KEYS,
     feeds: store.feeds.map(publicFeed),
     secretFields: SECRET_FIELDS,
     secrets: await secretStatuses(),
@@ -151,9 +154,14 @@ export async function PATCH(request: Request) {
     theme?: unknown;
     customBg?: unknown;
     customGlow?: unknown;
+    face?: unknown;
   } | null;
 
   if (!body) return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
+
+  if (body.face !== undefined && (typeof body.face !== "string" || !isValidFaceKey(body.face))) {
+    return NextResponse.json({ error: `face must be one of: ${FACE_KEYS.join(", ")}.` }, { status: 400 });
+  }
 
   const themePatch = parseThemePatch(body);
   if (themePatch === "invalid") {
@@ -248,6 +256,9 @@ export async function PATCH(request: Request) {
         if (themePatch.customBg !== undefined) next.customBg = themePatch.customBg;
         if (themePatch.customGlow !== undefined) next.customGlow = themePatch.customGlow;
       }
+      // Stored only when not classic, so a default store stays as it was.
+      if (body.face === DEFAULT_FACE_KEY) delete next.face;
+      else if (typeof body.face === "string") next.face = body.face;
 
       if (patches.length > 0) {
         const feeds = [...current.feeds];

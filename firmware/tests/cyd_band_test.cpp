@@ -271,7 +271,7 @@ static void memos() {
     const CydDetail d = cydDetail(land != 0);
     for (int i = 0; i < SEG_DIAL_COUNT; i++) {
       const int a0 = segDialStartDeg(i);
-      const uint32_t slot = cydArcBoxSlot(d.cy, d.r, a0, a0 + SEG_DIAL_LIT_DEG);
+      const uint32_t slot = cydArcBoxSlot(d.cx, d.cy, d.r, a0, a0 + SEG_DIAL_LIT_DEG);
       assert(!taken[slot]);
       taken[slot] = true;
     }

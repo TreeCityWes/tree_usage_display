@@ -1,6 +1,8 @@
 "use client";
 
+import { CYD_FACE_PREVIEWS } from "@/components/cyd-faces";
 import { ServerClock } from "@/components/server-clock";
+import { cydFace } from "@/lib/faces";
 import { clamp } from "@/lib/utils";
 import { themeFromWire, unlitColor, type ThemeSpec } from "@/lib/theme";
 import { checkedLabel, DEVICE_FEEDS_MAX, resetDuration } from "@/lib/display";
@@ -388,6 +390,9 @@ export function LcdScreen({
   const screen = ((screenIndex % totalScreens) + totalScreens) % totalScreens;
   const detailFeed = screen >= pageCount ? roster[screen - pageCount] ?? null : null;
 
+  // The roster page's face (payload `fc`): a CYD face draws the roster box; classic draws layout A.
+  const FacePreview = CYD_FACE_PREVIEWS[cydFace(payload?.fc)];
+
   const mode = payload?.demo === 1 ? "DEMO" : autoCycle ? "AUTO" : "MANUAL";
   const modeColor = payload?.demo === 1 ? spec.warn : autoCycle ? spec.glow : spec.dim;
 
@@ -479,6 +484,10 @@ export function LcdScreen({
         </div>
       ) : detailFeed ? (
         <DetailScreen feed={detailFeed} spec={spec} index={screen - pageCount} total={roster.length} landscape={landscape} />
+      ) : FacePreview ? (
+        <div className="absolute inset-0">
+          <FacePreview feeds={roster.slice(0, DEVICE_FEEDS_MAX)} spec={spec} landscape={landscape} offline={false} />
+        </div>
       ) : (
         <RosterPage feeds={roster} spec={spec} landscape={landscape} />
       )}

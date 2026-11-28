@@ -122,9 +122,65 @@ const PRESET_LIST: PresetTheme[] = [
   },
 ] as const;
 
+/**
+ * A colorway drawn for one display face (src/lib/faces.ts). It works with any
+ * face, except an `inkOnPanel` one: its `panel` is a light instrument card and
+ * its `text` dark ink for that card, so on a face that writes text straight on
+ * `bg` it would vanish. Those are swapped for a matched dark variant on the
+ * other faces (see screenTheme), which is also what the CYD paints for them.
+ */
+export type Colorway = ThemeSpec & { face: string; inkOnPanel?: boolean };
+
+/** Nine roles, positional per THEME_ROLES, as the design READMEs list them. */
+function colorway(face: string, slug: string, name: string, hex: string, inkOnPanel = false): Colorway {
+  const parts = hex.split(" ").map((h) => `#${h.toLowerCase()}`);
+  const roles = Object.fromEntries(THEME_ROLES.map((role, i) => [role, parts[i]])) as Record<ThemeRole, string>;
+  return { key: `${face}-${slug}`, name, face, ...roles, ...(inkOnPanel ? { inkOnPanel } : {}) };
+}
+
+// design-council/day10-styles/*/README.md colorway tables, in face order.
+const COLORWAY_LIST: Colorway[] = [
+  colorway("flight-deck", "night", "Night Flight", "122135 E6DEBF 566273 435061 182637 FFFFF0 D14B24 A66A00 B42432", true),
+  colorway("flight-deck", "rescue", "Rescue Orange", "593322 F2CB91 976948 634D39 352824 FFF2D4 126D78 986000 A51F43", true),
+  colorway("assay-bank", "jade", "Ceramic Jade", "193C37 DCE5CE 71877A 455E54 183C35 F7FFE9 147C72 9A6600 B02E39", true),
+  colorway("assay-bank", "cobalt", "Cobalt Enamel", "223454 E3E6EF 7E8FA5 485974 203350 FFFFFF 3356A5 A26308 A92656", true),
+  colorway("quota-tape", "exchange", "Exchange", "101511 19221C 34483A 98AC98 EBF1DB B9E581 74CA94 EAC657 FF8878"),
+  colorway("quota-tape", "after-hours", "After Hours", "1C1821 29222D 50404F BDA5B6 FFF0E3 F6AC78 D6A2DE F5D55E FF747E"),
+  colorway("signal-plan", "cyanotype", "Cyanotype", "102743 153657 395B77 A2C4D1 ECF5DF B7DFED 6CD4DA FFD078 FF9C86"),
+  colorway("signal-plan", "graphite", "Graphite", "201F1B 2C2B25 555444 B6B69C F3F0D6 D7DAA8 ABC6EE F3C569 FF9F9D"),
+  colorway("drawer-meters", "ivory", "Ivory Card", "181008 282018 483420 887048 F0E0B8 F0A020 984018 F07818 E03020"),
+  colorway("drawer-meters", "amber", "Amber Card", "180800 301808 583010 A07840 E8A028 F8D078 801010 F86820 E02018"),
+  colorway("filament-bay", "numitron", "Numitron", "100808 201010 402018 886050 F8E0C0 F86818 F0A040 F0C020 F02818"),
+  colorway("filament-bay", "vfd", "VFD Phosphor", "000808 081810 103028 308070 C0F8E0 20F090 68D8F0 E0C020 F04048"),
+  colorway("halo", "dusk", "Dusk", "100819 210C31 42186B 9C71AD FFDFFF FF28CE 21E7FF FFAE21 FF284A"),
+  colorway("halo", "acid", "Acid", "080C10 101829 29394A 73929C E6FFEF C5FF3A FF2894 FF9A21 FF315A"),
+  colorway("flood", "volt", "Volt", "000000 101419 21313A 84929C F7F7FF 3AFFC5 7BA2FF FFAE21 FF3152"),
+  colorway("flood", "heat", "Heat", "080410 190C19 3A1831 AD829C FFF3F7 FF287B 21E7FF FFAE21 FF4529"),
+  colorway("meridian", "graphite", "Graphite", "14161A 1D2026 3A3F48 8A909A EEF0F2 7FD6C2 C9CED6 FFB14A FF5A4F"),
+  colorway("meridian", "bone", "Bone", "ECE7DC DFD9CC B9B2A3 7B7568 1C1B19 1F6F5C 2B4C7E D9780A C8281E"),
+  colorway("meridian", "navy", "Navy Enamel", "0C1A33 13254A 2E4675 8EA0C4 F3EFE4 8FC7FF E8DCC0 FFB347 FF5D52"),
+  colorway("tessera", "kiln", "Kiln", "17120F 261D17 4A3B30 A8937F F6EADB 7BD1B3 9DB8FF F2A23A F0553F"),
+  colorway("tessera", "riso", "Riso", "F2EAD8 E5DBC3 CBBD9F 7D7460 20242E 2C62D6 7A3FC4 EF8A00 DC2F1F"),
+  colorway("tessera", "harbor", "Harbor", "071A2B 0E2940 24486A 7FA0BD EEF6FC 4FD8E8 FFE28A FF9F2E FF4F64"),
+];
+
+/** The classic presets (the settings page's first row, and what the preset tests sweep). */
 export const THEME_PRESETS = PRESET_LIST;
-export const THEME_KEYS = PRESET_LIST.map((p) => p.key);
+/** Every face's colorways, in face order. */
+export const COLORWAYS: readonly Colorway[] = COLORWAY_LIST;
+/** Every storable theme key except "custom". */
+export const THEME_KEYS = [...PRESET_LIST, ...COLORWAY_LIST].map((p) => p.key);
 export const DEFAULT_THEME_KEY = "phosphor";
+
+/** A preset or colorway by key, or undefined (custom and unknown keys). */
+export function findThemePreset(key: string | undefined): ThemeSpec | Colorway | undefined {
+  return PRESET_LIST.find((p) => p.key === key) ?? COLORWAY_LIST.find((p) => p.key === key);
+}
+
+/** The colorways drawn for one face, in their designer's order. */
+export function faceColorways(face: string): Colorway[] {
+  return COLORWAY_LIST.filter((c) => c.face === face);
+}
 
 function normalizeHex(input: string, fallback: string): string {
   let v = input.trim().replace(/^#/, "");
@@ -191,13 +247,27 @@ export function deriveCustomTheme(bgInput: string, glowInput: string): ThemeSpec
 export function resolveTheme(store: Pick<Store, "theme" | "customBg" | "customGlow">): ThemeSpec {
   const key = store.theme ?? DEFAULT_THEME_KEY;
   if (key !== "custom") {
-    const preset = PRESET_LIST.find((p) => p.key === key);
+    const preset = findThemePreset(key);
     if (preset) return preset;
   }
   if (key === "custom") {
     return deriveCustomTheme(store.customBg ?? phosphor.bg, store.customGlow ?? phosphor.glow);
   }
   return PRESET_LIST[0];
+}
+
+/**
+ * The palette a screen paints when it draws `face`: the stored theme, except an
+ * ink-on-panel colorway away from its own face, which becomes a dark palette
+ * derived from its background and accent. Its warn and crit are inks for the
+ * light card, too dark for a dark screen, so the derived ones stand.
+ */
+export function screenTheme(store: Pick<Store, "theme" | "customBg" | "customGlow">, face: string): ThemeSpec {
+  const spec = resolveTheme(store);
+  const own = COLORWAY_LIST.find((c) => c.key === spec.key);
+  if (!own?.inkOnPanel || own.face === face) return spec;
+  const derived = deriveCustomTheme(own.bg, own.accent);
+  return { ...derived, key: own.key, name: own.name };
 }
 
 /**

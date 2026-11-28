@@ -251,12 +251,16 @@ struct CydArcBoxSlot {
   bool used;
 };
 #define CYD_ARC_BOX_SLOTS 64
-static inline uint32_t cydArcBoxSlot(int cy, int r, int a0, int a1) {
-  return ((uint32_t)a0 * 7u + (uint32_t)a1 * 3u + (uint32_t)r + (uint32_t)cy) & (CYD_ARC_BOX_SLOTS - 1);
+// The dial's segments start 9 degrees apart (9 is odd, so a0 alone spreads them over 30 slots), and 3 cx + cy + r
+// moves the landscape dial's 30 clear of the portrait's: all 60 get slots of their own (cyd_band_test). cx is in
+// it because a face's dials in one row share cy, r and angles and differ only in cx. a1 is compared, not hashed.
+static inline uint32_t cydArcBoxSlot(int cx, int cy, int r, int a0, int a1) {
+  (void)a1;
+  return ((uint32_t)a0 + (uint32_t)cx * 3u + (uint32_t)cy + (uint32_t)r) & (CYD_ARC_BOX_SLOTS - 1);
 }
 static inline CydRect cydArcBoxMemo(int cx, int cy, int r, int ir, int a0, int a1) {
   static CydArcBoxSlot slots[CYD_ARC_BOX_SLOTS];
-  CydArcBoxSlot& s = slots[cydArcBoxSlot(cy, r, a0, a1)];
+  CydArcBoxSlot& s = slots[cydArcBoxSlot(cx, cy, r, a0, a1)];
   if (s.used && s.cx == cx && s.cy == cy && s.r == r && s.ir == ir && s.a0 == a0 && s.a1 == a1) return s.box;
   s = {cx, cy, r, ir, a0, a1, cydArcBox(cx, cy, r, ir, a0, a1), true};
   return s.box;

@@ -9,7 +9,18 @@
 //   # copy the .tar.gz to the phone, then in Termux:
 //   tar xzf usage-monitor-phone.tar.gz && sh usage-monitor/start.sh
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { APP_IMAGE, findForbidden, STANDALONE_KEEP } from "./bundle-scan.mjs";
 import { repoRoot } from "./pio-util.mjs";
@@ -62,6 +73,33 @@ const dropped = readdirSync(standalone).filter((name) => !STANDALONE_KEEP.includ
 if (dropped.length) console.log(`Left out of the bundle (traced, not needed): ${dropped.join(", ")}`);
 // Build leftovers that can carry cached responses or a nested copy of the tree.
 for (const name of ["cache", "standalone"]) rmSync(path.join(appDir, ".next", name), { recursive: true, force: true });
+
+// The tracer misses Next runtimes that the server chunks load by name (Next 16.4: every API route failed with
+// "Cannot find module next/dist/compiled/next-server/app-route-turbo.runtime.prod.js", pages still served).
+// Copy each one the built chunks name from this repo's own next package, so the bundle starts complete.
+const RUNTIME_DIR = ["node_modules", "next", "dist", "compiled", "next-server"];
+const RUNTIME_REF = /next\/dist\/compiled\/next-server\/([\w.-]+\.runtime\.prod\.js)/g;
+function runtimesNamed(dir, found = new Set()) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) runtimesNamed(full, found);
+    else if (entry.name.endsWith(".js")) for (const m of readFileSync(full, "utf8").matchAll(RUNTIME_REF)) found.add(m[1]);
+  }
+  return found;
+}
+const added = [];
+for (const name of runtimesNamed(path.join(appDir, ".next", "server"))) {
+  const dest = path.join(appDir, ...RUNTIME_DIR, name);
+  if (existsSync(dest)) continue;
+  const src = path.join(repoRoot, ...RUNTIME_DIR, name);
+  if (!existsSync(src)) {
+    console.error(`The build loads ${name}, which neither the trace nor node_modules/next has; refusing to pack.`);
+    process.exit(1);
+  }
+  cpSync(src, dest);
+  added.push(name);
+}
+if (added.length) console.log(`Added Next runtimes the trace missed: ${added.join(", ")}`);
 // server.js serves these itself once they sit next to it.
 cpSync(path.join(repoRoot, ".next", "static"), path.join(appDir, ".next", "static"), { recursive: true });
 // public/ by allowlist: the icons, and the app image for the web updater (the factory image is USB-only).
