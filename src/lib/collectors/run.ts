@@ -63,7 +63,12 @@ async function safeRun(entry: (typeof PROVIDERS)[number]): Promise<{
       err instanceof CollectorError
         ? err.message
         : sanitizeError(err instanceof Error ? err.message : "Collector failed");
-    return { status: { id: entry.id, label: entry.label, state: "error", detail }, result: null };
+    const cli = ["claude", "claude-fable", "codex", "grok-sub"].includes(entry.id);
+    const login = cli && err instanceof CollectorError && err.status === 401;
+    return {
+      status: { id: entry.id, label: entry.label, state: "error", detail, ...(login ? { loginRequired: true } : {}) },
+      result: null,
+    };
   }
 }
 
@@ -103,6 +108,9 @@ async function collectAll(): Promise<CollectorStatus> {
     result?.windows && result.feedId ? [{ feedId: result.feedId, windows: result.windows }] : [],
   );
   const okNow = settled.flatMap((item) => (item.status.state === "ok" ? [item.status.id] : []));
+  const loginRequired = settled.flatMap(({ status }) =>
+    "loginRequired" in status && status.loginRequired ? [status.id] : [],
+  );
   const now = Date.now();
 
   const written = await writeStore((store) => {
@@ -116,6 +124,7 @@ async function collectAll(): Promise<CollectorStatus> {
       collectors: {
         firstRunAt: log?.firstRunAt ?? now,
         lastRunAt: now,
+        ...(loginRequired.length ? { loginRequired } : {}),
         okAt: { ...log?.okAt, ...Object.fromEntries(okNow.map((id) => [id, now])) },
       },
     };

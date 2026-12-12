@@ -167,6 +167,7 @@ static bool insideAnyCell(const CydRect& box, const CydFaceGrid& g, const CydRec
   return false;
 }
 
+static void checkNeedleClearance(const FaceTestDev& dev);
 static void runScenario(const Screen& sc, int v, int n, const uint32_t* hex, const char* inkName, bool linkUp) {
   Fx fx[8];
   variantRoster(v, fx);
@@ -180,6 +181,7 @@ static void runScenario(const Screen& sc, int v, int n, const uint32_t* hex, con
   cydFaceDraw(CYD_FACE_DRAWER_METERS, dev, box, feeds, n, ink);
   g_scenarios++;
   const int bad = faceCheck(dev, box, ink, what);
+  if (hex == kPhosphor && linkUp) checkNeedleClearance(dev);
   CHECK(bad == 0, "%s: faceCheck found %d problems", what, bad);
   if (n > 0) {
     const CydFaceGrid g = cydFaceGrid(box, n, DM_GAP);
@@ -220,9 +222,10 @@ static void contentChecks() {
       for (const FacePrim& p : dev.prims) {
         if (p.kind != FP_TEXT) continue;
         if (p.text == "WAITING") waiting = true;
-        if (p.text == "150") over = true;
+        if (p.text == "150%" || p.text == "W 150%" || p.text == "W 150") over = true;
         if (p.text == "idle") idle = true;
-        if (p.text == "0" && p.fg != ink.bg) zero = true;  // a 0 in a digit window (the scale's 0 is inked bg)
+        // Secondary windows can legitimately show 0% on the panel, outside the dark digit window.
+        if ((p.text == "0%" || p.text == "W 0%") && p.bg == ink.bg) zero = true;
       }
       bool seg150 = false;
       for (const FacePrim& p : dev.prims)
@@ -231,6 +234,65 @@ static void contentChecks() {
       if (n >= 2) CHECK(over || seg150, "%s n=%d: the 150 %% can does not print 150", kScreens[s].label, n);
       CHECK(!zero, "%s n=%d: a digit window prints 0 (no fixture lead is 0)", kScreens[s].label, n);
       (void)idle;
+    }
+  }
+}
+
+static bool hasText(const FaceTestDev& dev, const char* text) {
+  for (const FacePrim& p : dev.prims)
+    if (p.kind == FP_TEXT && p.text == text) return true;
+  return false;
+}
+
+// Sample both needles along their full length including the outline. A bounding box
+// alone would falsely flag the numerals tucked underneath the diagonal endpoints.
+static void checkNeedleClearance(const FaceTestDev& dev) {
+  for (const FacePrim& line : dev.prims) {
+    if (line.kind != FP_LINE) continue;
+    for (const FacePrim& label : dev.prims) {
+      if (label.kind != FP_TEXT) continue;
+      const CydRect& b = label.box;
+      const float pad = line.wd / 2;
+      for (int t = 0; t <= 100; t++) {
+        const float x = line.ax + (line.bx - line.ax) * t / 100;
+        const float y = line.ay + (line.by - line.ay) * t / 100;
+        if (x >= b.x - pad && x < b.x + b.w + pad && y >= b.y - pad && y < b.y + b.h + pad) {
+          CHECK(false, "line crosses %s at %.1f, %.1f", label.text.c_str(), x, y);
+          break;
+        }
+      }
+    }
+  }
+}
+
+static void runwayChecks() {
+  for (const Screen& sc : kScreens) {
+    const CydRect box = cydFaceBox(sc.w, sc.h);
+    for (int n : {3, 5, 7}) {
+      CydFaceFeed feeds[7];
+      for (int i = 0; i < n; ++i) feeds[i] = toFeed(kRoster[0]);
+      feeds[0].runwayKey = "5H";
+      feeds[0].name = "ANTIGRAVITY 3P";
+      feeds[0].w[1].pct = 50;
+      feeds[1].login = true;
+      feeds[1].state = CYD_STATE_STALE;
+      for (long minutes : {0L, 25L, 1439L, 43199L}) {
+        feeds[0].runwayMin = minutes;
+        for (bool up : {true, false}) {
+          FaceTestDev dev;
+          const CydFaceInk ink = makeInk(kPhosphor, up);
+          cydFaceDrawerMeters(dev, box, feeds, n, ink);
+          CHECK(faceCheck(dev, box, ink, "runway") == 0, "runway bounds");
+          checkNeedleClearance(dev);
+          const CydFaceGrid grid = cydFaceGrid(box, n, DM_GAP);
+          for (const FacePrim& p : dev.prims)
+            CHECK(insideAnyCell(box, grid, p.box), "runway overflow: %s", p.text.c_str());
+          CHECK(hasText(dev, "LOGIN"), "missing login");
+          CHECK(hasText(dev, "OFFLINE") == !up, "link state");
+          CHECK(hasText(dev, "FULL") == (up && minutes == 0), "full state");
+          CHECK(hasText(dev, "~25M") == (up && minutes == 25), "forecast state");
+        }
+      }
     }
   }
 }
@@ -390,6 +452,7 @@ int main(int argc, char** argv) {
           for (int up = 1; up >= 0; up--)
             runScenario(kScreens[s], v, n, ink ? kBone : kPhosphor, ink ? "meridian-bone" : "phosphor", up != 0);
   contentChecks();
+  runwayChecks();
   printf("scenarios: %d drawn, max primitives at 8 feeds: %d (budget 250)\n", g_scenarios, g_maxPrims8);
   CHECK(g_maxPrims8 <= 250, "%d primitives at 8 feeds exceeds the 250 budget", g_maxPrims8);
   if (svgPath) {

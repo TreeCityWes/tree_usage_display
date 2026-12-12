@@ -123,7 +123,7 @@ export async function collectCodex(): Promise<AdapterResult> {
     };
   }
   if (auth.expiresAt !== null && auth.expiresAt < Date.now()) {
-    return { status: { state: "error", detail: "Codex login expired. Run `codex` once to refresh it." } };
+    return { status: { state: "error", loginRequired: true, detail: "Codex login expired. Run `codex` once to refresh it." } };
   }
 
   let json: unknown;

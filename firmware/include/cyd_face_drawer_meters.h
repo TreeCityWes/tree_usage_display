@@ -22,8 +22,8 @@
 #define DM_CAP_MAX 4
 #define DM_R_MAX 96
 #define DM_R_MIN 20
-#define DM_LABEL_R 25    // the lead code sits in the bowl from this radius
-#define DM_SCALE_R 70    // 0 / 50 / 100 printed on the card from this radius
+#define DM_LABEL_R 25    // lead code beside or inside the readout
+#define DM_SCALE_R 70    // scale endpoints below the sweep
 #define DM_FINE_R 50     // 11 ticks, thicker needle and hub from this radius
 #define DM_ITEM_GAP 8
 #define DM_ITEMS 8
@@ -41,7 +41,7 @@ struct DmCard {
   int16_t cx, cy, r;
   uint8_t lines;
   int16_t capX, capY, capW;
-  uint8_t label;  // the lead window's code in the bowl
+  uint8_t label;  // the lead window's code at the readout
 };
 
 static inline CydRect dmRect(int x, int y, int w, int h) {
@@ -73,6 +73,7 @@ static inline int dmFitDial(const CydRect& p, bool side, DmCard* c) {
     else if (p.h >= 90) kind = DM_WIN_F4;
     else kind = DM_WIN_F2;
     dmWinSize(kind, segH, &ww, &wh);
+    if (kind != DM_WIN_SEG) ww = 68;  // space for a code and a percent on the same line
     if (ww > p.w - 6) ww = p.w - 6;
     const int rH = p.h - 12 - wh;
     const int rW = (p.w / 2 - 3) * 100 / 82;
@@ -165,7 +166,7 @@ static inline DmCard dmCardLayout(const CydRect& cell, int wantLines) {
 }
 
 // ---- Captions -----------------------------------------------------------------------
-#define DM_IT_LEAD 0    // the lead code, when the bowl has no room for it
+#define DM_IT_LEAD 0    // the lead code, when the readout has no room for it
 #define DM_IT_STATE 1   // STALE / TRACKED
 #define DM_IT_WIN 2     // another window: code (accent) and percent or `idle`
 #define DM_IT_RESET 3   // the lead window's reset
@@ -292,7 +293,12 @@ uint8_t dmNameText(const DmCard& c, const char* name, M m, char* out, size_t n, 
   return font;
 }
 
-// The digit window's text and font: the lead percent without `%` (999+ above 999), or the empty dial's word
+// Keep all type outside the needle sweep. Use a separate label when the plate has space.
+static inline bool dmSeparateLabel(const DmCard& c) {
+  return c.side ? c.win.y - c.plate.y >= 16 : c.win.x - c.plate.x >= 30;
+}
+
+// The digit window's text and font: the lead percent (999+ above 999), or the empty dial's word
 // (WAITING / idle). FONT4 when it fits the window, else FONT2. Returns 0 when the window draws seven segments.
 template <typename M>
 uint8_t dmWinText(const DmCard& c, const CydFaceFeed& f, M m, char* out, size_t n) {
@@ -300,11 +306,19 @@ uint8_t dmWinText(const DmCard& c, const CydFaceFeed& f, M m, char* out, size_t 
   if (c.win.w <= 0) return 2;
   const bool hasDial = f.dial >= 0 && f.dial < f.nW;
   char s[12];
-  if (hasDial) {
+  if (f.login || f.state == CYD_STATE_STALE) {
+    snprintf(s, sizeof(s), "%s", f.login ? "LOGIN" : "STALE");
+  } else if (hasDial) {
     if (c.winKind == DM_WIN_SEG) return 0;
     const int p = f.w[f.dial].pct;
     if (p > 999) snprintf(s, sizeof(s), "999+");
     else snprintf(s, sizeof(s), "%d", p < 0 ? 0 : p);
+    if (c.label && !dmSeparateLabel(c)) {
+      char tagged[12];
+      snprintf(tagged, sizeof(tagged), "%.3s %.4s", f.w[f.dial].k, s);
+      if (m(tagged, 2) <= c.win.w - 2) strcpy(s, tagged);
+    }
+    if (p <= 999 && m(s, 2) + m("%", 2) <= c.win.w - 2) strcat(s, "%");
   } else {
     snprintf(s, sizeof(s), "%s", f.state == CYD_STATE_WAITING ? "WAITING" : "idle");
   }
@@ -321,7 +335,8 @@ void dmWindow(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk& i
   dev.fillRect(c.win.x, c.win.y, c.win.w, c.win.h, ink.bg);
   const bool hasDial = f.dial >= 0 && f.dial < f.nW;
   uint16_t col = ink.dim;
-  if (hasDial) {
+  if (f.login && ink.linkUp) col = ink.warn;
+  if (hasDial && !f.login && f.state != CYD_STATE_STALE) {
     const CydFaceWin& w = f.w[f.dial];
     col = cydFaceLevelInk(ink, w.lv, muted);
     if (c.winKind == DM_WIN_SEG) {
@@ -389,7 +404,7 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
   dev.fillRect(c.lamp.x, c.lamp.y, c.lamp.w, c.lamp.h, ink.line);
   dev.fillRect(c.lamp.x + 1, c.lamp.y + 1, c.lamp.w - 2, c.lamp.h - 2, lampCol);
 
-  // The printed card: scale, bands, ticks, numerals, the bowl label.
+  // The printed card: scale, bands, ticks, endpoint numerals and window code.
   dev.fillRect(c.plate.x, c.plate.y, c.plate.w, c.plate.h, plateCol);
   const bool fine = c.r >= DM_FINE_R;
   if (c.r >= 6) {
@@ -408,17 +423,16 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
     }
     dev.setTextColor(mark, plateCol);
     if (c.r >= DM_SCALE_R) {
-      static const int marks[3] = {0, 50, 100};
-      static const char* const words[3] = {"0", "50", "100"};
       dev.setTextDatum(CYD_MC_DATUM);
-      for (int i = 0; i < 3; i++) {
-        const float t = dmDeg(marks[i]) * 3.14159265f / 180.0f, rr = (float)c.r - 18.0f;
-        dev.drawString(words[i], (int)lroundf(c.cx - sinf(t) * rr), (int)lroundf(c.cy + cosf(t) * rr), 2);
-      }
+      const int dx = c.r * 60 / 100;
+      dev.drawString("0", c.cx - dx, c.cy - 4, 2);
+      dev.drawString("100", c.cx + dx, c.cy - 4, 2);
     }
-    if (c.label && hasDial && f.w[f.dial].k && f.w[f.dial].k[0]) {
-      dev.setTextDatum(CYD_BC_DATUM);
-      dev.drawString(f.w[f.dial].k, c.cx, c.cy - 4, 2);
+    if (c.label && hasDial && !f.login && f.state != CYD_STATE_STALE && dmSeparateLabel(c)) {
+      dev.setTextDatum(CYD_MC_DATUM);
+      const int x = c.side ? c.win.x + c.win.w / 2 : (c.plate.x + c.win.x) / 2;
+      const int y = c.side ? c.win.y - 8 : c.win.y + c.win.h / 2;
+      dev.drawString(f.w[f.dial].k, x, y, 2);
     }
   }
 
@@ -481,16 +495,46 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
   }
 }
 
-// An empty bay that keeps a short last row looking racked.
+// The spare bay belongs to the first limit, never at the expense of a feed.
 template <typename D>
-void dmDrawEmpty(D& dev, const CydRect& b, const CydFaceInk& ink) {
+void dmDrawRunway(D& dev, const CydRect& b, const CydFaceFeed* feeds, int n, const CydFaceInk& ink) {
+  const CydFaceFeed* next = nullptr;
+  int live = 0;
+  for (int i = 0; i < n; i++) {
+    const CydFaceFeed& f = feeds[i];
+    if (cydFaceMuted(f, ink) || f.login || f.dial < 0) continue;
+    live++;
+    if (f.runwayKey && *f.runwayKey && f.runwayMin >= 0) next = &f;
+  }
+  char title[16] = "RUNWAY", value[20] = "NO ETA", detail[24];
+  uint16_t col = ink.dim;
+  if (next) {
+    snprintf(title, sizeof(title), "RUNWAY %.3s", next->runwayKey);
+    if (next->runwayMin == 0) strcpy(value, "FULL");
+    else {
+      value[0] = '~';
+      cydDurFull(value + 1, sizeof(value) - 1, next->runwayMin);
+    }
+    col = next->runwayMin == 0 ? ink.crit : ink.warn;
+    cydFitText(next->name, b.w - 6, [&dev](const char* t) { return dev.textWidth(t, 2); }, detail, sizeof(detail));
+  } else {
+    snprintf(detail, sizeof(detail), "%d LIVE", live);
+    if (!ink.linkUp) strcpy(detail, "OFFLINE");
+  }
+  if (next && dev.textWidth(title, 2) > b.w - 6) snprintf(title, sizeof(title), "ETA %.3s", next->runwayKey);
+  const int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const int font = b.h >= 70 && dev.textWidth(value, 4) <= b.w - 8 ? 4 : 2;
   dev.fillRect(b.x, b.y, b.w, b.h, ink.line);
   dev.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, ink.panel);
-  if (dev.textWidth("EMPTY", 2) <= b.w - 8) {
-    dev.setTextDatum(CYD_MC_DATUM);
-    dev.setTextColor(ink.dim, ink.panel);
-    dev.drawString("EMPTY", b.x + b.w / 2, b.y + b.h / 2, 2);
-  }
+  const int half = b.h >= 70 ? 14 : 11;
+  dev.fillRect(b.x + 3, cy - half, b.w - 6, 2 * half, ink.bg);
+  dev.setTextDatum(CYD_MC_DATUM);
+  dev.setTextColor(ink.linkUp ? ink.accent : ink.dim, ink.panel);
+  dev.drawString(title, cx, b.y + 10, 2);
+  dev.setTextColor(col, ink.bg);
+  dev.drawString(value, cx, cy, font);
+  dev.setTextColor(cydFaceTextInk(ink), ink.panel);
+  dev.drawString(detail, cx, b.y + b.h - 10, 2);
 }
 
 // The caption lines a feed could fill on a can of this cell (the lead code is not counted: whether it needs a
@@ -514,5 +558,5 @@ void cydFaceDrawerMeters(D& dev, const CydRect& box, const CydFaceFeed* f, int n
     const DmCard c = dmCardLayout(cell, dmWantLines(f[i], cell, m2));
     dmDrawCard(dev, c, f[i], ink);
   }
-  for (int i = n; i < g.cols * g.rows; i++) dmDrawEmpty(dev, cydFaceCell(box, g, i), ink);
+  if (n < g.cols * g.rows) dmDrawRunway(dev, cydFaceCell(box, g, n), f, n, ink);
 }

@@ -35,7 +35,7 @@ async function loadOauth(): Promise<OauthBlock | null> {
   const oauth = asRecord(file?.claudeAiOauth) as OauthBlock | null;
   if (!oauth?.accessToken) return null;
   if (oauth.expiresAt && oauth.expiresAt < Date.now() + 60_000) {
-    throw new CollectorError("Claude Code login expired. Run `claude` once to renew it.");
+    throw new CollectorError("Claude Code login expired. Run `claude` once to renew it.", 401);
   }
   return oauth;
 }

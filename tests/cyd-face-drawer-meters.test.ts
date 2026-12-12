@@ -165,6 +165,23 @@ function render(n: number, landscape: boolean, spec: ThemeSpec, offline: boolean
 }
 
 describe("drawer meters CYD preview", () => {
+  it("keeps the projected window distinct from the dial and suppresses offline forecasts", () => {
+    const feeds = FIXTURES.slice(0, 5).map(toDevice);
+    feeds[2].rw = { k: "5H", m: 82 };
+    feeds[4].login = 1;
+    const draw = (offline = false) => renderToStaticMarkup(createElement(DrawerMetersCydFace, {
+      feeds, spec: SPECS[0][1], landscape: true, offline,
+    }));
+    expect(draw()).toContain(">RUNWAY 5H<");
+    expect(draw()).toContain(">~1H 22M<");
+    expect(draw()).toContain(">LOGIN<");
+    expect(draw(true)).not.toContain(">~1H 22M<");
+    feeds[2].rw.m = 0;
+    expect(draw()).toContain(">FULL<");
+    feeds[2].st = 1;
+    expect(draw()).toContain(">NO ETA<");
+  });
+
   it("has both test inks", () => {
     expect(SPECS.map(([k]) => k)).toEqual(["phosphor", "meridian-bone"]);
   });
@@ -191,7 +208,7 @@ describe("drawer meters CYD preview", () => {
               expect(html).not.toContain(`"${spec.glow}"`);
             }
             if (n >= 7) expect(html).toContain(">WAITING<");
-            if (n === 3 || n === 5 || n === 7) expect(html).toContain(">EMPTY<");
+            expect(html.includes(">RUNWAY<")).toBe([3, 5, 7].includes(n));
           }
       });
 });

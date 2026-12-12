@@ -44,6 +44,8 @@ export const STATE_TRACKED = 3;
 export type DmWin = { k: string; pct: number; lv: number; resetMin: number; disp: string; idle: boolean };
 /** One feed as the face reads it (CydFaceFeed). */
 export type DmFeed = {
+  login: boolean;
+  runway?: DeviceFeed["rw"];
   name: string;
   state: number;
   nW: number;
@@ -75,6 +77,8 @@ export function dmFeedIn(feed: DeviceFeed): DmFeed {
   const int = (v: number | undefined, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : d);
   return {
     name: f.name,
+    login: feed.login === 1,
+    runway: feed.rw,
     state,
     nW,
     wa: int(feed.wa, 70),
@@ -140,7 +144,7 @@ export function dmFitDial(p: CydRect, side: boolean): DmDial | null {
     } else if (p.h >= 90) kind = DM_WIN_F4;
     const size = dmWinSize(kind, segH);
     const wh = size.h;
-    const ww = Math.min(size.w, p.w - 6);
+    const ww = Math.min(kind === DM_WIN_SEG ? size.w : 68, p.w - 6);
     const rH = p.h - 12 - wh;
     const rW = idiv((idiv(p.w, 2) - 3) * 100, 82);
     const r = Math.min(rH, rW, DM_R_MAX);
@@ -326,14 +330,22 @@ export function dmNameText(c: DmCard, name: string): { text: string; font: TftFo
   return { text: fitTft(name, c.nameW, font, 24), font, y };
 }
 
+export const dmSeparateLabel = (c: DmCard) =>
+  c.side ? c.win.y - c.plate.y >= 16 : c.win.x - c.plate.x >= 30;
+
 /** dmWinText: the digit window's text and font; font 0 when the window draws seven segments. */
 export function dmWinText(c: DmCard, f: DmFeed): { text: string; font: 0 | TftFont } {
   if (c.win.w <= 0) return { text: "", font: 2 };
   let s: string;
-  if (dmHasDial(f)) {
+  if (f.login || f.state === STATE_STALE) {
+    s = f.login ? "LOGIN" : "STALE";
+  } else if (dmHasDial(f)) {
     if (c.winKind === DM_WIN_SEG) return { text: "", font: 0 };
     const p = f.w[f.dial].pct;
     s = p > 999 ? "999+" : `${p < 0 ? 0 : p}`;
+    const tagged = `${f.w[f.dial].k} ${s}`;
+    if (c.label && !dmSeparateLabel(c) && m2(tagged) <= c.win.w - 2) s = tagged;
+    if (p <= 999 && m2(s + "%") <= c.win.w - 2) s += "%";
   } else {
     s = f.state === STATE_WAITING ? "WAITING" : "idle";
   }

@@ -133,6 +133,36 @@ describe("burn-rate ETA", () => {
     expect(toDevicePayload(store, T0).f[0].eta).toBeUndefined();
   });
 
+  it("ranks visible windows before rounding, even when the dial is a different window", () => {
+    const feeds = ["a", "b", "c"].map((id) => makeFeed({ id }));
+    const a = makeState(50, { samples: { hour: samples([[20, 10], [0, 50]]) } });
+    const b = makeState(90, { samples: { week: samples([[20, 9], [0, 50]]) } });
+    b.windows.week.used = 50; // 24.39 min, printed as 25 like feed A.
+    const store = makeStore({ face: "drawer-meters", feeds, state: { a, b, c: makeState(0) } });
+    const read = () => toDevicePayload(store, T0).f.map((f) => f.rw);
+    expect(read()).toEqual([undefined, { k: "W", m: 25 }, undefined]);
+    b.windows.week.idle = true;
+    feeds[1].source = "codex";
+    b.metered = ["hour", "week"];
+    expect(read()[0]).toEqual({ k: "H", m: 25 });
+    b.windows.hour.used = 100;
+    expect(read()[1]).toEqual({ k: "H", m: 0 });
+    store.collectors = { firstRunAt: T0, lastRunAt: T0, okAt: { codex: T0 }, loginRequired: ["codex"] };
+    const payload = toDevicePayload(store, T0);
+    expect(payload.f[1]).toMatchObject({ st: 1, login: 1 });
+    expect(payload.a).toBe(0);
+    expect(read()[0]).toEqual({ k: "H", m: 25 });
+    delete store.collectors;
+    feeds[1].ghost = true;
+    expect(read()[0]).toEqual({ k: "H", m: 25 });
+    feeds.push(makeFeed({ id: "d" }));
+    expect(read().every((rw) => !rw)).toBe(true);
+  });
+
+  it("does not predict a shortage exactly at reset", () => {
+    expect(projectFullAt(samples([[20, 10], [0, 50]]), 100, T0 + 25 * MINUTE, T0)).toBeNull();
+  });
+
   it("keeps the last 12 readings and drops anything from a previous window", () => {
     let kept: UsageSample[] = [];
     for (let i = 0; i < 20; i += 1) kept = appendSample(kept, { t: T0 + i * MINUTE, used: i }, T0);

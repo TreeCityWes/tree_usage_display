@@ -8,7 +8,7 @@ static const int values[] = {85, 0, 100, 150, 66, 1200, 47, 92};
 
 static CydFaceFeed fixture(int i) {
   return {names[i], CYD_STATE_NONE, 1, 70, 90, "", "", 0,
-          {{"W", values[i], 2, 150, "", false}, {}, {}}};
+          {{"W", values[i], 2, 150, "", false}, {}, {}}, false, "", -1};
 }
 
 static std::string golden() {
