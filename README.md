@@ -137,14 +137,19 @@ Feeds are split across two device pages: **SUBSCRIPTION** (plan meters — the q
 | Antigravity Gemini | SUB | Google AI plan's Gemini models pool: 5-hour and weekly % used, with reset times | The official `agy` CLI's own `/usage` command (tested with agy 1.5.13), run on the server host, so agy must be installed and signed in there; opt-in via `ANTIGRAVITY_USAGE=1`, and `AGY_BIN` (an absolute path to `agy`, or `agy.exe` on Windows; a `.cmd` shim cannot be started) if it is not found. Never reads agy's login or calls Google directly. On a host without agy (a Termux phone, usually) the feeds stay off the roster. Single-model caps such as Gemini 4 Argon's weekly limit are not shown |
 | Antigravity partner models | SUB | The same plan's partner-models pool (Antigravity's Claude and GPT models): 5-hour and weekly % used, with reset times | Same `agy /usage` run and `ANTIGRAVITY_USAGE=1` opt-in as the Gemini feed: one run, two feeds |
 | Cursor | SUB | Included-usage % for the current billing month | Your own `WorkosCursorSessionToken` browser cookie, copied while logged into `cursor.com` |
+| Ollama Cloud | SUB | % of the plan's monthly credits (5-hour and weekly % on plans from before monthly credits) | API key from `ollama.com/settings/keys` (`OLLAMA_API_KEY`) |
+| ElevenLabs | SUB | % of the plan's credits, with the refill date | API key from `elevenlabs.io/app/developers/api-keys` (`ELEVENLABS_API_KEY`); a restricted key needs read access to User |
+| GitHub Copilot | SUB | Month-to-date $ of Copilot credits used, against a budget you set to your plan's allowance ($15 Pro, $70 Pro+, $200 Max). Only a plan you pay for yourself, not an organization seat | Fine-grained token with the Plan account permission, read-only (`COPILOT_USAGE_TOKEN`) |
 | OpenAI | API | API org spend (day/month $) | Admin API key — `platform.openai.com/settings/organization/admin-keys` (not a `sk-` inference key) |
 | Claude API | API | Anthropic org cost report (day/month $) | Admin API key (`sk-ant-admin-…`) from the Claude Console — `ANTHROPIC_ADMIN_KEY` |
 | Kimi API | API | Moonshot Open Platform prepaid balance ($ left) | Open Platform key from `platform.moonshot.ai` (`MOONSHOT_PLATFORM_KEY`; a legacy non-code key in `MOONSHOT_API_KEY` also works) |
 | Grok (xAI) | API | Prepaid usage / balance | Management key + team id from `console.x.ai` (`xai-token-...`, not an inference key) |
+| OpenRouter | API | Prepaid credits ($ left) | API key from `openrouter.ai/settings/keys` (`OPENROUTER_API_KEY`); organizations need a management key |
+| DeepSeek | API | Prepaid balance ($ left; accounts holding yuan are not metered) | API key from `platform.deepseek.com/api_keys` (`DEEPSEEK_API_KEY`) |
 
 ## Unofficial APIs — use at your own risk
 
-Only four collectors use published APIs: **OpenAI** (organization costs), **Claude API** (Anthropic Admin cost report), **Grok** (xAI management API) and **Kimi API** (Moonshot balance). The rest talk to **undocumented endpoints** that aren't part of any published API:
+Nine collectors use published APIs: **OpenAI** (organization costs), **Claude API** (Anthropic Admin cost report), **Grok** (xAI management API), **Kimi API** (Moonshot balance), **Ollama Cloud** (balance), **ElevenLabs** (subscription), **GitHub Copilot** (billing usage), **OpenRouter** (credits) and **DeepSeek** (balance). The last five were built from the vendors' documentation and have not been checked against a real account yet. The rest talk to **undocumented endpoints** that aren't part of any published API:
 
 - **Claude subscription, Codex, SuperGrok** reuse the login that the vendor's own CLI saved on your computer.
 - **Cursor** reuses your browser session cookie.

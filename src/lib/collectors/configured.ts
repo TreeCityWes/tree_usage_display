@@ -54,6 +54,11 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
   if ((await credential("XAI_MANAGEMENT_KEY")) && (await credential("XAI_TEAM_ID"))) out.add("grok");
   if ((await credential("GROK_USAGE")) === "1") out.add("grok-sub");
   if (await credential("CURSOR_COOKIE")) out.add("cursor");
+  if (await credential("OPENROUTER_API_KEY")) out.add("openrouter");
+  if (await credential("DEEPSEEK_API_KEY")) out.add("deepseek");
+  if (await credential("ELEVENLABS_API_KEY")) out.add("elevenlabs");
+  if (await credential("COPILOT_USAGE_TOKEN")) out.add("copilot");
+  if (await credential("OLLAMA_API_KEY")) out.add("ollama");
   // One agy run feeds both pools, so one flag turns on both. A host without
   // agy (the phone, usually) keeps them off the roster instead of showing two
   // permanently waiting rows.

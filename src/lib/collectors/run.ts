@@ -3,13 +3,18 @@ import { collectAnthropic } from "@/lib/collectors/anthropic";
 import { collectAntigravity, collectAntigravityPartner } from "@/lib/collectors/antigravity";
 import { collectClaude, collectClaudeFable } from "@/lib/collectors/claude";
 import { collectCodex } from "@/lib/collectors/codex";
+import { collectCopilot } from "@/lib/collectors/copilot";
 import { collectCursor } from "@/lib/collectors/cursor";
+import { collectDeepSeek } from "@/lib/collectors/deepseek";
+import { collectElevenLabs } from "@/lib/collectors/elevenlabs";
 import { collectGrok } from "@/lib/collectors/grok";
 import { collectGrokSub } from "@/lib/collectors/grok-sub";
 import { CollectorError, sanitizeError } from "@/lib/collectors/http";
 import { collectKimi, collectKimiApi } from "@/lib/collectors/kimi";
+import { collectOllama } from "@/lib/collectors/ollama";
 import { collectOpenAI } from "@/lib/collectors/openai";
 import { collectOpencode } from "@/lib/collectors/opencode";
+import { collectOpenRouter } from "@/lib/collectors/openrouter";
 import type { AdapterResult } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
 import { recordHistory } from "@/lib/history";
@@ -34,6 +39,11 @@ const PROVIDERS: { id: FeedSource; label: string; run: () => Promise<AdapterResu
   { id: "grok-sub", label: "SuperGrok", run: collectGrokSub },
   { id: "antigravity", label: "Antigravity Gemini", run: collectAntigravity },
   { id: "antigravity-3p", label: "Antigravity partner models", run: collectAntigravityPartner },
+  { id: "ollama", label: "Ollama Cloud", run: collectOllama },
+  { id: "elevenlabs", label: "ElevenLabs", run: collectElevenLabs },
+  { id: "copilot", label: "GitHub Copilot", run: () => collectCopilot() },
+  { id: "openrouter", label: "OpenRouter", run: collectOpenRouter },
+  { id: "deepseek", label: "DeepSeek", run: collectDeepSeek },
 ];
 
 let lastStatus: CollectorStatus = {

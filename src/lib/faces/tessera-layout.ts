@@ -27,6 +27,11 @@ const BY_ID: Readonly<Record<string, TesseraGauge>> = {
   kimi: "arc",
   zai: "dial",
   opencode: "thermo",
+  ollama: "ring",
+  elevenlabs: "bar",
+  copilot: "number",
+  openrouter: "number",
+  deepseek: "number",
 };
 
 /** The gauge a feed wears: fixed per known feed so it never changes place to place; others take a balance number or a turn in the cycle. */

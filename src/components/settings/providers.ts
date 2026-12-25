@@ -17,6 +17,11 @@ export const RESTORABLE_SOURCES = [
   "cursor",
   "antigravity",
   "antigravity-3p",
+  "ollama",
+  "elevenlabs",
+  "copilot",
+  "openrouter",
+  "deepseek",
 ] as const;
 
 /** feed.source → the `provider` string used by SECRET_FIELDS, so keys render inside their feed. */
@@ -35,6 +40,11 @@ export const SOURCE_PROVIDER: Record<string, string> = {
   cursor: "Cursor",
   antigravity: "Antigravity",
   "antigravity-3p": "Antigravity",
+  ollama: "Ollama Cloud",
+  elevenlabs: "ElevenLabs",
+  copilot: "GitHub Copilot",
+  openrouter: "OpenRouter",
+  deepseek: "DeepSeek",
 };
 
 /** "How this feed gets data" per collector — shown on each provider card. */
@@ -66,4 +76,14 @@ export const PROVIDER_NOTES: Record<string, string> = {
     "Runs the official agy CLI's /usage command on the server host (opt-in via ANTIGRAVITY_USAGE=1; agy must be installed and signed in there, tested with 1.5.13) and reports the Gemini models pool's 5-hour and weekly limits and when they reset. Never reads agy's login or calls Google directly; the JSON shape is undocumented. Pauses itself if a run is not a clean zero-cost /usage result.",
   "antigravity-3p":
     "The partner-models pool (Antigravity's Claude and GPT models) from the same agy /usage run (same ANTIGRAVITY_USAGE=1 opt-in): 5-hour and weekly limits and their resets.",
+  ollama:
+    "Asks Ollama's published balance API how much of your plan's included monthly credit is left. Older plans report a session and a weekly limit instead. Credits you bought separately are listed in the status, not in the meter. Local models are not counted.",
+  elevenlabs:
+    "Asks ElevenLabs' published subscription API how many of your plan's credits are used and when they refill. With usage-based billing on, it can pass 100%.",
+  copilot:
+    "Asks GitHub's published billing API for the dollar value of the Copilot credits you used this month. GitHub does not report your allowance, so set the budget to match your plan: $15 for Pro, $70 for Pro+, $200 for Max. If you are still on an older yearly plan with premium requests, use $12 for Pro or $60 for Pro+. It only covers a plan you pay for yourself, not a seat from an organization.",
+  openrouter:
+    "Asks OpenRouter's published credits API for what you bought and what you spent, and shows the dollars left against your budget line.",
+  deepseek:
+    "Asks DeepSeek's published balance API for the dollars left, shown against your budget line. Accounts that hold yuan are not metered, because the screens can only show US dollars.",
 };

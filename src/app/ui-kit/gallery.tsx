@@ -17,7 +17,7 @@ const POINTS = Array.from({ length: 49 }, (_, i) => ({
 }));
 const LAST = POINTS[POINTS.length - 1];
 const FORECAST = [LAST, { t: LAST.t + 3_600_000, v: 88 }, { t: LAST.t + 7_200_000, v: 100 }];
-const SOURCES = ["claude", "claude-fable", "anthropic", "codex", "openai", "opencode", "kimi", "zai", "grok", "cursor", "antigravity", "antigravity-3p", "manual"];
+const SOURCES = ["claude", "claude-fable", "anthropic", "codex", "openai", "opencode", "kimi", "zai", "grok", "cursor", "antigravity", "antigravity-3p", "ollama", "elevenlabs", "copilot", "openrouter", "deepseek", "manual"];
 
 function Row({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-3">{children}</div>;

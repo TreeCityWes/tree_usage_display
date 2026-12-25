@@ -1,7 +1,7 @@
 import { credential } from "@/lib/secrets";
 
 const SECRET_RE =
-  /(Bearer\s+)\S+|(sk-kimi-[A-Za-z0-9_-]+)|(sk-ant[A-Za-z0-9_-]*)|(sk-[A-Za-z0-9_-]+)|(xai-token-[A-Za-z0-9_-]+)|(user_[A-Za-z0-9]+(?:%3A%3A|::)\S+)|(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)/gi;
+  /(Bearer\s+)\S+|(sk-kimi-[A-Za-z0-9_-]+)|(sk-ant[A-Za-z0-9_-]*)|(sk-[A-Za-z0-9_-]+)|(sk_[A-Za-z0-9_]+)|(github_pat_[A-Za-z0-9_]+)|(gh[opsur]_[A-Za-z0-9_]+)|(xai-token-[A-Za-z0-9_-]+)|(user_[A-Za-z0-9]+(?:%3A%3A|::)\S+)|(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?)/gi;
 
 export function sanitizeError(message: string) {
   return message.replace(SECRET_RE, "[redacted]").replace(/[A-Za-z]:\\Users\\[^\\]+/g, "~");
@@ -13,6 +13,17 @@ export class CollectorError extends Error {
     super(sanitizeError(message));
     this.status = status;
   }
+}
+
+/**
+ * For `.catch()` on a fetchJson call: swaps the vendor's raw error for one
+ * sentence on what to do, by HTTP status. Any other failure passes through.
+ */
+export function withAdvice(advice: Partial<Record<number, string>>): (err: unknown) => never {
+  return (err) => {
+    const text = err instanceof CollectorError && err.status !== undefined ? advice[err.status] : undefined;
+    throw text ? new CollectorError(text, (err as CollectorError).status) : err;
+  };
 }
 
 export async function fetchJson(

@@ -69,6 +69,31 @@ export const SECRET_FIELDS: SecretMeta[] = [
     hint: "Only needed when the cookie has no user_… prefix to derive the id from.",
   },
   {
+    key: "OLLAMA_API_KEY",
+    provider: "Ollama Cloud",
+    hint: "API key from ollama.com/settings/keys.",
+  },
+  {
+    key: "ELEVENLABS_API_KEY",
+    provider: "ElevenLabs",
+    hint: "API key from elevenlabs.io/app/developers/api-keys. If you restrict the key, allow read access to User; it needs nothing else.",
+  },
+  {
+    key: "COPILOT_USAGE_TOKEN",
+    provider: "GitHub Copilot",
+    hint: "Fine-grained token from github.com/settings/personal-access-tokens with one account permission: Plan, read-only.",
+  },
+  {
+    key: "OPENROUTER_API_KEY",
+    provider: "OpenRouter",
+    hint: "API key from openrouter.ai/settings/keys. Organization accounts need a management key.",
+  },
+  {
+    key: "DEEPSEEK_API_KEY",
+    provider: "DeepSeek",
+    hint: "API key from platform.deepseek.com/api_keys.",
+  },
+  {
     key: "WEBHOOK_URL",
     provider: "Alerts",
     hint: "Optional webhook posted when a feed goes critical: a Discord webhook URL, a Slack incoming webhook, or an ntfy.sh topic URL all work.",

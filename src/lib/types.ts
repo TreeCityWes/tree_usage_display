@@ -18,7 +18,12 @@ export type FeedSource =
   | "grok-sub"
   | "cursor"
   | "antigravity"
-  | "antigravity-3p";
+  | "antigravity-3p"
+  | "openrouter"
+  | "deepseek"
+  | "elevenlabs"
+  | "copilot"
+  | "ollama";
 
 /** Which device page a feed renders on: metered subscriptions vs pay-per-use API spend. */
 export type FeedGroup = "api" | "sub";
@@ -59,7 +64,7 @@ export type WindowState = {
   used: number;
   startedAt: number;
   resetAt?: number;
-  /** Display label override from the collector ("5H", "M", "BAL"); default is H/D/W. */
+  /** Display label override from the collector ("5H", "M", "BAL"); at most 3 characters; default is H/D/W. */
   code?: string;
   /**
    * The provider knows this window but has no meter running right now (Claude's

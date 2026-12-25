@@ -23,6 +23,9 @@ export const WINDOW_MS: Record<WindowKey, number> = {
 export function windowMs(key: WindowKey, code?: string): number {
   if (code === "5H") return 5 * 60 * 60 * 1000;
   if (code === "M") return 30 * 24 * 60 * 60 * 1000;
+  if (code === "3M") return 90 * 24 * 60 * 60 * 1000;
+  if (code === "6M") return 180 * 24 * 60 * 60 * 1000;
+  if (code === "1Y") return 365 * 24 * 60 * 60 * 1000;
   if (code === "W") return WINDOW_MS.week;
   return WINDOW_MS[key];
 }

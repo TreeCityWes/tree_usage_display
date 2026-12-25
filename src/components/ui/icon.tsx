@@ -65,6 +65,11 @@ const PATHS = {
   caret: "M7 3.5c1.5 0 3 .5 3 2v9c0 1.5-1.5 2-3 2M13 3.5c-1.5 0-3 .5-3 2M10 14.5c0 1.5 1.5 2 3 2M8 10h4",
   lift: "M10 12.5V3M6 7l4-4 4 4M3 16.5h14",
   "lift-split": "M10 12.5V3M6 7l4-4 4 4M3 16.5h2.5M8.8 16.5h2.4M14.5 16.5H17",
+  cloud: "M6 15.5a3.5 3.5 0 0 1-.4-7 4.6 4.6 0 0 1 8.9-.6 3.8 3.8 0 0 1-.5 7.6z",
+  wave: "M3 8.5v3M6.5 5.5v9M10 3v14M13.5 6.5v7M17 8.5v3",
+  visor: "M3 11V8.5a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4V11M2.5 11h15v3c-2 1.7-4.6 2.5-7.5 2.5S4.5 15.7 2.5 14zM8 12.5v1.5M12 12.5v1.5",
+  fork: "M2.5 10h5c3 0 3-5 6-5h3.5M7.5 10c3 0 3 5 6 5h3.5M14.5 2.5L17 5l-2.5 2.5M14.5 12.5L17 15l-2.5 2.5",
+  depth: "M2.5 6c1.9 0 1.9 1.5 3.75 1.5S8.1 6 10 6s1.9 1.5 3.75 1.5S15.6 6 17.5 6M4.5 11c1.4 0 1.4 1.3 2.75 1.3S8.6 11 10 11s1.4 1.3 2.75 1.3S14.1 11 15.5 11M8 15.5h4",
   tally: "M4.5 4v12M8.2 4v12M11.8 4v12M15.5 4v12M2.5 13.5l15-7",
 } as const;
 
@@ -115,6 +120,11 @@ const PROVIDER_ICON: Record<FeedSource, IconName> = {
   cursor: "caret",
   antigravity: "lift",
   "antigravity-3p": "lift-split",
+  ollama: "cloud",
+  elevenlabs: "wave",
+  copilot: "visor",
+  openrouter: "fork",
+  deepseek: "depth",
 };
 
 /** The neutral glyph for a feed's source. Unknown or missing sources get the manual tally. */

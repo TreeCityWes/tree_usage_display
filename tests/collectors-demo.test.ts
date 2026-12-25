@@ -23,6 +23,11 @@ const spies = vi.hoisted(() => {
     collectGrokSub: make("grok-sub"),
     collectAntigravity: make("antigravity"),
     collectAntigravityPartner: make("antigravity-3p"),
+    collectOllama: make("ollama"),
+    collectElevenLabs: make("elevenlabs"),
+    collectCopilot: make("copilot"),
+    collectOpenRouter: make("openrouter"),
+    collectDeepSeek: make("deepseek"),
     notifyAlerts: vi.fn(async () => {}),
   };
 });
@@ -47,6 +52,11 @@ vi.mock("@/lib/collectors/antigravity", () => ({
   collectAntigravity: spies.collectAntigravity,
   collectAntigravityPartner: spies.collectAntigravityPartner,
 }));
+vi.mock("@/lib/collectors/ollama", () => ({ collectOllama: spies.collectOllama }));
+vi.mock("@/lib/collectors/elevenlabs", () => ({ collectElevenLabs: spies.collectElevenLabs }));
+vi.mock("@/lib/collectors/copilot", () => ({ collectCopilot: spies.collectCopilot }));
+vi.mock("@/lib/collectors/openrouter", () => ({ collectOpenRouter: spies.collectOpenRouter }));
+vi.mock("@/lib/collectors/deepseek", () => ({ collectDeepSeek: spies.collectDeepSeek }));
 vi.mock("@/lib/alerts", () => ({ notifyAlerts: spies.notifyAlerts }));
 
 const collectorSpies = Object.entries(spies).filter(([name]) => name !== "notifyAlerts");
