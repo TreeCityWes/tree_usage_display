@@ -1,5 +1,6 @@
 "use client";
 
+import { ButtonLink } from "@/components/ui";
 import { phosphor } from "@/lib/theme";
 import { Field, panelStyle, wellStyle } from "./controls";
 import { DEFAULT_QUIET } from "./types";
@@ -214,6 +215,15 @@ export function DisplaySection() {
           it into firmware/include/secrets.h before flashing. If the server sets DEVICE_TOKEN,
           the device sends it as X-Quota-Token.
         </p>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-sm p-3" style={wellStyle}>
+        <p className="min-w-0 flex-1 basis-56 text-[13px]" style={{ color: phosphor.text }}>
+          Streaming? Show your usage in OBS with a transparent overlay.
+        </p>
+        <ButtonLink href="/overlay/studio" iconEnd="chevron-right">
+          Build a stream overlay
+        </ButtonLink>
       </div>
     </section>
   );

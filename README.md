@@ -121,6 +121,29 @@ The device also shows a burn-rate ETA (`FULL ~3:40PM`) when a meter is rising fa
 
 Environment variables (`.env.example`) still work for unattended services. Server access tokens remain environment-only. The device's Wi-Fi settings and OTA password belong to its setup portal, not `/config`. The web admin password alone cannot install firmware: the FIRMWARE UPDATE panel asks for the board's OTA password each time, and the board checks it. See [OTA updates](firmware/README.md#ota-updates-after-provisioning).
 
+## Stream overlay for OBS
+
+Open `/overlay/studio` (also linked from Settings, Display) to build an overlay: pick a layout, preview it over sample pictures, and copy the address and size into an OBS **Browser** source. It needs OBS 31 or newer.
+
+`/overlay` draws on a transparent page. Options go in the address, and an unknown value falls back to the default:
+
+| Option | Values |
+| --- | --- |
+| `layout` | `bar` (default), `rail`, `corner`, `ticker`, `meter` |
+| `theme` | A palette key such as `amber` or `meridian-bone`, or nine `rrggbb` roles joined with `-`. Default: the display's palette |
+| `feeds` | Feed ids in order, such as `codex,claude`. Default: the display's subscriptions |
+| `bg` | `transparent` (default), `soft`, `solid` |
+| `align` | `top`, `bottom`, `left`, `right`, `center` or a corner such as `top-left`, where the layout allows it |
+| `scale` | `0.5` to `3` |
+| `safe` | Canvas the margins are for: `1080` (default), `1440`, `2160`, or `off` for a source cropped to the overlay |
+| `rotate` | Seconds per plan on `corner`, `ticker` and `meter`, or `off` |
+| `names`, `alerts` | `on` (default) or `off`. `alerts` are the short callouts for a threshold passed or a limit reset |
+| `motion` | `auto` (default, follows the computer's reduced-motion setting), `full`, `off` |
+
+The overlay shows percentages and reset times from `/api/device`, never dollar amounts. If you set `DEVICE_TOKEN`, add `:root { --device-token: "..."; }` to the source's **Custom CSS** in OBS. The page sends it as a header, so it never appears in an address. OBS stores it as plain text in the scene collection; use `DEVICE_TOKEN` there, never `QUOTA_TOKEN`.
+
+The original overlay at `/obs-treehouse-usage/treehouse-usage.html` still works as before, but it cannot send a token.
+
 ## Supported providers
 
 Every feed is opt-in and reads **only your own account's usage** with **your own credentials**. Nothing is scraped from the ChatGPT web app or Gemini Workspace (no usable API exists for either without automating a logged-in browser, which this project avoids). The Codex feed reads the same usage endpoint the `codex` CLI's own `/status` uses, via the login already on your machine.
