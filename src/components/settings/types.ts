@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
+import type { AlertPrefs, ClockPrefs, CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
 
 export type ConfigFeed = {
   id: string;
@@ -56,6 +56,10 @@ export type ConfigPayload = {
   secrets: Record<string, SecretStatus>;
   /** Feed sources whose credentials are complete, per the server's own check. */
   configuredSources?: string[];
+  /** With every default filled in. Older servers omit it. */
+  alertPrefs?: Required<AlertPrefs>;
+  /** Only the clock format, for times in previews. */
+  clock?: ClockPrefs;
 };
 
 /**
@@ -76,6 +80,8 @@ export type ConfigPatch = {
   customBg?: string;
   customGlow?: string;
   face?: string;
+  /** Merged into what is stored: send only the members that changed. */
+  alertPrefs?: AlertPrefs;
 };
 
 /** Text in a numeric field, keyed `feedId:field`, held until it commits on blur. */

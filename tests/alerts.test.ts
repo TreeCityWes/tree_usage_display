@@ -2,42 +2,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { webhookRequest } from "@/lib/alerts";
 import type { FeedConfig, Store } from "@/lib/types";
 
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60_000;
 
-describe("webhookRequest", () => {
-  it("sends Discord webhooks a content field", () => {
-    const req = webhookRequest("https://discord.com/api/webhooks/123/abc", "hello");
-    expect(req.contentType).toBe("application/json");
-    expect(JSON.parse(req.body)).toEqual({ content: "hello" });
-  });
-
-  it("sends ntfy topics a plain text line", () => {
-    const req = webhookRequest("https://ntfy.sh/my-topic", "hello");
-    expect(req.contentType).toBe("text/plain");
-    expect(req.body).toBe("hello");
-  });
-
-  it("falls back to a text field for Slack and everything else", () => {
-    for (const url of [
-      "https://hooks.slack.com/services/T/B/X",
-      "https://example.internal/hook",
-      "not a url",
-    ]) {
-      const req = webhookRequest(url, "hello");
-      expect(JSON.parse(req.body)).toEqual({ text: "hello" });
-    }
-  });
-
-  it("does not mistake a non-webhook discord.com path for a webhook", () => {
-    expect(JSON.parse(webhookRequest("https://discord.com/channels/1", "hi").body)).toEqual({
-      text: "hi",
-    });
-  });
-});
+/** The wording has its own tests in alert-message.test.ts; here it matters which alert went out. */
+const line = (text: string) => expect.stringContaining(`AI Usage Monitor: ${text}.`);
 
 describe("notifyAlerts", () => {
   let storeDir: string;
@@ -110,11 +81,9 @@ describe("notifyAlerts", () => {
     const now = Date.now();
     await seed(92);
 
-    expect(await notifyAlerts(now)).toEqual(["AI Usage Monitor: Claude at 92% (5H window)"]);
+    expect(await notifyAlerts(now)).toEqual([line("Claude at 92% of its 5-hour limit")]);
     expect(posts).toHaveLength(1);
-    expect(JSON.parse(posts[0].body)).toEqual({
-      content: "AI Usage Monitor: Claude at 92% (5H window)",
-    });
+    expect(JSON.parse(posts[0].body).content).toBe("AI Usage Monitor: Claude at 92% of its 5-hour limit");
 
     expect(await notifyAlerts(now + 5 * MINUTE)).toEqual([]);
     expect(posts).toHaveLength(1);
@@ -131,7 +100,7 @@ describe("notifyAlerts", () => {
     expect(posts).toHaveLength(0);
 
     await writeStore((store: Store) => ({ ...store, demo: false }));
-    expect(await notifyAlerts(now + MINUTE)).toEqual(["AI Usage Monitor: Claude at 92% (5H window)"]);
+    expect(await notifyAlerts(now + MINUTE)).toEqual([line("Claude at 92% of its 5-hour limit")]);
     expect(posts).toHaveLength(1);
   });
 
@@ -143,7 +112,7 @@ describe("notifyAlerts", () => {
 
     await seed(12);
     const messages = await notifyAlerts(now + 61 * MINUTE);
-    expect(messages).toEqual(["AI Usage Monitor: Claude recovered, now 12% (5H window)"]);
+    expect(messages).toEqual([line("Claude recovered, now 12% of its 5-hour limit")]);
     expect(posts).toHaveLength(2);
   });
 
@@ -157,7 +126,7 @@ describe("notifyAlerts", () => {
     // The all-clear is never held back by the cooldown.
     await seed(10);
     expect(await notifyAlerts(now + 10 * MINUTE)).toEqual([
-      "AI Usage Monitor: Claude recovered, now 10% (5H window)",
+      line("Claude recovered, now 10% of its 5-hour limit"),
     ]);
     expect(posts).toHaveLength(2);
 
@@ -171,7 +140,7 @@ describe("notifyAlerts", () => {
     await notifyAlerts(now + 81 * MINUTE);
     await seed(97);
     expect(await notifyAlerts(now + 142 * MINUTE)).toEqual([
-      "AI Usage Monitor: Claude at 97% (5H window)",
+      line("Claude at 97% of its 5-hour limit"),
     ]);
   });
 
@@ -205,7 +174,7 @@ describe("notifyAlerts", () => {
       }),
     );
     expect(await notifyAlerts(now + 3 * MINUTE)).toEqual([
-      "AI Usage Monitor: Claude at 92% (5H window)",
+      line("Claude at 92% of its 5-hour limit"),
     ]);
     expect(posts).toHaveLength(1);
     expect((await readStore()).alerts?.claude).toEqual({
@@ -226,7 +195,7 @@ describe("notifyAlerts", () => {
       feeds: [{ ...feed, warnAt: 30, critAt: 50 }],
     }));
     expect(await notifyAlerts(now + 61 * MINUTE)).toEqual([
-      "AI Usage Monitor: Claude at 55% (5H window)",
+      line("Claude at 55% of its 5-hour limit"),
     ]);
   });
 

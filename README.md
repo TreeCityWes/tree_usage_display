@@ -115,7 +115,7 @@ Display preferences and provider credentials can be managed from the browser at 
 - Set **quiet hours** — the device dims between two local times (a start after the end wraps past midnight).
 - Paste in provider credentials — stored in a gitignored local file, never committed, never sent anywhere except the provider's own API.
 - **Update the display's firmware over Wi-Fi** (FIRMWARE UPDATE): pick the app `.bin`, see the server's checks, then send it with the board's OTA password. No USB cable, no PlatformIO on this machine. See [web firmware updates](firmware/README.md#web-firmware-updates-from-config).
-- Set `WEBHOOK_URL` alongside the credentials to get a message when a feed goes critical and one when it recovers, at most one per feed per hour. A Discord webhook URL, a Slack incoming webhook, or an `ntfy.sh` topic URL all work.
+- Set up **alerts** (Settings, Alerts): a message to Discord, Slack, ntfy, Telegram or any JSON webhook when a feed goes critical and when it recovers. Warnings, limit resets, feeds that stop reporting, reminders and holding messages through quiet hours are opt-in. A Test button shows the real delivery result, and the last 50 alerts are kept in `data/alerts.json`. Addresses can also be set as `WEBHOOK_URL`, `WEBHOOK_URL_2`, `WEBHOOK_URL_3`, or `TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID`. The server only ever POSTs to them, does not follow redirects, and refuses link-local and cloud metadata addresses; LAN addresses are fine. For your own ntfy server write `ntfy://host:port/topic` (`ntfys://` for https).
 
 The device also shows a burn-rate ETA (`FULL ~3:40PM`) when a meter is rising fast enough to hit its limit before the window resets, and marks a feed with `!` when its collector has gone quiet for ten minutes.
 
@@ -208,7 +208,7 @@ The admin surface works like a home router: one admin password, created in the b
 
 | Endpoint | Requires |
 | --- | --- |
-| Mutations (`/api/config` + `/secrets` + `/backup`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
+| Mutations (`/api/config` + `/secrets` + `/backup`, `/api/ingest`, `/api/collect` POST, `/api/alerts/test`), `GET /api/config` and `GET /api/alerts` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
 | `/api/auth/password` (change it) | session cookie and the current password; wrong ones count against the sign-in lockout |
 | `/api/auth/logout-all` (sign out everywhere) | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
 | `/api/reporters` (list, add, revoke) and `/api/reporters/retry` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |

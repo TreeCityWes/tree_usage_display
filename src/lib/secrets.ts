@@ -96,7 +96,27 @@ export const SECRET_FIELDS: SecretMeta[] = [
   {
     key: "WEBHOOK_URL",
     provider: "Alerts",
-    hint: "Optional webhook posted when a feed goes critical: a Discord webhook URL, a Slack incoming webhook, or an ntfy.sh topic URL all work.",
+    hint: "Where alerts are sent: a Discord webhook, a Slack incoming webhook, an ntfy topic, or any address that accepts a JSON POST. For your own ntfy server, start the address with ntfy:// (or ntfys:// for https).",
+  },
+  {
+    key: "WEBHOOK_URL_2",
+    provider: "Alerts",
+    hint: "A second webhook address. Every alert goes to all of them.",
+  },
+  {
+    key: "WEBHOOK_URL_3",
+    provider: "Alerts",
+    hint: "A third webhook address.",
+  },
+  {
+    key: "TELEGRAM_BOT_TOKEN",
+    provider: "Alerts",
+    hint: "Bot token from @BotFather in Telegram. Needs the chat ID as well.",
+  },
+  {
+    key: "TELEGRAM_CHAT_ID",
+    provider: "Alerts",
+    hint: "The chat the bot writes to: a number, or @name for a channel. Send your bot a message first, or it may not write to you.",
   },
   {
     key: "CLAUDE_USAGE",

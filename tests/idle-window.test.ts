@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { glyphInk, motionInk, rowResetText } from "@/components/phone-tile";
-import { alertMessage, alertTransitions, allIdle } from "@/lib/alerts";
+import { headline } from "@/lib/alert-message";
+import { alertTransitions, allIdle, windowEvent } from "@/lib/alerts";
 import { parseClaudeWindows } from "@/lib/collectors/claude";
 import { alphaBlend, blend565, css565, rgb565 } from "@/lib/contrast";
 import {
@@ -14,7 +15,7 @@ import {
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { THEME_PRESETS, themeFromWire, UNLIT_ALPHA, unlitColor } from "@/lib/theme";
 import { detailWindows, dialWindow, hasReset, isIdle, rowLabelText, rowWindows, statusItem, tileDescription } from "@/lib/tile-layout";
-import type { DeviceFeed, DeviceWindow, FeedSource, Store } from "@/lib/types";
+import type { DeviceFeed, DeviceWindow, FeedSnapshot, FeedSource, Store } from "@/lib/types";
 
 const NOW = Date.parse("2026-11-22T14:00:00Z");
 const WEEK_RESET = NOW + 3 * 24 * 60 * 60 * 1000;
@@ -43,6 +44,10 @@ function idleStore(now = NOW): Store {
     now,
   );
 }
+
+/** The alert headline for a snapshot of baseStore's Claude feed. */
+const message = (snap: FeedSnapshot, kind: "crit" | "recover") =>
+  headline(windowEvent(kind, baseStore().feeds.find((f) => f.id === snap.id)!, undefined, snap, NOW));
 
 function claudeDevice(store: Store, now = NOW): DeviceFeed {
   const feed = toDevicePayload(store, now, new Set(["claude"])).f.find((f) => f.id === "claude");
@@ -117,7 +122,7 @@ describe("idle window in the store", () => {
     expect(readingKeys(snap.windows)).toEqual(["week"]);
     expect(snap.worstPct).toBe(93);
     expect(snap.level).toBe("crit");
-    expect(alertMessage(snap, "crit")).toBe("AI Usage Monitor: Claude at 93% (W window)");
+    expect(message(snap, "crit")).toBe("Claude at 93% of its weekly limit");
   });
 
   it("a feed whose only reading is idle reads 0% and never alerts", () => {
@@ -127,7 +132,7 @@ describe("idle window in the store", () => {
     expect(snap.worstPct).toBe(0);
     expect(snap.level).toBe("ok");
     expect(snap.eta).toBeUndefined();
-    expect(alertMessage(snap, "recovered")).toBe("AI Usage Monitor: Claude recovered, now 0%");
+    expect(message(snap, "recover")).toBe("Claude recovered, now 0%");
   });
 });
 
@@ -267,14 +272,14 @@ describe("alerts for a feed whose every window is idle", () => {
     applyCollectorWindows(prev, "claude", { hour: { ...patch, code: "5H", ...(patch.idle ? {} : { resetAt: NOW + 4 * 3600_000 }) } }, now);
   /** One alert pass, as notifyAlerts runs it: returns the messages and the store with the new alert state. */
   const pass = (store: Store, now: number) => {
-    const { alerts, pending } = alertTransitions(store, now, true, SOURCES);
-    return { store: { ...store, alerts }, sent: pending.map((p) => p.message) };
+    const { alerts, events } = alertTransitions(store, now, { configured: SOURCES });
+    return { store: { ...store, alerts }, sent: events.map(headline) };
   };
 
   it("keeps the alert state through an all-idle spell: no false recovery, no repeat crit", () => {
     // Live at 95%: the crit alert goes out once.
     let step = pass(fiveHour(baseStore(), { used: 95 }, NOW), NOW);
-    expect(step.sent).toEqual(["AI Usage Monitor: Claude at 95% (5H window)"]);
+    expect(step.sent).toEqual(["Claude at 95% of its 5-hour limit"]);
     expect(step.store.alerts?.claude).toEqual({ level: "crit", notifiedAt: NOW });
 
     // The session ends and the only window goes idle. The snapshot reads 0% ok, but nothing recovered.
@@ -296,7 +301,7 @@ describe("alerts for a feed whose every window is idle", () => {
     // A real recovery, from a live reading, still goes out.
     const okAt = backAt + 60_000;
     step = pass(fiveHour(step.store, { used: 12 }, okAt), okAt);
-    expect(step.sent).toEqual(["AI Usage Monitor: Claude recovered, now 12% (5H window)"]);
+    expect(step.sent).toEqual(["Claude recovered, now 12% of its 5-hour limit"]);
     expect(step.store.alerts?.claude).toEqual({ level: "ok", notifiedAt: okAt });
   });
 
@@ -305,7 +310,7 @@ describe("alerts for a feed whose every window is idle", () => {
     step = pass(fiveHour(step.store, { used: 0, idle: true }, NOW + 60_000), NOW + 60_000);
     expect(step.sent).toEqual([]);
     step = pass(fiveHour(step.store, { used: 3 }, NOW + 120_000), NOW + 120_000);
-    expect(step.sent).toEqual(["AI Usage Monitor: Claude recovered, now 3% (5H window)"]);
+    expect(step.sent).toEqual(["Claude recovered, now 3% of its 5-hour limit"]);
   });
 
   it("is not all-idle while one window still reads, or before any window is metered", () => {
@@ -314,7 +319,7 @@ describe("alerts for a feed whose every window is idle", () => {
     const waiting = buildSnapshots(baseStore(), NOW, SOURCES).feeds.find((f) => f.id === "claude")!;
     expect(allIdle(waiting)).toBe(false);
     // The idle 5H beside a crit week alerts on the week as before.
-    expect(pass(idleStore(), NOW).sent).toEqual(["AI Usage Monitor: Claude at 93% (W window)"]);
+    expect(pass(idleStore(), NOW).sent).toEqual(["Claude at 93% of its weekly limit"]);
   });
 });
 

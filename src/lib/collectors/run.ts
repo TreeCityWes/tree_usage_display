@@ -286,7 +286,7 @@ async function land(items: Finished[]): Promise<void> {
 
   // Never let a webhook (or a store hiccup) turn a finished collect into a failed request.
   try {
-    await notifyAlerts(now);
+    await notifyAlerts(now, getCollectorStatus().providers);
   } catch {
     // Intentionally ignored.
   }
