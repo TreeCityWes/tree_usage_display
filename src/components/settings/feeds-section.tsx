@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useProviderCheck } from "@/components/health";
 import { Button, Card, CardHeader, EmptyState, Icon, Skeleton } from "@/components/ui";
+import { FEEDS_HREF, linkedFeed } from "@/lib/feed-link";
 import { Antigravity } from "./feeds/antigravity";
 import { FeedsContext, type FeedsContextValue } from "./feeds/context";
 import { FeedList } from "./feeds/feed-list";
@@ -22,17 +23,27 @@ export function FeedsSection() {
   const agy = useRef<HTMLDivElement>(null);
   const { readings, refresh } = useReadings(anchor, setCollectors);
   const { check, checking, error: checkError } = useProviderCheck(setCollectors);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(() => linkedFeed(feeds, window.location.search));
   const [agyOpen, setAgyOpen] = useState(false);
 
-  const reveal = useCallback((id: string) => {
-    setOpenId(id);
+  const goTo = useCallback((id: string) => {
     // After the row has opened and any dialog has given the focus back.
     window.setTimeout(() => {
       const row = anchor.current?.querySelector<HTMLElement>(`[data-feed-row="${CSS.escape(id)}"]`);
       row?.scrollIntoView({ block: "start", behavior: calm() });
       row?.querySelector<HTMLElement>("h4 button")?.focus({ preventScroll: true });
     }, 60);
+  }, []);
+  const reveal = useCallback((id: string) => {
+    setOpenId(id);
+    goTo(id);
+  }, [goTo]);
+  // "Feed settings" elsewhere in the app opens this page at one feed. The address then drops it, so a reload does not jump again.
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("feed")) return;
+    if (openId) goTo(openId);
+    window.history.replaceState(null, "", FEEDS_HREF);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the link that opened the page
   }, []);
   const showAntigravity = useCallback(() => {
     setAgyOpen(true);

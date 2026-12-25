@@ -43,7 +43,7 @@ export function HealthNotice({ collectors, now, onCheck, checking, moreHref, cla
           </p>
         </div>
       </div>
-      <FixSteps steps={lead.fix} className="mt-3 sm:ml-[2.125rem]" />
+      <FixSteps steps={lead.fix} feed={lead.id} className="mt-3 sm:ml-[2.125rem]" />
       {(onCheck || rest.length > 0) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-text sm:ml-[2.125rem]">
           {onCheck && (

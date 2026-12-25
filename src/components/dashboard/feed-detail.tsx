@@ -6,7 +6,8 @@ import { ChartKey, HistoryChart, type ChartRow } from "@/components/insights/his
 import { historyLine, HOUR } from "@/components/insights/usage-stats";
 import { Button, ButtonLink, Dialog, EmptyState, IconButton, Meter, Segmented, Skeleton } from "@/components/ui";
 import { needsAttention } from "@/lib/collectors/health";
-import { aroundWords, whenWords, type WindowOutlook } from "@/lib/insights";
+import { FEEDS_HREF, feedHref } from "@/lib/feed-link";
+import { aroundWords, runOutKind, whenWords, type WindowOutlook } from "@/lib/insights";
 import type { CollectorStatus, FeedSnapshot, HistoryFeed, HistoryPayload, WindowKey } from "@/lib/types";
 import type { ChartPoint } from "@/lib/ui-chart";
 import { cn } from "@/lib/utils";
@@ -52,7 +53,7 @@ function chartRow(feed: FeedSnapshot, recorded: HistoryFeed, key: WindowKey, out
   if (outlook && outlook.pct !== null && outlook.projected !== null && outlook.resetAt !== null && line.mode === "readings") {
     const out = outlook.runsOutAt;
     forecast = [{ t: now, v: outlook.pct }, out === null ? { t: outlook.resetAt, v: outlook.projected } : { t: out, v: 100 }];
-    forecastEnd = out === null ? `about ${Math.round(outlook.projected)}% at the reset` : `runs out ${aroundWords(out, now)}`;
+    forecastEnd = out === null ? `about ${Math.round(outlook.projected)}% at the reset` : `${runOutKind(outlook) === "rough" ? "may run out" : "runs out"} ${aroundWords(out, now)}`;
   }
   const last = window.points[window.points.length - 1];
   return {
@@ -140,7 +141,7 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
   const entry = list.find((e) => e.feed.id === feedId);
   if (!entry) {
     return (
-      <Dialog open={feedId !== null} onClose={onClose} title="This feed is not on the dashboard" footer={<ButtonLink href="/config#feeds">Open feed settings</ButtonLink>}>
+      <Dialog open={feedId !== null} onClose={onClose} title="This feed is not on the dashboard" footer={<ButtonLink href={FEEDS_HREF}>Open feed settings</ButtonLink>}>
         <p>It may have been removed, renamed or switched off.</p>
       </Dialog>
     );
@@ -163,7 +164,7 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
             </div>
           )}
           <ButtonLink href="/insights" icon="chart" variant="quiet" className="max-sm:hidden">Insights</ButtonLink>
-          <ButtonLink href="/config#feeds" icon="sliders">Feed settings</ButtonLink>
+          <ButtonLink href={demo ? FEEDS_HREF : feedHref(feed.id)} icon="sliders">Feed settings</ButtonLink>
         </>
       }
     >
@@ -174,8 +175,8 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
             <span className="text-[0.8125rem] text-dim">{demo ? "Made-up numbers" : freshness(feed, now)}</span>
           </div>
           <p className="mt-2 text-lg leading-snug text-pretty text-text">{outlook.sentence}</p>
-          {outlook.binding?.confidence === "low" && (
-            <p className="mt-1 text-sm text-dim">A rough estimate: {outlook.binding.basis === "recent" ? "it rests on the last half hour." : "the period has only just begun."}</p>
+          {outlook.binding?.confidence === "low" && outlook.binding.basis === "recent" && (
+            <p className="mt-1 text-sm text-dim">A rough estimate: it rests on the last half hour.</p>
           )}
         </div>
         {provider && needsAttention(provider, now) && collectors && (

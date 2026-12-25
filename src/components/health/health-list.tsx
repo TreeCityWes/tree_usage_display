@@ -2,6 +2,7 @@
 
 import { Button, ButtonLink, Disclosure, EmptyState, Icon, IconButton, providerIcon, Skeleton, StatusPill } from "@/components/ui";
 import { isProblem, lasted, needsAttention, problemsFirst } from "@/lib/collectors/health";
+import { FEEDS_HREF } from "@/lib/feed-link";
 import type { CollectorProviderStatus, CollectorStatus, FeedSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FixSteps } from "./fix-steps";
@@ -18,8 +19,6 @@ export type HealthListProps = {
   error?: string | null;
   className?: string;
 };
-
-const SETTINGS = "/config#feeds";
 
 function ago(at: number, now: number) {
   return now - at < 60_000 ? "Checked just now" : `Checked ${lasted(now - at)} ago`;
@@ -44,7 +43,7 @@ function ProblemRow({ group: { lead, others }, now, onCheck, busy }: { group: Pr
       </div>
       <p className="mt-2 text-sm font-medium text-text">{lead.title}.</p>
       <p className="mt-0.5 text-sm text-pretty text-dim">{sinceText(lead, now)}</p>
-      <FixSteps steps={lead.fix} className="mt-3" />
+      <FixSteps steps={lead.fix} feed={lead.id} className="mt-3" />
       <div className="mt-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <details className="group min-w-0 flex-1 basis-60 text-sm">
           <summary className="-ml-1 inline-flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-sm px-1 text-dim hover:text-text">
@@ -155,7 +154,7 @@ export function HealthList({ collectors, now, onCheck, checking, error, classNam
         </ul>
       ) : (
         <div className="rounded-md border border-line bg-panel">
-          <EmptyState icon="link" title="No provider is connected yet" action={<ButtonLink href={SETTINGS} variant="primary">Connect a provider</ButtonLink>}>
+          <EmptyState icon="link" title="No provider is connected yet" action={<ButtonLink href={FEEDS_HREF} variant="primary">Connect a provider</ButtonLink>}>
             Add a key, or switch on a login this computer already has.
           </EmptyState>
         </div>
@@ -165,7 +164,7 @@ export function HealthList({ collectors, now, onCheck, checking, error, classNam
           <div className="flex flex-col gap-3 text-text">
             {off.length > 0 && <p>Switched off: {off.map((p) => p.label).join(", ")}.</p>}
             {unused.length > 0 && <p>Not set up: {unused.map((p) => p.label).join(", ")}.</p>}
-            <ButtonLink href={SETTINGS} size="sm" className="self-start" iconEnd="chevron-right">
+            <ButtonLink href={FEEDS_HREF} size="sm" className="self-start" iconEnd="chevron-right">
               Open feed settings
             </ButtonLink>
           </div>

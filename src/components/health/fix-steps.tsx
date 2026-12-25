@@ -1,9 +1,10 @@
 import { ButtonLink, CopyButton } from "@/components/ui";
+import { FEEDS_HREF, feedHref } from "@/lib/feed-link";
 import type { FixStep } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** What to do, in order, with commands to copy and pages to open. */
-export function FixSteps({ steps, className }: { steps: readonly FixStep[]; className?: string }) {
+/** What to do, in order, with commands to copy and pages to open. With `feed`, a link to the feed settings opens that one. */
+export function FixSteps({ steps, feed, className }: { steps: readonly FixStep[]; feed?: string; className?: string }) {
   if (steps.length === 0) return null;
   const numbered = steps.length > 1;
   const List = numbered ? "ol" : "ul";
@@ -29,7 +30,7 @@ export function FixSteps({ steps, className }: { steps: readonly FixStep[]; clas
               {step.href && (
                 <ButtonLink
                   size="sm"
-                  href={step.href}
+                  href={feed && step.href === FEEDS_HREF ? feedHref(feed) : step.href}
                   iconEnd={outside ? "external" : "chevron-right"}
                   {...(outside ? { target: "_blank", rel: "noreferrer" } : {})}
                 >

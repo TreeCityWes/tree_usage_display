@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FixSteps } from "@/components/health";
 import { Badge, Button, Dialog, Disclosure, Icon, StatusIcon } from "@/components/ui";
 import { isProblem } from "@/lib/collectors/health";
+import { FEEDS_HREF } from "@/lib/feed-link";
 import type { CollectorProviderStatus, FeedSource, FixStep } from "@/lib/types";
 import { PROVIDER_NOTES, type ProviderGuide } from "../providers";
 import { SecretFieldCard } from "../secret-field";
@@ -13,7 +14,7 @@ import { useFeeds } from "./context";
 
 /** Links to this very section go nowhere from here. */
 export const stepsHere = (steps: readonly FixStep[]): FixStep[] =>
-  steps.map((step) => (step.href === "/config#feeds" ? { text: step.text, ...(step.command ? { command: step.command } : {}) } : step));
+  steps.map((step) => (step.href === FEEDS_HREF ? { text: step.text, ...(step.command ? { command: step.command } : {}) } : step));
 
 /** How far to trust a provider's numbers, in plain words. */
 export function TrustNotes({ guide }: { guide: ProviderGuide }) {
