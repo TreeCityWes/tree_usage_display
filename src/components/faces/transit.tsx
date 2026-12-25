@@ -255,7 +255,7 @@ function StripImpl({ feed, index, layout, namePx, spec, offline, onOpen }: Strip
   const ly = label.y - hit.y;
   const textX = bulletRoom(bullet);
   const room = label.w - textX;
-  const nameSize = shrinkTo(feed.n, room, namePx, Math.max(12, layout.nameSize * 0.72), 1.08);
+  const nameSize = shrinkTo(feed.n, room, namePx, 12, 1.08);
   const notes = packNotes(feedNotes(feed, false), room, noteSize, layout.noteLines);
   const step = noteSize * 1.35;
   const blockH = layout.nameSize + notes.length * step;
