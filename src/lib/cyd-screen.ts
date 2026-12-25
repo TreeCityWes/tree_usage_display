@@ -7,7 +7,7 @@
  * tests/cyd-screen.test.ts prints the same tables as cyd_touch_test.cpp and
  * cyd_link_test.cpp and checks them against firmware/tests/golden/.
  */
-import { advanceClock } from "@/lib/clock";
+import { advanceClock, clockFace, type ClockFormat } from "@/lib/clock";
 import { cydFaceBox, cydFaceHit, panelSize } from "@/lib/cyd-face";
 import { cydFace } from "@/lib/faces";
 import {
@@ -152,14 +152,9 @@ export function wrapTft(text: string, maxW: number, maxLines: number): string[] 
 // ---------------------------------------------------------------- clock
 
 /** clockText in display_clock.h: `14:05:09`, or as the payload's `ck` asks (`2:05:09 PM`, `2:05 PM`, `14:05`). */
-export function panelClock(time: string | undefined, ck: string | undefined, elapsedMs = 0, seconds = true): string {
-  const text = advanceClock(time, elapsedMs);
-  const show = seconds && ck !== "12s" && ck !== "24s";
-  if (text.startsWith("-")) return show ? text : "--:--";
-  const [h, m, s] = text.split(":");
-  const tail = show ? `${m}:${s}` : m;
-  if (ck !== "12" && ck !== "12s") return `${h}:${tail}`;
-  return `${Number(h) % 12 || 12}:${tail} ${Number(h) < 12 ? "AM" : "PM"}`;
+export function panelClock(time: string | undefined, ck: ClockFormat, elapsedMs = 0, seconds = true): string {
+  const { text, suffix } = clockFace(advanceClock(time, elapsedMs), ck, !seconds);
+  return suffix ? `${text} ${suffix}` : text;
 }
 
 // ---------------------------------------------------------------- footer

@@ -350,7 +350,7 @@ function NoFeedsPage({ spec, w, h, offline }: { spec: ThemeSpec; w: number; h: n
 // ---------------------------------------------------------------- chrome
 
 /** Only the clock redraws each second. It keeps running while the link is lost, as the panel's does. */
-function PanelClock({ time, ck, x, ink }: { time?: string; ck?: string; x: number; ink: string }) {
+function PanelClock({ time, ck, x, ink }: { time?: string; ck?: DevicePayload["ck"]; x: number; ink: string }) {
   const [reading, setReading] = useState<{ time?: string; elapsed: number }>({ elapsed: 0 });
   useEffect(() => {
     const from = performance.now();
