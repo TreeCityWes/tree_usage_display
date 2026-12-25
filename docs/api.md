@@ -18,14 +18,14 @@ What the CYD, the phone and the overlay draw. Its keys are short to keep it smal
 | Key | Meaning |
 | --- | --- |
 | `t`, `hdr`, `i` | Server time, title, and milliseconds until the next request |
-| `a` | Feeds over a mark right now |
+| `a` | Feeds over a mark right now, or on course to run out before they reset |
 | `f` | The feeds, in display order |
 | `f[].n`, `p`, `lv` | Short name, highest percent used, and level: `ok`, `warn` or `crit` |
 | `f[].wa`, `ca` | Warning and critical marks |
 | `f[].st` | `1` when stale |
 | `f[].g` | `1` when ghosted |
 | `f[].login` | `1` when the program behind the feed has to be signed in again on the server. `st` is then `1` too |
-| `f[].eta` | `FULL ~3:40PM`, `FULL ~TUE 5PM` or `FULL ~JAN 12`: when a limit runs out at the present rate |
+| `f[].eta` | `FULL ~3:40PM`, `FULL ~TUE 5PM` or `FULL ~JAN 12`: when a limit runs out at the present pace. A leading window code, as in `M FULL ~THU 12AM`, names the limit when it is not the fullest one. At most 17 characters |
 | `f[].rw` | Drawer Meters only, on the feed that hits a limit first: the limit `k` and the minutes left `m`, `0` when it is full |
 | `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv`, and minutes to the reset `r` |
 | `dim`, `demo`, `o`, `th`, `fc` | Quiet hours, demo mode, landscape, palette and face. Left out when they are at their defaults |

@@ -146,7 +146,7 @@ export function footerRight(
 
 /** The alerts among the feeds this phone shows, counted as the server counts `payload.a`. */
 export function countAlerts(feeds: readonly DeviceFeed[]): number {
-  return eligibleFeeds(feeds).filter((f) => f.lv !== "ok").length;
+  return eligibleFeeds(feeds).filter((f) => f.lv !== "ok" || f.eta !== undefined).length;
 }
 
 /** The footer's left item. */

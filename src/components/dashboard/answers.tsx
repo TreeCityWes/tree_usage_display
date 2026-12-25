@@ -13,14 +13,14 @@ function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: Icon
   return (
     <section
       aria-label={label}
-      className={cn("relative min-w-0 rounded-md border border-line bg-panel p-4 sm:px-5", answer.feedId && "transition-colors hover:border-edge")}
+      className={cn("relative min-w-0 rounded-md border border-line bg-panel px-4 py-3 sm:p-4 sm:px-5", answer.feedId && "transition-colors hover:border-edge")}
     >
       <h2 className="flex items-center gap-2 text-sm font-medium text-dim">
         <Icon name={icon} size={18} />
         {label}
       </h2>
-      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4">
-        <p className="min-w-0 font-heading text-2xl leading-tight font-semibold text-text [overflow-wrap:anywhere]">
+      <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-4 sm:mt-1.5">
+        <p className="min-w-0 font-heading text-xl sm:text-2xl leading-tight font-semibold text-text [overflow-wrap:anywhere]">
           {answer.feedId ? (
             <PanelLink href={feedHref(answer.feedId)} onOpen={onOpen} className="rounded-sm after:absolute after:inset-0">
               {answer.title}
@@ -29,9 +29,10 @@ function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: Icon
             answer.title
           )}
         </p>
-        {answer.value && <p className={cn("t-num text-2xl leading-tight whitespace-nowrap", TONE[answer.tone])}>{answer.value}</p>}
+        {answer.value && <p className={cn("t-num text-xl leading-tight sm:text-2xl whitespace-nowrap", TONE[answer.tone])}>{answer.value}</p>}
       </div>
-      <p className="mt-1 text-sm text-pretty text-dim">{answer.text}</p>
+      {/* On a phone the headline has just said this, and the card opens the feed with the rest. */}
+      <p className={cn("mt-1 text-sm text-pretty text-dim", answer.value && "max-sm:sr-only")}>{answer.text}</p>
     </section>
   );
 }
@@ -80,7 +81,7 @@ function runOutAnswer(list: Entry[], resets: UpcomingReset[], now: number): Answ
 /** The two questions the headline leaves open. */
 export function Answers({ list, resets, now, onOpen, className }: { list: Entry[]; resets: UpcomingReset[]; now: number; onOpen: (href: string) => void; className?: string }) {
   return (
-    <div className={cn("grid gap-4 sm:grid-cols-2", className)}>
+    <div className={cn("grid gap-2 sm:grid-cols-2 sm:gap-4", className)}>
       <AnswerCell label="Use next" icon="bolt" answer={nextAnswer(list, now)} onOpen={onOpen} />
       <AnswerCell label="Runs out first" icon="stale" answer={runOutAnswer(list, resets, now)} onOpen={onOpen} />
     </div>

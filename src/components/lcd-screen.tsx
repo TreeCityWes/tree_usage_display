@@ -132,7 +132,7 @@ function RosterRowMarks({ geom, page, spec, scrW, offline }: { geom: RosterRowGe
     <g>
       {geom.sepY >= 0 && <rect x={CYD_EDGE} y={geom.sepY} width={scrW - 2 * CYD_EDGE} height={1} fill={spec.panel} />}
       <TftText x={page.nameX} y={geom.nameY} font={page.font} ink={cydFaceTextInk(spec, offline)} text={geom.name} />
-      <TftText x={geom.statusX} y={geom.statusY} ink={spec.dim} text={geom.status} />
+      <TftText x={geom.statusX} y={geom.statusY} ink={geom.statusKind === "eta" && !muted ? spec.warn : spec.dim} text={geom.status} />
       {geom.slots.map((slot, j) => {
         const ink = cydFaceLevelInk(spec, slot.win?.lv ?? "ok", muted || slot.idle || slot.waiting);
         const y = geom.top + slot.textDy;

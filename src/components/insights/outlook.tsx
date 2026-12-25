@@ -75,7 +75,7 @@ export function UseNext({ list, feeds }: { list: Suggestion[]; feeds: FeedSnapsh
                   </div>
                   <span className="shrink-0 text-right">
                     <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{Math.round(s.left)}%</span>
-                    <span className="block text-xs text-dim">left now</span>
+                    <span className="block text-xs text-dim">{s.limit.includes("’") ? "left" : `${s.limit} left`.trim()}</span>
                   </span>
                 </li>
               );
@@ -172,13 +172,23 @@ const STATE_WORD: Record<OutlookState, string> = {
   unknown: "Unknown",
 };
 
-/** The state of a feed in one or two words, with its shape. */
-export function pill(binding: WindowOutlook | null, level: OutlookLevel): { state: StatusState; word: string } {
+/** "Out in 51 min", "Out Sunday", "Out in 11 days": how soon is what tells one run-out from another. */
+function outWord(at: number, now: number): string {
+  const minutes = Math.max(1, Math.floor((at - now) / 60_000));
+  if (minutes < 60) return `Out in ${minutes} min`;
+  if (at - now < DAY) return `Out in ${Math.floor(minutes / 60)} h`;
+  if (at - now < 6 * DAY) return `Out ${new Date(at).toLocaleDateString("en-US", { weekday: "long" })}`;
+  return `Out in ${Math.floor((at - now) / DAY)} days`;
+}
+
+/** The state of a feed in one or two words, with its shape. Every page takes its verdict from here. */
+export function pill(binding: WindowOutlook | null, level: OutlookLevel, now: number): { state: StatusState; word: string } {
   if (!binding) return { state: "off", word: "Waiting" };
   if (binding.state === "too-early" && level !== "ok") return { state: LEVEL_STATUS[level], word: "High early" };
   if (binding.state === "unknown" || binding.state === "too-early") return { state: "stale", word: STATE_WORD[binding.state] };
   if (runOutKind(binding) === "rough") return { state: LEVEL_STATUS[level], word: "May run out" };
   if (binding.state === "lasts" && level !== "ok") return { state: LEVEL_STATUS[level], word: "Tight" };
+  if (binding.state === "runs-out" && binding.runsOutAt !== null) return { state: LEVEL_STATUS[binding.level], word: outWord(binding.runsOutAt, now) };
   return { state: LEVEL_STATUS[level], word: STATE_WORD[binding.state] };
 }
 
@@ -205,7 +215,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
       />
       <ul className="grid gap-x-10 lg:grid-cols-2">
         {rows.map(({ feed, outlook }) => {
-          const { state, word } = pill(outlook.binding, outlook.level);
+          const { state, word } = pill(outlook.binding, outlook.level, now);
           return (
             <li key={feed.id} className="border-t border-line py-4">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">

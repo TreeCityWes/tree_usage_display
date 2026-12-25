@@ -13,17 +13,20 @@ export const SORTS: { value: SortKey; label: string }[] = [
   { value: "reset", label: "Next reset" },
 ];
 
+/** The last card fills its row, so the grid never ends in a hole. */
+const LAST =
+  "@[41rem]:@max-[62rem]:last:odd:col-span-2 @[62rem]:last:nth-[3n+1]:col-span-3 @[62rem]:last:nth-[3n+2]:col-span-2";
+
 type Props = {
   list: Entry[];
   now: number;
-  demo: boolean;
   prefs: DashboardPrefs;
   onPrefs: (change: Partial<DashboardPrefs>) => void;
   onOpen: (href: string) => void;
   className?: string;
 };
 
-export function FeedsSection({ list, now, demo, prefs, onPrefs, onOpen, className }: Props) {
+export function FeedsSection({ list, now, prefs, onPrefs, onOpen, className }: Props) {
   const groups = grouped(arrange(list, prefs.sort, now), prefs.group);
   const both = list.some((e) => e.feed.group === "api") && list.some((e) => e.feed.group !== "api");
   const columns = WINDOW_KEYS.filter((key) => list.some((e) => e.feed.windows[key].metered));
@@ -74,11 +77,13 @@ export function FeedsSection({ list, now, demo, prefs, onPrefs, onOpen, classNam
                 </ul>
               </div>
             ) : (
-              <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4">
-                {group.list.map((entry) => (
-                  <FeedCard key={entry.feed.id} entry={entry} now={now} demo={demo} onOpen={onOpen} lone={list.length === 1} />
-                ))}
-              </ul>
+              <div className="@container">
+                <ul className="grid gap-4 @[41rem]:grid-cols-2 @[62rem]:grid-cols-3">
+                  {group.list.map((entry) => (
+                    <FeedCard key={entry.feed.id} entry={entry} now={now} onOpen={onOpen} lone={list.length === 1} className={LAST} />
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         ))}

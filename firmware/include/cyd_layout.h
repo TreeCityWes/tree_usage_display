@@ -223,6 +223,21 @@ static inline void cydDurShort(char* out, size_t n, long min) {
   else if (min < 6000) snprintf(out, n, "%ldH", min / 60);
   else snprintf(out, n, "%ldD", min / 1440);
 }
+// A run-out (FeedData.eta) without its word: `FULL ~SUN 4AM` as `~SUN 4AM`. A window's code in front stays:
+// `W FULL ~SAT 11PM` as `W ~SAT 11PM`.
+static inline void cydEtaShort(char* out, size_t n, const char* eta) {
+  const char* word = strstr(eta, "FULL ");
+  if (word) snprintf(out, n, "%.*s%s", (int)(word - eta), eta, word + 5);
+  else snprintf(out, n, "%s", eta);
+}
+// Where that is still too long: a later day keeps its day (`W ~SAT`), a time today loses its `~` (`5H 10:40PM`).
+static inline void cydEtaBrief(char* out, size_t n, const char* eta) {
+  cydEtaShort(out, n, eta);
+  char* about = strchr(out, '~');
+  char* sp = strrchr(out, ' ');
+  if (about && sp > about) *sp = 0;
+  else if (about) memmove(about, about + 1, strlen(about));
+}
 // The full reset form for the status slot (the phone's resetDuration): `2H 14M`, `3D 4H`, `32M`.
 static inline void cydDurFull(char* out, size_t n, long min) {
   if (min < 0) min = 0;

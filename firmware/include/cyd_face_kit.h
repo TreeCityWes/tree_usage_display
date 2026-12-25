@@ -66,8 +66,8 @@ static void cydKitText(D& dev, const CydGlyphFont& f, const char* s, int x, int 
     x += cydGlyphAdv(f, *s);
   }
 }
-// The longest form of s that fits maxW. A short last word stays ("ANTIGRAVITY 3P" -> "ANTIGRA 3P"): it is what tells
-// two feeds of one provider apart. Cut text has no mark; there is no room for one.
+// The longest form of s that fits maxW. A short last word stays ("ANTIGRAVITY 3P" -> "ANTIGR. 3P"): it is what tells
+// two feeds of one provider apart, and the point says the word before it was cut. Text cut at its end has no mark.
 static inline void cydKitFit(const CydGlyphFont& f, const char* s, int maxW, char* out, size_t outN) {
   if (outN < 24) { if (outN) out[0] = 0; return; }
   strncpy(out, s ? s : "", outN - 1);
@@ -81,14 +81,14 @@ static inline void cydKitFit(const CydGlyphFont& f, const char* s, int maxW, cha
   const int len = (int)strlen(out);
   int sp = len - 1;
   while (sp > 0 && out[sp] != ' ') sp--;
-  char tail[8] = "";
-  int head = len;
+  char tail[8] = ".";
+  int head = 0;
   if (sp > 0 && len - sp <= 4) {
-    strcpy(tail, out + sp);
+    strcpy(tail + 1, out + sp);
     head = sp;
   }
   char buf[48];
-  for (int pass = tail[0] ? 0 : 1; pass < 2; pass++) {
+  for (int pass = head ? 0 : 1; pass < 2; pass++) {
     const char* end = pass ? "" : tail;
     for (int k = (pass ? len : head) - 1; k >= (pass ? 1 : 3); k--) {
       if (out[k - 1] == ' ') continue;

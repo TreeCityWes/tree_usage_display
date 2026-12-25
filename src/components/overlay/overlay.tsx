@@ -120,7 +120,7 @@ function inkOf(p: OverlayPalette, muted: boolean, s?: Sample): GlyphInk {
     suffix: p.quiet,
     warnTick: muted ? p.quiet : p.warn,
     critTick: muted ? p.quiet : p.crit,
-    ghost: s ? p.unlit : null,
+    ghost: s ? p.ghost : null,
   };
 }
 

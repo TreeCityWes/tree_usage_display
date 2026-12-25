@@ -47,6 +47,8 @@ const LIVE: Fx[] = [
   { id: "LIVE4", name: "FABLE", w: [["W", 25, 5100]] },
   { id: "LIVE5", name: "GROK API", pd: "$8.85", w: [["BAL", 89, -1, false, "$8.85"]] },
 ];
+// Run-outs: a named window, today, a weekday, a date, and rows without one.
+const ETAS = ["W FULL ~SAT 11PM", "FULL ~8:52PM", "FULL ~SUN 4AM", "", "FULL ~JAN 12", ""];
 // The RESET word's page rules (Day 9): a 19-letter name it would cut, and a name too wide for FONT4 either way.
 const LONG: Fx[] = [
   { id: "LONG0", name: "OPENAI PLATFORM ORG", w: [["W", 10, 5100]] },
@@ -54,7 +56,7 @@ const LONG: Fx[] = [
 ];
 
 /** A fixture as the server would send it: `r` -1 means "no reset" (the firmware's `| -1L`), sent here as NaN. */
-function deviceFeed(fx: Fx): DeviceFeed {
+function deviceFeed(fx: Fx, eta = ""): DeviceFeed {
   const w = fx.w.map(([k, p, r, idle, d]): DeviceWindow => ({
     k,
     u: p,
@@ -74,6 +76,7 @@ function deviceFeed(fx: Fx): DeviceFeed {
     g: fx.g ?? 0,
     ...(fx.st ? { st: fx.st } : {}),
     ...(fx.pd ? { pd: fx.pd } : {}),
+    ...(eta ? { eta } : {}),
     w,
   };
 }
@@ -85,8 +88,8 @@ function fixtureLine(fx: Fx): string {
   return line;
 }
 
-function pageLines(landscape: boolean, label: string, fx: Fx[]): string[] {
-  const geom: RosterGeom = rosterLayout(fx.map(deviceFeed), landscape);
+function pageLines(landscape: boolean, label: string, fx: Fx[], etas: string[] = []): string[] {
+  const geom: RosterGeom = rosterLayout(fx.map((f, i) => deviceFeed(f, etas[i])), landscape);
   const p = geom.page;
   const out = [
     `page ${p.land ? "landscape" : "portrait"} ${label} n=${fx.length} font=${p.font} mode=${p.mode} transparent=${p.transparent ? 1 : 0} inner=${p.innerMin} barH=${p.barH} nameX=${p.nameX} slots=${p.slotX0}-${p.slotX1}`,
@@ -106,7 +109,7 @@ function pageLines(landscape: boolean, label: string, fx: Fx[]): string[] {
 
 /** The whole table, in the C++ test's order (emitGolden). */
 export function goldenLines(): string[] {
-  const out = [...MIX, ...SHORT, ...LIVE, ...LONG].map(fixtureLine);
+  const out = [...MIX, ...SHORT, ...LIVE, ...LONG].map((fx) => fixtureLine(fx));
   for (const landscape of [false, true]) {
     for (let n = 2; n <= 8; n += 1) {
       out.push(...pageLines(landscape, `mix-${n}`, MIX.slice(0, n)));
@@ -114,6 +117,8 @@ export function goldenLines(): string[] {
       out.push(...pageLines(landscape, `short-${n}`, SHORT.slice(0, n)));
     }
     out.push(...pageLines(landscape, "live-6", LIVE));
+    out.push(...pageLines(landscape, "eta-6", LIVE, ETAS));
+    out.push(...pageLines(landscape, "eta-2", LIVE.slice(0, 2), ["5H FULL ~10:40PM", "5H FULL ~WED 12AM"]));
     out.push(...pageLines(landscape, "long-6", [LONG[0], ...SHORT.slice(0, 5)]));
     out.push(...pageLines(landscape, "wide-2", [LONG[1], SHORT[0]]));
   }

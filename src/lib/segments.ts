@@ -104,6 +104,8 @@ export function barTickX(pct: number, trim: number): number {
 export const DIGIT_WIDTH = 0.5;
 export const DIGIT_STROKE = 0.14;
 export const DIGIT_GAP = 0.12;
+/** The hairline between an upper and a lower vertical. */
+export const DIGIT_SPLIT = 0.03;
 export const PCT_GAP = 0.08;
 export const PCT_WIDTH = 0.25;
 /** The 999+ cross's stroke, as a fraction of h. */
@@ -158,10 +160,12 @@ export function digitMetrics(h: number): DigitMetrics {
   const pctGap = Math.round(PCT_GAP * h);
   const pctW = Math.round(PCT_WIDTH * h);
   const pctH = Math.round(PCT_HEIGHT * h);
-  // g's top edge; verticals fill exactly between the horizontals.
   const gy = Math.round((h - stroke) / 2);
-  const upper = gy - stroke;
-  const lowerTop = gy + stroke;
+  // The verticals all but meet beside g, or the 1 of "61" falls apart into two dashes and reads as a colon.
+  const split = Math.max(1, Math.round(DIGIT_SPLIT * h));
+  const upperEnd = Math.floor((h - split) / 2);
+  const upper = upperEnd - stroke;
+  const lowerTop = upperEnd + split;
   const lower = h - stroke - lowerTop;
   const right = cell - stroke;
   const segments: Rect[] = [
@@ -171,7 +175,7 @@ export function digitMetrics(h: number): DigitMetrics {
     { x: 0, y: h - stroke, w: cell, h: stroke }, // d
     { x: 0, y: lowerTop, w: stroke, h: lower }, // e
     { x: 0, y: stroke, w: stroke, h: upper }, // f
-    { x: 0, y: gy, w: cell, h: stroke }, // g
+    { x: stroke, y: gy, w: cell - 2 * stroke, h: stroke }, // g, between the verticals
   ];
   const dot = Math.max(1, Math.round(pctW * 0.4));
   // Inset the slash by half its width: a renderer puts ink w/2 either side of

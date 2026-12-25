@@ -1,13 +1,13 @@
 # Departures on the CYD: every rectangle by ink role. Written by the firmware test (--emit) and compared by
 # the firmware test and vitest. scene orientation: rectangles, hash; then x y w h ink for a dumped scene.
-eight port: 1463 36bd90e9
-seven port: 1354 aaff9499
-six port: 1152 294ca331
+eight port: 1460 3c6670e6
+seven port: 1351 a06313f5
+six port: 1149 ea5d49a3
 five port: 1114 21263b27
-four port: 1031 66b61605
-three port: 979 1ea7ddac
+four port: 1028 90b83dd1
+three port: 976 bc50effa
 two port: 837 68f96b8b
-one port: 362 d86c723d
+one port: 359 71527f0a
 edges port: 1574 cb5e911a
 lost port: 1472 0b7beed1
 lost2 port: 736 5f99e8c2
@@ -1680,19 +1680,19 @@ warn port: 926 e50d59ea
 3 242 7 1 5
 4 235 5 1 5
 4 243 5 1 5
-day port: 1463 36bd90e9
+day port: 1460 3c6670e6
 day2 port: 672 f0c6e187
-rot port: 1463 d32d4e76
-four2 port: 1031 133f8531
+rot port: 1460 776e01c2
+four2 port: 1028 c72cdc41
 two2 port: 745 24f544ce
-eight land: 1332 b98830aa
-seven land: 1229 bcecf17b
-six land: 1045 df1adefd
+eight land: 1329 b5998e31
+seven land: 1226 dfa5c821
+six land: 1042 d9a34e39
 five land: 1039 505b2974
-four land: 888 e209d819
-three land: 843 79486d5a
+four land: 885 f57c2644
+three land: 840 f55e86d0
 two land: 857 380fd107
-one land: 373 a4133240
+one land: 370 0420b2c6
 edges land: 1375 590ee62c
 lost land: 1339 41c324e0
 lost2 land: 720 38ea3f3f
@@ -3198,24 +3198,24 @@ warn land: 775 975696f1
 3 186 7 1 5
 4 179 5 1 5
 4 187 5 1 5
-day land: 1332 b98830aa
+day land: 1329 b5998e31
 day2 land: 652 9c87a7ba
-rot land: 1332 7ca923f8
-four2 land: 888 53fa0d99
+rot land: 1329 93636304
+four2 land: 885 5b941986
 two2 land: 738 06d1f71b
-turn eight rot 0 port: 1507 7d9daf93
-turn eight rot 0 land: 1378 42e7e12d
-turn eight rot 198 port: 1675 d9907916
-turn eight rot 198 land: 1488 2f88d213
-turn eight rot 462 port: 1502 0606a61e
-turn eight rot 462 land: 1372 dcca09e5
-turn eight rot 825 port: 1534 595cc04f
-turn eight rot 825 land: 1408 90388d05
-turn four four2 66 port: 1128 655b9e63
-turn four four2 66 land: 954 bf50eda2
-turn four four2 231 port: 1282 2040826b
-turn four four2 231 land: 1116 8b857a95
+turn eight rot 0 port: 1484 7e81f355
+turn eight rot 0 land: 1355 ac0e0f15
+turn eight rot 198 port: 1653 4052ae69
+turn eight rot 198 land: 1466 11910162
+turn eight rot 462 port: 1506 6ccff314
+turn eight rot 462 land: 1376 1aed8553
+turn eight rot 825 port: 1555 42116225
+turn eight rot 825 land: 1429 9335c413
+turn four four2 66 port: 1136 023d7729
+turn four four2 66 land: 962 fdad2c80
+turn four four2 231 port: 1291 0ffa4dd2
+turn four four2 231 land: 1125 51d3f457
 turn two two2 99 port: 918 39dfd956
 turn two two2 99 land: 965 b5abe677
-turn lost eight 330 port: 1532 766e629d
-turn lost eight 330 land: 1378 8bcade05
+turn lost eight 330 port: 1529 63a0d028
+turn lost eight 330 land: 1375 fa91273e

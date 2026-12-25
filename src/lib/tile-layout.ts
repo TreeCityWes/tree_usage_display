@@ -150,6 +150,12 @@ export function feedState(feed: DeviceFeed): FeedState {
   return null;
 }
 
+/** The state as a display prints it. A feed that waits for its owner to sign in says so, instead of only that it is old. */
+export function stateText(feed: DeviceFeed): string {
+  const state = feedState(feed);
+  return state === "stale" && feed.login === 1 ? "SIGN IN" : (state ?? "").toUpperCase();
+}
+
 /** An idle window (`i: 1`): shown as an empty bar and `idle`, never the dial, the worst value or a reset. */
 export function isIdle(w: DeviceWindow): boolean {
   return w.i === 1;
@@ -237,6 +243,9 @@ export function windowWord(code: string, maxW: number, px: number = TEXT.word): 
 /** Shortens `text` with an ellipsis until it fits `maxW` at `px`. */
 export function fitText(text: string, maxW: number, px: number, tracking = TRACKING): string {
   if (textWidth(text, px, tracking) <= maxW) return text;
+  // A forecast that names its limit keeps its time and drops a word: `M ~THU 12AM`.
+  const forecast = text.replace(/^(\w+) FULL ~/, "$1 ~");
+  if (forecast !== text) return fitText(forecast, maxW, px, tracking);
   for (let n = text.length - 1; n > 0; n -= 1) {
     const cut = `${text.slice(0, n).trimEnd()}…`;
     if (textWidth(cut, px, tracking) <= maxW) return cut;
@@ -259,7 +268,7 @@ export type StatusItem = { text: string; tone: "dim" | "warn" };
  */
 export function statusItem(feed: DeviceFeed): StatusItem | null {
   const state = feedState(feed);
-  if (state) return { text: state.toUpperCase(), tone: "dim" };
+  if (state) return { text: stateText(feed), tone: "dim" };
   if (feed.eta) return { text: feed.eta, tone: "warn" };
   const dial = dialWindow(feed);
   if (dial && dial.k !== "BAL" && hasReset(dial)) return { text: `RESET ${resetDuration(dial.r)}`, tone: "dim" };
@@ -309,7 +318,7 @@ export function tileDescription(feed: DeviceFeed): string {
   };
   const { dial, head, rows } = detailWindows(feed, feed.w.length);
   const parts = [feed.n];
-  if (state) parts.push(state);
+  if (state) parts.push(stateText(feed).toLowerCase());
   if (dial) parts.push(windowText(dial));
   if (head) parts.push(windowText(head));
   if (feed.eta) parts.push(feed.eta);

@@ -113,7 +113,9 @@ describe("windowOutlook", () => {
     expect(w.state).toBe("runs-out");
     expect(w.runsOutAt).toBeCloseTo(NOW + DAY, -3);
     expect(w.projected).toBeCloseTo(140);
-    expect(w.level).toBe("crit");
+    // Red is for what stops you within a day.
+    expect(w.level).toBe("warn");
+    expect(look(win("week", "W", 90, 3 * DAY)).level).toBe("crit");
   });
 
   it("takes the time the screens show when there is one", () => {

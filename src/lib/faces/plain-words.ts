@@ -107,13 +107,16 @@ export function windowSentence(feed: DeviceFeed, w: DeviceWindow | undefined, { 
 
 /**
  * The projection taken apart (`formatEta` in quotas.ts makes the three forms): `FULL ~3:40PM` has a
- * clock, `FULL ~TUE 5PM` the day "Tue" and a clock, `FULL ~JAN 12` only the day "Jan 12". Null for other text.
+ * clock, `FULL ~TUE 5PM` the day "Tue" and a clock, `FULL ~JAN 12` only the day "Jan 12". A code in front,
+ * as in `M FULL ~THU 12AM`, is the window it belongs to when that is not the fullest one. Null for other text.
  */
-export function etaParts(eta: string | undefined): { day: string; clock: string; half: string } | null {
-  const m = /^FULL ~(?:([A-Z]{3}) (?:(\d{1,2})$)?)?(?:(\d{1,2}(?::\d{2})?)\s*(AM|PM))?$/i.exec(eta?.trim() ?? "");
+export function etaParts(eta: string | undefined): { day: string; clock: string; half: string; window: string } | null {
+  const text = eta?.trim() ?? "";
+  const window = /^(\w{1,3}) FULL /i.exec(text)?.[1] ?? "";
+  const m = /^FULL ~(?:([A-Z]{3}) (?:(\d{1,2})$)?)?(?:(\d{1,2}(?::\d{2})?)\s*(AM|PM))?$/i.exec(window ? text.slice(window.length + 1) : text);
   if (!m || (!m[2] && !m[3])) return null;
   const name = m[1] ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : "";
-  return { day: m[2] ? `${name} ${m[2]}` : name, clock: m[3] ?? "", half: (m[4] ?? "").toUpperCase() };
+  return { day: m[2] ? `${name} ${m[2]}` : name, clock: m[3] ?? "", half: (m[4] ?? "").toUpperCase(), window };
 }
 
 /** The projection for print, longest first: "Full at about 3:40PM", "Full about Tue 5PM", then "Full ~Tue 5PM". */
@@ -121,8 +124,15 @@ export function etaForms(eta: string): string[] {
   const p = etaParts(eta);
   if (!p) return [/^FULL NOW$/i.test(eta.trim()) ? "Full now" : eta];
   const at = [p.day, p.clock + p.half].filter(Boolean).join(" ");
-  return [`Full ${p.day ? "about" : "at about"} ${at}`, `Full ~${at}`];
+  return [`${p.window ? `${windowName(p.window)} full` : "Full"} ${p.day ? "about" : "at about"} ${at}`, `${p.window ? `${p.window} full` : "Full"} ~${at}`];
 }
+
+/** A display line that misses its room, without its first word: `RESET 3D 2H` as `3D 2H`. A window's code always stays. */
+export function shortNote(text: string): string {
+  return / FULL ~/.test(text) ? text.replace(" FULL ", " ") : text.slice(text.indexOf(" ") + 1);
+}
+
+const LIMIT: Record<string, string> = { H: "hourly", "5H": "5-hour", D: "daily", W: "weekly", M: "monthly" };
 
 /** The burn-rate projection in words: `FULL ~3:40PM` reads `At this pace, full around 3:40 pm`. */
 export function etaSentence(eta: string | undefined): string {
@@ -130,7 +140,7 @@ export function etaSentence(eta: string | undefined): string {
   const p = etaParts(eta);
   if (!p) return eta;
   const at = [p.day, p.clock && `${p.clock}\u00a0${p.half.toLowerCase()}`].filter(Boolean).join(" ").replace(/ /g, "\u00a0");
-  return `At this pace, full around ${at}`;
+  return `At this pace, ${p.window ? `${LIMIT[p.window] ?? p.window} limit ` : ""}full around ${at}`;
 }
 
 const LEVEL_RANK = { ok: 1, warn: 2, crit: 3 } as const;

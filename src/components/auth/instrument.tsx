@@ -28,7 +28,7 @@ type Face = {
 
 const FACES = {
   dial: { view: [800, 800], cx: 400, cy: 400, hub: 262, needle: 338, band: [312, 344], numerals: 370, from: -135, to: 135 },
-  tall: { view: [390, 330], cx: 195, cy: 520, hub: 270, needle: 426, band: [398, 432], numerals: 455, from: -22, to: 22 },
+  tall: { view: [390, 330], cx: 195, cy: 520, hub: 270, needle: 426, band: [398, 430], numerals: 453, from: -19.5, to: 19.5 },
   top: { view: [390, 250], cx: 195, cy: 440, hub: 270, needle: 354, band: [330, 360], numerals: 381, from: -26.5, to: 26.5 },
   side: { view: [260, 390], cx: 447, cy: 195, hub: 270, needle: 356, band: [330, 362], numerals: 386, from: -113, to: -67 },
 } satisfies Record<string, Face>;
@@ -83,7 +83,7 @@ function Scale({ face, className }: { face: Face; className: string }) {
           );
         })}
       </g>
-      <path className={styles.needle} style={{ transformOrigin: `${cx}px ${cy}px` }} d={`M${cx - 5} ${base}L${cx - 1.5} ${tip}H${cx + 1.5}L${cx + 5} ${base}Z`} />
+      <path className={styles.needle} style={{ transformOrigin: `${cx}px ${cy}px` }} d={`M${cx - 3.5} ${base}L${cx - 1.25} ${tip}H${cx + 1.25}L${cx + 3.5} ${base}Z`} />
       <circle cx={cx} cy={cy} r={hub} className={styles.hub} />
       <circle cx={cx} cy={cy} r={hub - 7} className={styles.hubLine} />
     </svg>
@@ -96,6 +96,20 @@ const LAMPS: { key: keyof Lamps; icon: IconName; label: string }[] = [
   { key: "wait", icon: "stale", label: "Wait" },
   { key: "link", icon: "unlink", label: "No server" },
 ];
+
+/** The warning lights, for the eye only: the form says the same in words. */
+function Telltales({ lamps, className }: { lamps: Lamps; className: string }) {
+  return (
+    <ul aria-hidden="true" className={className}>
+      {LAMPS.map(({ key, icon, label }) => (
+        <li key={key} data-on={lamps[key] || undefined} className={styles.lamp}>
+          <Icon name={icon} size={20} />
+          <span className="t-label">{label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export type InstrumentProps = {
   driver: NeedleDriver;
@@ -132,19 +146,11 @@ export function Instrument({ driver, variant = "dial", power = true, zones = tru
         <Scale face={FACES.top} className={styles.top} />
         <Scale face={FACES.side} className={styles.side} />
         <p className={cn(styles.plate, "font-heading text-sm font-semibold text-dim")}>Usage monitor</p>
-        {variant === "dial" && (
-          <ul className={styles.lamps}>
-            {LAMPS.map(({ key, icon, label }) => (
-              <li key={key} data-on={lamps[key] || undefined} className={styles.lamp}>
-                <Icon name={icon} size={20} />
-                <span className="t-label">{label}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {variant === "dial" && <Telltales lamps={lamps} className={styles.lamps} />}
       </div>
       <main className={styles.cover}>
         <div className={styles.body}>{children}</div>
+        {variant === "dial" && <Telltales lamps={lamps} className={cn(styles.lamps, styles.foot)} />}
       </main>
     </div>
   );

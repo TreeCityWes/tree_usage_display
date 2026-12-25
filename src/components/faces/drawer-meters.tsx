@@ -8,6 +8,7 @@ import { contrastRatio } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
 import {
   IDLE_NEEDLE_T,
+  LABEL_OUT,
   PEG_T,
   arcPath,
   canChrome,
@@ -20,6 +21,7 @@ import {
   rackSlots,
   type Box,
 } from "@/lib/faces/drawer-meters-layout";
+import { etaParts } from "@/lib/faces/plain-words";
 import type { ThemeSpec } from "@/lib/theme";
 import {
   IDLE_WORD,
@@ -30,6 +32,7 @@ import {
   isIdle,
   pctText,
   spokenDuration,
+  stateText,
   statusItem,
   tileDescription,
   windowWord,
@@ -62,6 +65,7 @@ function feedSig(feed: DeviceFeed): string {
     feed.p,
     feed.g,
     feed.st ?? "",
+    feed.login ?? "",
     feed.eta ?? "",
     feed.pd ?? "",
     feed.wa ?? "",
@@ -102,15 +106,22 @@ function numeralPaint(spec: ThemeSpec, lv: AlertLevel, quiet: boolean): string {
   return contrastRatio(spec.glow, spec.bg) >= 3 ? spec.glow : spec.text;
 }
 
-type Caption = { text: string; lv: AlertLevel; dim: boolean; title?: string };
+/** `aside` closes the line on the right: when the window resets, or `FULL …` when it runs out first. `needle` keys the line to its pointer. */
+type Caption = { text: string; lv: AlertLevel; dim: boolean; title?: string; aside?: { text: string; warn: boolean; title?: string }; needle?: 0 | 1 };
+
+/** An 11 px caption's width, near enough to decide what fits. */
+const captionW = (text: string) => text.length * 6.7;
+const NEEDLE_KEY_W = 20;
 
 function windowLabel(code: string, wide: boolean): string {
   if (!wide || !WINDOW_WORDS[code]) return code;
   return windowWord(code, 96, 11);
 }
 
-function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: number, wide: boolean): Caption[] {
+function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: number, width: number): Caption[] {
+  const wide = width > 134;
   const state = feedState(feed);
+  const word = stateText(feed);
   if (windows.length === 0) {
     const empty: Caption[] = [
       { text: state ?? "waiting", lv: "ok", dim: true },
@@ -118,27 +129,38 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
     ];
     return empty.slice(0, Math.max(1, lines));
   }
-  const primary: Caption[] = windows.map((w) =>
-    isIdle(w)
-      ? { text: `${windowLabel(w.k, wide)} ${IDLE_WORD}`, lv: "ok", dim: true }
-      : { text: `${windowLabel(w.k, wide)} ${pctText(w.p)}`, lv: w.lv, dim: false },
-  );
+  const full = etaParts(feed.eta);
+  /** The window the forecast is about: the lead one unless the text names another. */
+  const fills = !state && feed.eta ? (windows.find((w) => w.k === full?.window) ?? (full?.window ? undefined : windows[0])) : undefined;
+  const placed = new Set<DeviceWindow>();
+  const primary: Caption[] = windows.map((w, i) => {
+    const text = `${windowLabel(w.k, wide)} ${isIdle(w) ? IDLE_WORD : pctText(w.p)}`;
+    const line: Caption = { text, lv: isIdle(w) ? "ok" : w.lv, dim: isIdle(w), ...(i < 2 && windows.length > 1 && wide ? { needle: i as 0 | 1 } : {}) };
+    const room = width - captionW(text) - NEEDLE_KEY_W - 8;
+    const eta = w === fills ? feed.eta!.replace(/^\w+ (?=FULL)/, "") : "";
+    const left = !isIdle(w) && hasReset(w) && w.k !== "BAL" ? resetDuration(w.r) : "";
+    const fit = (eta ? [eta, eta.replace("FULL ", "")] : left ? [`RESET ${left}`, left] : []).find((t) => captionW(t) <= room);
+    if (!fit || lines < 2) return line;
+    placed.add(w);
+    return { ...line, aside: { text: fit, warn: eta !== "", ...(left && !eta ? { title: spokenDuration(w.r!) } : {}) } };
+  });
   const extra: Caption[] = [];
+  if (fills && !placed.has(fills)) extra.push({ text: feed.eta!, lv: "warn", dim: false });
   for (const w of windows) {
     if (isIdle(w)) continue;
-    if (hasReset(w) && w.k !== "BAL") extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
+    if (hasReset(w) && w.k !== "BAL" && (!placed.has(w) || w === fills)) extra.push({ text: `${windows.length > 1 ? `${w.k} ` : ""}RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
     if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
   }
-  if (feed.eta) extra.push({ text: feed.eta, lv: "ok", dim: true });
+  if (feed.eta && !fills && !state) extra.push({ text: feed.eta, lv: "warn", dim: false });
   if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });
   const worst = primary.reduce<AlertLevel>((lv, line) => (line.lv === "crit" || lv === "crit" ? "crit" : line.lv === "warn" || lv === "warn" ? "warn" : "ok"), "ok");
   if (lines <= 1) {
-    const text = [state, primary.map((line) => line.text).join("  ")].filter(Boolean).join("  ");
+    const text = [word, primary.map((line) => line.text).join("  ")].filter(Boolean).join("  ");
     return [{ text, lv: state ? "ok" : worst, dim: Boolean(state) || primary.every((line) => line.dim) }];
   }
   const out: Caption[] = [...primary, ...extra];
-  if (state && out.length + 1 > lines && out.length > 0) out[0] = { ...out[0], text: `${state}  ${out[0].text}`, dim: true };
-  else if (state) out.unshift({ text: state, lv: "ok", dim: true });
+  if (state && out.length + 1 > lines && out.length > 0) out[0] = { ...out[0], text: `${word}  ${out[0].text}`, dim: true, aside: undefined, needle: undefined };
+  else if (state) out.unshift({ text: word, lv: "ok", dim: true });
   return out.slice(0, lines);
 }
 
@@ -179,7 +201,7 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
   const dormant = live.length === 0;
   const first = windows[0];
   const hero = first && !isIdle(first) ? first : dialWindow(feed);
-  const numeral = hero ? numeralBox(plate.w, plate.h, dial.cx, dial.cy) : null;
+  const numeral = hero && !dial.readout ? numeralBox(plate.w, plate.h, dial.cx, dial.cy) : null;
   const shown = hero ? pctText(hero.p).replace("%", "") : "";
   const thick = Math.max(2.75, dial.r / 32);
   const thin = Math.max(1.75, dial.r / 48);
@@ -219,15 +241,19 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
       })}
       {dial.labels && !faceWord &&
         [0, 50, 100].map((mark) => {
-          const p = polar(dial.cx, dial.cy, dial.r - 16, mark / 100);
-          if (p.x < 8 || p.x > plate.w - 8 || p.y < 8 || p.y > plate.h - 8) return null;
+          const p = polar(dial.cx, dial.cy, dial.r + LABEL_OUT, mark / 100);
+          if (p.x < 8 || p.x > plate.w - 8 || p.y < 6 || p.y > plate.h - 8) return null;
           return (
-            <text key={mark} x={p.x} y={p.y} fill={ink} fontSize={11} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+            <text key={mark} x={p.x} y={p.y} fill={ink} fontSize={11} fontFamily={LCD} textAnchor={mark === 50 ? "middle" : mark ? "start" : "end"} dominantBaseline="central">
               {mark}
             </text>
           );
         })}
       {(() => {
+        if (dial.labels) {
+          const pin = polar(dial.cx, dial.cy, reach - 2, PEG_T);
+          return <circle cx={pin.x} cy={pin.y} r={1.75} fill={spec.line} />;
+        }
         const a = polar(dial.cx, dial.cy, dial.r - 2, PEG_T);
         const b = polar(dial.cx, dial.cy, dial.r + 4, PEG_T);
         return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={spec.line} strokeWidth={2} />;
@@ -260,6 +286,17 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
           </text>
         </>
       )}
+      {dial.readout && hero && (
+        <>
+          <rect x={dial.readout.x} y={dial.readout.y} width={dial.readout.w} height={dial.readout.h} fill={spec.bg} />
+          <text x={dial.readout.x + dial.readout.w / 2} y={dial.readout.y + dial.readout.h / 2 + 1} fill={numeralPaint(spec, hero.lv, quiet)} fontSize={Math.min(dial.readout.h * 0.8, (dial.readout.w - 10) / (pctText(hero.p).length * 0.56))} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+            {pctText(hero.p)}
+          </text>
+          <text x={dial.readout.x + dial.readout.w / 2} y={dial.readout.y + dial.readout.h + 13} fill={ink} fontSize={12} letterSpacing="0.06em" fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+            {windowLabel(hero.k, true)}
+          </text>
+        </>
+      )}
     </svg>
   );
 }
@@ -268,10 +305,11 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
   const state = feedState(feed);
   const quiet = offline || state !== null;
   const chrome = canChrome(box.w, box.h, box.h > 160 ? 4 : windows.length > 1 ? 2 : 2);
-  const wide = box.w > 150;
-  const lines = captionsFor(feed, windows, chrome.lines, wide);
+  const lines = captionsFor(feed, windows, chrome.lines, chrome.captions.w);
   const dormant = windows.length === 0 || windows.every(isIdle);
-  const lampLv = windows.length === 1 ? windows[0].lv : feed.lv;
+  const level = windows.length === 1 ? windows[0].lv : feed.lv;
+  // The lamp is the glance: a limit that runs out before its reset lights it, however low the needle still is.
+  const lampLv = level === "ok" && feed.eta ? "warn" : level;
   const lamp = lampVisual(lampKind(quiet, dormant, lampLv), spec, ambient, snap);
   const frame: CSSProperties = {
     position: "absolute",
@@ -309,13 +347,15 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
       <span aria-hidden style={{ position: "absolute", left: chrome.lamp.x, top: chrome.lamp.y, width: chrome.lamp.w, height: chrome.lamp.h, boxSizing: "border-box", border: `1px solid ${spec.line}`, background: spec.bg }}>
         <span style={{ display: "block", width: "100%", height: "100%", background: lamp.color, opacity: lamp.opacity, animation: lamp.animation }} />
       </span>
-      <span aria-hidden style={{ position: "absolute", left: chrome.plate.x, top: chrome.plate.y, width: chrome.plate.w, height: chrome.plate.h, overflow: "hidden" }}>
+      <span aria-hidden style={{ position: "absolute", left: chrome.plate.x, top: chrome.plate.y, width: chrome.plate.w, height: chrome.plate.h, overflow: "hidden", opacity: quiet ? 0.5 : 1 }}>
         <FacePlate spec={spec} plate={{ ...chrome.plate, x: 0, y: 0 }} feed={feed} windows={windows} quiet={quiet} snap={snap} delay={delay} />
       </span>
       <span style={{ position: "absolute", left: chrome.captions.x, top: chrome.captions.y, width: chrome.captions.w, height: chrome.captions.h, overflow: "hidden" }}>
         {lines.map((line, i) => (
           <span key={`${line.text}${i}`} title={line.title} style={{ display: "block", fontSize: chrome.captionSize, lineHeight: "14px", color: captionPaint(spec, line.lv, quiet, line.dim), whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {line.needle !== undefined && <span aria-hidden style={{ display: "inline-block", width: 14, height: line.needle === 0 ? 4 : 1.5, marginRight: 6, verticalAlign: "middle", background: "currentColor" }} />}
             {line.text}
+            {line.aside && <span title={line.aside.title} style={{ float: "right", color: line.aside.warn ? captionPaint(spec, "warn", quiet, false) : dimOn(spec, spec.panel) }}>{line.aside.text}</span>}
           </span>
         ))}
       </span>
@@ -338,14 +378,16 @@ function SpareBay({ spec, box, feeds, offline }: { spec: ThemeSpec; box: Box; fe
   const rw = next?.rw;
   const shown = feeds !== undefined && (rw !== undefined || !feeds.some((f) => f.eta));
   const dim = dimOn(spec, spec.panel);
-  const value = !rw ? "NO ETA" : rw.m === 0 ? "FULL" : `~${resetDuration(rw.m)}`;
+  // With no live reading there is no all-clear to give.
+  const blind = offline || !feeds?.some((f) => feedState(f) === null);
+  const value = !rw ? (blind ? "---" : "NONE DUE") : rw.m === 0 ? "FULL" : `~${resetDuration(rw.m)}`;
   const ink = !rw || offline ? dimOn(spec, spec.bg) : levelColor(spec, rw.m === 0 ? "crit" : "warn");
   const well = { w: Math.min(box.w - 24, 168), h: Math.max(26, Math.min(48, box.h * 0.3)) };
   const size = Math.min(well.h * 0.62, (well.w - 12) / Math.max(1, value.length * 0.6));
   return (
     <div
       aria-hidden={!shown}
-      aria-label={shown ? (rw ? `Runs out first: ${next?.n}, ${rw.m === 0 ? "full now" : `in about ${spokenDuration(rw.m)}`}` : "No limit is on course to run out") : undefined}
+      aria-label={shown ? (rw ? `Runs out first: ${next?.n}, ${rw.m === 0 ? "full now" : `in about ${spokenDuration(rw.m)}`}` : blind ? "No live reading to forecast from" : "No limit is on course to run out") : undefined}
       role={shown ? "img" : undefined}
       style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, boxSizing: "border-box", background: spec.panel, border: `1px solid ${spec.line}`, overflow: "hidden" }}
     >

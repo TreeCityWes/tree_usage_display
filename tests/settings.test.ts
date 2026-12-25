@@ -28,13 +28,17 @@ function metered(): Store {
   return applyCollectorWindows(s, "openai", { day: { used: 3.5 } }, T0);
 }
 const CONFIGURED = new Set(["cursor", "claude", "claude-fable", "openai"] as const);
-const wire = (s: Store, configured?: Parameters<typeof toDevicePayload>[2]) =>
-  JSON.stringify(withoutClock({ ...toDevicePayload(s, T0, configured), t: "T" }));
+/** Without `eta`, which now also carries the average pace and is worded in the server's own time zone. */
+const wire = (s: Store, configured?: Parameters<typeof toDevicePayload>[2]) => {
+  const payload = withoutClock({ ...toDevicePayload(s, T0, configured), t: "T" });
+  return JSON.stringify({ ...payload, f: payload.f.map((f) => ({ ...f, eta: undefined })) });
+};
 
 describe("a default store's device payload", () => {
   it("is byte for byte what it was before the new settings", () => {
     expect(wire(createDefaultStore(T0))).toBe(GOLDEN_DEFAULT);
     expect(wire(metered(), CONFIGURED)).toBe(GOLDEN_METERED);
+    expect(toDevicePayload(metered(), T0, CONFIGURED).f.map((f) => f.eta !== undefined)).toEqual([false, false, true, false]);
   });
 });
 

@@ -287,8 +287,9 @@ static void runwayChecks() {
           const CydFaceGrid grid = cydFaceGrid(box, n, DM_GAP);
           for (const FacePrim& p : dev.prims)
             CHECK(insideAnyCell(box, grid, p.box), "runway overflow: %s", p.text.c_str());
-          CHECK(hasText(dev, "LOGIN"), "missing login");
+          CHECK(hasText(dev, "SIGN IN"), "missing sign in");
           CHECK(hasText(dev, "OFFLINE") == !up, "link state");
+          CHECK(!hasText(dev, "NONE DUE") || up, "all-clear while offline");
           CHECK(hasText(dev, "FULL") == (up && minutes == 0), "full state");
           CHECK(hasText(dev, "~25M") == (up && minutes == 25), "forecast state");
         }

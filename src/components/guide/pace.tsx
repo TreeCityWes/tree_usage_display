@@ -62,7 +62,7 @@ export function Pace() {
           items={[
             <>Early on. Nothing is forecast in the first {Math.round(TOO_EARLY * 100)}% of a period, or the first {Math.round(ROUGH * 100)}% if you have used little. Just after that it is marked as a rough guess.</>,
             <>When your day is about to change. It assumes you carry on as before, and it does not know about lunch, sleep or weekends.</>,
-            <>After a burst. <b className="text-text">FULL ~3:40PM</b> on a display is worked out from roughly the last half hour.</>,
+            <>After a burst. <b className="text-text">FULL ~3:40PM</b> on a display follows roughly the last half hour while your use is climbing.</>,
             <>When the feed is stale or gives no reset time. Then no forecast is shown at all.</>,
           ]}
         />

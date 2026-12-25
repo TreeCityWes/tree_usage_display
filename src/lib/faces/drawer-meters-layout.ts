@@ -164,34 +164,56 @@ export type Dial = {
   fine: boolean;
   mirror: boolean;
   labels: boolean;
+  /** A plate much wider than its arc: the arc moves left, and this window beside it holds the number at full size. */
+  readout: Box | null;
 };
+
+/** Room above the arc for its printed numbers, which stand outside the needle's sweep. */
+const LABEL_ROOM = 14;
+/** How far out from the arc a printed number is centred. */
+export const LABEL_OUT = 11;
+/** What "100" takes beside the arc, with a little air before the plate's edge. */
+const LABEL_W = 23;
+/** Half the arc's width, as a share of its radius: the sweep stops 0.62 rad above level. */
+const HALF_ARC = Math.cos(0.62);
 
 /**
  * Pivot and radius inside a face plate. The sweep rises above the pivot
  * (t = 0.5 is straight up), so the radius is the room above the pivot,
  * not the few pixels left under it. A tall plate drops the pivot so a
- * numeral window can sit beneath the card.
+ * numeral window can sit beneath the card, and a wide one puts it beside the arc.
  */
 export function meterDial(w: number, h: number): Dial {
   const tall = h > 90;
   const room = tall ? 8 : 3;
-  const drop = tall ? 28 : 2;
+  const wide = h >= 56 && w >= h * 2.2;
+  const drop = wide ? 0 : tall ? 28 : 2;
   let cy = Math.max(8, h - room - drop);
-  const top = tall ? 8 : 3;
-  let r = Math.min(Math.max(0, w) * 0.48 - 2, cy - top);
+  const roomy = h > 72 && w > 80;
+  const top = (tall ? 8 : 3) + (roomy ? LABEL_ROOM : 0);
+  // The numbers at the ends of the arc need their width too.
+  const labelled = Math.min((w / 2 - LABEL_W) / HALF_ARC - LABEL_OUT, cy - top);
+  const spread = Math.min(Math.max(0, w) * 0.48 - 2, cy - top);
+  const labels = roomy && (wide ? spread : labelled) > 40;
+  let r = labels && !wide ? Math.min(labelled, spread) : spread;
   const maxR = Math.max(1, Math.min(Math.max(1, cy - 1), Math.max(1, w / 2 - 1)));
   r = Math.min(Math.max(1, r), maxR);
   if (!Number.isFinite(r)) r = 1;
   if (!Number.isFinite(cy)) cy = h / 2;
   if (cy - r < 1) cy = r + 1;
   if (cy > h - 1) cy = Math.max(r + 1, h - 1);
+  const half = r * HALF_ARC + (labels ? 28 : 8);
+  const left = wide ? half + 2 : w / 2;
+  const beside = left + half + 6;
+  const readout = wide && w - beside >= 58 ? { x: beside, y: Math.round(h * 0.16), w: Math.min(w - beside - 10, 110), h: Math.round(Math.min(h * 0.5, 56)) } : null;
   return {
-    cx: w / 2,
+    cx: readout ? left : w / 2,
     cy,
     r,
     fine: w > 90 && r > 28,
     mirror: w > 110 && r > 36,
-    labels: r > 46 && h > 72 && w > 80,
+    labels,
+    readout,
   };
 }
 

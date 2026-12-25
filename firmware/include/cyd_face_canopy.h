@@ -293,8 +293,19 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
     row++;
   };
   if (*state) line("", quiet, state, quiet);
-  if (w) line(w->k, code, t, quiet);
-  if (w && !*state && f.eta && *f.eta && c.lines > f.nW) line("", quiet, f.eta, ink.linkUp ? ink.warn : quiet);
+  // The run-out takes its own line, or the reset's where there is none to spare. A window's code always stays.
+  char eta[24] = "";
+  const bool runs = w && !*state && f.eta && *f.eta, swap = runs && c.lines <= f.nW;
+  const char* own = swap && !strncmp(f.eta, "FULL ", 5) ? w->k : "";
+  if (runs) {
+    const int room = c.lineW - (*own ? cydKitWidth(CYD_FONT_S, own) + 5 : 0);
+    if (*own) cydEtaShort(eta, sizeof(eta), f.eta);
+    else snprintf(eta, sizeof(eta), "%s", f.eta);
+    if (cydKitWidth(CYD_FONT_S, eta) > room) cydEtaShort(eta, sizeof(eta), f.eta);
+    if (cydKitWidth(CYD_FONT_S, eta) > room) cydEtaBrief(eta, sizeof(eta), f.eta);
+  }
+  if (w && !swap) line(w->k, code, t, quiet);
+  if (runs) line(own, code, eta, ink.linkUp ? ink.warn : quiet);
   for (int k = 0; k < f.nW && k < 3; k++) {
     const CydFaceWin& o = f.w[k];
     if (&o == w) continue;

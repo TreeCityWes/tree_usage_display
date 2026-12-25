@@ -23,9 +23,9 @@ const parse = (query: string) => parseOptions(Object.fromEntries(new URLSearchPa
 const live = { offline: false };
 
 describe("overlay options", () => {
-  it("defaults to a transparent bar on a 1080p canvas", () => {
+  it("defaults to a softly backed bar on a 1080p canvas", () => {
     expect(parse("")).toEqual(defaultOptions("bar"));
-    expect(defaultOptions().bg).toBe("transparent");
+    expect(defaultOptions().bg).toBe("soft");
   });
 
   it("round-trips every option through the address", () => {

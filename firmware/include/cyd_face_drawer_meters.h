@@ -230,9 +230,9 @@ int dmPack(const CydFaceFeed& f, int capW, int maxLines, bool lead, M m2, DmCap*
   if (f.state == CYD_STATE_STALE || f.state == CYD_STATE_TRACKED) cand[nc++] = DmCap{DM_IT_STATE, 0, 0, 0};
   for (int k = 0; k < f.nW && k < 3; k++)
     if (k != f.dial) cand[nc++] = DmCap{DM_IT_WIN, (uint8_t)k, 0, 0};
+  if (f.eta && f.eta[0]) cand[nc++] = DmCap{DM_IT_ETA, 0, 0, 0};
   if (dmLeadReset(f)) cand[nc++] = DmCap{DM_IT_RESET, 0, 0, 0};
   if (dmDollar(f)[0]) cand[nc++] = DmCap{DM_IT_DOLLAR, 0, 0, 0};
-  if (f.eta && f.eta[0]) cand[nc++] = DmCap{DM_IT_ETA, 0, 0, 0};
   int n = 0, line = 0, x = 0;
   *used = 0;
   char buf[32];
@@ -307,7 +307,7 @@ uint8_t dmWinText(const DmCard& c, const CydFaceFeed& f, M m, char* out, size_t 
   const bool hasDial = f.dial >= 0 && f.dial < f.nW;
   char s[12];
   if (f.login || f.state == CYD_STATE_STALE) {
-    snprintf(s, sizeof(s), "%s", f.login ? "LOGIN" : "STALE");
+    snprintf(s, sizeof(s), "%s", f.login ? "SIGN IN" : "STALE");
   } else if (hasDial) {
     if (c.winKind == DM_WIN_SEG) return 0;
     const int p = f.w[f.dial].pct;
@@ -506,7 +506,7 @@ void dmDrawRunway(D& dev, const CydRect& b, const CydFaceFeed* feeds, int n, con
     live++;
     if (f.runwayKey && *f.runwayKey && f.runwayMin >= 0) next = &f;
   }
-  char title[16] = "RUNWAY", value[20] = "NO ETA", detail[24];
+  char title[16] = "RUNWAY", value[20] = "NONE DUE", detail[24];
   uint16_t col = ink.dim;
   if (next) {
     snprintf(title, sizeof(title), "RUNWAY %.3s", next->runwayKey);
@@ -519,6 +519,7 @@ void dmDrawRunway(D& dev, const CydRect& b, const CydFaceFeed* feeds, int n, con
     cydFitText(next->name, b.w - 6, [&dev](const char* t) { return dev.textWidth(t, 2); }, detail, sizeof(detail));
   } else {
     snprintf(detail, sizeof(detail), "%d LIVE", live);
+    if (!ink.linkUp || !live) strcpy(value, "---");  // no live reading, no all-clear
     if (!ink.linkUp) strcpy(detail, "OFFLINE");
   }
   if (next && dev.textWidth(title, 2) > b.w - 6) snprintf(title, sizeof(title), "ETA %.3s", next->runwayKey);

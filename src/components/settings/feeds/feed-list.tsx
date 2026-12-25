@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useUiTheme } from "@/components/display-theme";
-import { Badge, Icon, Meter, meterLevel, providerIcon, StatusIcon, Switch, useToast } from "@/components/ui";
+import { Badge, Icon, Meter, providerIcon, StatusIcon, Switch, useToast } from "@/components/ui";
+import { pill } from "@/components/insights/outlook";
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
+import { feedOutlook } from "@/lib/insights";
 import { cn } from "@/lib/utils";
 import type { ConfigFeed } from "../types";
 import { useConfig } from "../use-config";
@@ -11,12 +13,6 @@ import { useFeeds } from "./context";
 import { FeedEditor } from "./feed-editor";
 import { dropIndex, fullOrder, moveItem, screenOrder, stepAside, type Extent } from "./order";
 import { feedStatus } from "./status";
-
-const LEVEL = {
-  ok: null,
-  warn: { state: "warn" as const, text: "High" },
-  crit: { state: "crit" as const, text: "Critical" },
-};
 
 type RowProps = {
   feed: ConfigFeed;
@@ -40,7 +36,10 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
   const hasReading = feed.enabled && snapshot !== undefined && Object.values(snapshot.windows).some((w) => w.metered && !w.idle);
   const pct = hasReading ? Math.round(snapshot.worstPct) : null;
   const muted = feed.ghost || snapshot?.stale === true;
-  const level = pct === null || muted ? null : LEVEL[meterLevel(pct, feed.warnAt, feed.critAt)];
+  // The verdict in the dashboard's own words. A feed that is fine needs none.
+  const outlook = pct === null || muted ? null : feedOutlook(snapshot!, readings!.now);
+  const verdict = outlook && pill(outlook.binding, outlook.level, readings!.now);
+  const level = verdict?.state === "warn" || verdict?.state === "crit" ? { state: verdict.state, text: verdict.word } : null;
 
   return (
     <li
@@ -88,10 +87,10 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
                 <span aria-hidden="true" className="hidden w-28 md:block lg:w-36">
                   <Meter label="" value={pct} warnAt={feed.warnAt} critAt={feed.critAt} muted={muted} className="mb-0" />
                 </span>
-                <span className={cn("t-num flex min-w-11 flex-col sm:min-w-14 items-end text-lg leading-tight", muted ? "text-dim" : "text-text")}>
+                <span className={cn("t-num flex min-w-11 flex-col items-end sm:min-w-14 md:min-w-26 text-lg leading-tight", muted ? "text-dim" : "text-text")}>
                   {pct}%
                   {level && (
-                    <span className={cn("flex items-center gap-1 font-sans text-2xs font-semibold", level.state === "warn" ? "text-warn" : "text-crit")}>
+                    <span className={cn("flex items-center gap-1 font-sans text-2xs font-semibold whitespace-nowrap", level.state === "warn" ? "text-warn" : "text-crit")}>
                       <Icon name={level.state} size={12} />
                       {level.text}
                     </span>

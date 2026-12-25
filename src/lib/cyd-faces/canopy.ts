@@ -2,6 +2,7 @@
  * Canopy on the CYD, a mirror of firmware/include/cyd_face_canopy.h (which documents the grammar). Both print
  * firmware/tests/golden/face_canopy.txt; change both together.
  */
+import { etaBrief, etaShort } from "@/lib/roster-layout";
 import { cydFaceCell, cydFaceGrid, type CydFaceGrid, type CydRect } from "@/lib/cyd-face";
 import {
   clampPct, CydScene, idiv, INK, isBal, kitDisc, kitFigure, kitFit, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitPct,
@@ -279,8 +280,13 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
     row += 1;
   };
   if (state) line("", quiet, state, quiet);
-  if (w) line(w.k, code, next, quiet);
-  if (w && !state && f.eta && c.lines > f.w.length) line("", quiet, f.eta, d.linkUp ? INK.warn : quiet);
+  // The run-out takes its own line, or the reset's where there is none to spare. A window's code always stays.
+  const runs = w !== null && !state && f.eta !== "";
+  const swap = runs && c.lines <= f.w.length;
+  const own = swap && f.eta.startsWith("FULL ") ? w.k : "";
+  const room = c.lineW - (own ? kitWidth(S, own) + 5 : 0);
+  if (w && !swap) line(w.k, code, next, quiet);
+  if (runs) line(own, code, [own ? "" : f.eta, etaShort(f.eta)].find((t) => t && kitWidth(S, t) <= room) ?? etaBrief(f.eta), d.linkUp ? INK.warn : quiet);
   for (const o of f.w) {
     if (o === w) continue;
     line(o.k, code, o.idle ? "IDLE" : `${kitPct(o.pct)}%`, o.idle || muted ? quiet : o.lv ? kitLevelInk(o.lv, false) : text);

@@ -119,7 +119,7 @@ const STATUS_N = 32;
 const TEXT_N = 8;
 
 export type RosterMode = "beside" | "stack" | "stack-tight" | "beside-col";
-export type StatusKind = "none" | "state" | "bal" | "reset" | "spend";
+export type StatusKind = "none" | "state" | "bal" | "reset" | "spend" | "eta";
 
 export function screenSize(landscape: boolean): { w: number; h: number } {
   return landscape ? { w: 320, h: 240 } : { w: 240, h: 320 };
@@ -347,7 +347,7 @@ export function rosterSlot(p: RosterPage, k: number, m: number, code: string, pc
 /** One window as main.cpp holds it (WinData). */
 export type RosterWinIn = { k: string; pct: number; resetMin: number; idle: boolean; disp: string };
 /** One feed as main.cpp holds it (FeedData): what the layout reads. */
-export type RosterFeedIn = { name: string; stale: boolean; ghost: boolean; pd: string; w: RosterWinIn[] };
+export type RosterFeedIn = { name: string; stale: boolean; ghost: boolean; pd: string; eta: string; w: RosterWinIn[] };
 
 /** cydAsciiFold: every code point outside printable ASCII becomes one `?`, at most outN - 1 chars. */
 export function asciiFold(text: string, outN: number): string {
@@ -369,6 +369,7 @@ export function rosterFeedIn(feed: DeviceFeed): RosterFeedIn {
     stale: !!feed.st,
     ghost: !!feed.g,
     pd: (feed.pd ?? "").slice(0, 9),
+    eta: (feed.eta ?? "").slice(0, 17),
     w: feed.w.slice(0, WINS_MAX).map((w) => ({
       k: (w.k ?? "?").slice(0, 3),
       pct: intOr(w.p, 0),
@@ -422,6 +423,11 @@ export function pctText(pct: number, idle: boolean, waiting: boolean): string {
 }
 
 /** cydDurFull, the phone's resetDuration: `32M`, `4H 59M`, `3D 13H`. */
+/** cydEtaShort: a run-out without its word, `~SUN 4AM`; a window's code stays, `W ~SAT 11PM`. */
+export const etaShort = (eta: string): string => eta.replace("FULL ", "");
+/** cydEtaBrief: where that is still too long, a later day keeps its day (`W ~SAT`) and a time today loses its `~` (`5H 10:40PM`). */
+export const etaBrief = (eta: string): string => etaShort(eta).replace(/~(\S+) \S+$|~/, (_, day?: string) => (day ? `~${day}` : ""));
+
 export function durFull(min: number): string {
   const m = Math.max(0, min);
   if (m >= 1440) return `${idiv(m, 1440)}D ${idiv(m % 1440, 60)}H`;
@@ -445,7 +451,7 @@ function dollarText(disp: string, pd: string, word: string): string | null {
 }
 
 /**
- * cydRaStatusText: the state word, a live BAL window's dollar text, the
+ * cydRaStatusText: the state word, the run-out (`FULL ~SUN 4AM`, `~SUN 4AM`), a live BAL window's dollar text, the
  * soonest reset (idle and BAL skipped), then the spend. Forms longest first,
  * the first that fits the page's status room wins (`RESET 4H 59M`, `4H 59M`,
  * `4H`; `$8.85 LEFT`, `$8.85`; `$2.10 SPENT`, `$2.10`); short-form pages skip
@@ -458,6 +464,10 @@ export function rosterStatusText(p: RosterPage, f: RosterFeedIn): { text: string
   if (state) {
     kind = "state";
     cand.push(state);
+  } else if (f.eta) {
+    kind = "eta";
+    if (!p.statusShort && p.resetWord) cand.push(f.eta);
+    cand.push(etaShort(f.eta), etaBrief(f.eta));
   } else {
     const bal = balWindow(f.w);
     const soon = soonestReset(f.w);
@@ -534,9 +544,9 @@ export function rosterLayout(feeds: DeviceFeed[], landscape: boolean): RosterGeo
   let p = rosterPage(W, H, n, 2);
   const names = ins.map((f) => f.name);
   let statuses = ins.map((f) => rosterStatusText(p, f));
-  const resets = () => statuses.filter((s) => s.kind === "reset");
-  const withWord = () => resets().filter((s) => s.text.startsWith("RESET ")).length;
-  // The word is all or nothing on a page: one reset too long for it (`RESET
+  const resets = () => statuses.filter((s) => s.kind === "reset" || s.kind === "eta");
+  const withWord = () => resets().filter((s) => /^RESET |FULL /.test(s.text)).length;
+  // The word (RESET, or a run-out's FULL) is all or nothing on a page: one reset too long for it (`RESET
   // 3D 13H` misses the 84 px landscape column, `RESET 32M` fits) drops it
   // from every row. cydRaLayout.
   if (withWord() > 0 && withWord() < resets().length) {

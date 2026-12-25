@@ -5,11 +5,12 @@ import { WINDOW_KEYS, type AlertLevel, type FeedSnapshot, type FeedSource, type 
  * What the percentages mean: will a limit last until it resets, and which plan
  * to use next. Pure; times are worded in the local zone of whoever calls it.
  *
- * Two estimates exist. The screens' "FULL ~3:40PM" fits the last half hour of
- * readings (projectFullAt in quotas.ts), and arrives here as `window.fullAt`.
- * When it is present it wins, so this module never names another time than the
- * screens do. Otherwise the average since the window started is used. Anything
- * neither can support is "unknown".
+ * Two estimates exist. One fits the last half hour of readings (projectFullAt
+ * in quotas.ts) and arrives here as `window.fullAt`; when it is present it wins.
+ * Otherwise the average since the window started is used. Anything neither can
+ * support is "unknown". The screens' "FULL ~3:40PM" is this module's own answer
+ * (`feedForecast`), so no screen can be calmer than the dashboard, or name
+ * another time.
  */
 
 const MINUTE = 60_000;
@@ -89,8 +90,10 @@ export type Suggestion = {
   label: string;
   /** "ready", "low" (under NEARLY_OUT_PCT left) or "out" (at the limit). Listed in that order. */
   status: "ready" | "low" | "out";
-  /** What is left in the fullest window right now, percent. */
+  /** What is left right now, percent, of the limit the reason names. */
   left: number;
+  /** That limit in a word or two: "weekly", "5-hour", "Claude’s weekly". Empty when none is running. */
+  limit: string;
   /** Share left divided by share of time left, in the tightest window: 1 is an even pace, 2 is twice what is needed. */
   spare: number;
   /** Going faster than the limit allows for: less left than an even pace needs, or on course to run out. */
@@ -272,7 +275,7 @@ export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: n
       ...base,
       ...known,
       state: "runs-out",
-      level: runOutLevel(recent, resetAt, length, confidence),
+      level: runOutLevel(recent, resetAt, length, confidence, now),
       confidence,
       projected: resetAt === null ? null : pct + ((100 - pct) * (resetAt - now)) / (recent - now),
       runsOutAt: recent,
@@ -290,14 +293,14 @@ export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: n
   const shared = { ...base, ...known, confidence, projected: average, basis: "average" as const };
   if (average > 100) {
     const runsOutAt = start + (now - start) * (100 / pct);
-    return { ...shared, state: "runs-out", level: worse(runOutLevel(runsOutAt, resetAt, length, confidence), floor), runsOutAt };
+    return { ...shared, state: "runs-out", level: worse(runOutLevel(runsOutAt, resetAt, length, confidence, now), floor), runsOutAt };
   }
   return { ...shared, state: "lasts", level: worse(average >= TIGHT_PCT ? "warn" : "ok", floor) };
 }
 
-/** Critical when the estimate is sound and at least a tenth of the window would be spent locked out. */
-function runOutLevel(at: number, resetAt: number | null, length: number | null, confidence: Confidence): OutlookLevel {
-  if (confidence === "low" || resetAt === null || length === null) return "warn";
+/** Critical when the estimate is sound, it happens within a day, and at least a tenth of the window would be spent locked out. */
+function runOutLevel(at: number, resetAt: number | null, length: number | null, confidence: Confidence, now: number): OutlookLevel {
+  if (confidence === "low" || resetAt === null || length === null || at - now >= DAY) return "warn";
   return (resetAt - at) / length >= 0.1 ? "crit" : "warn";
 }
 
@@ -341,9 +344,9 @@ function byLimit(a: WindowOutlook, b: WindowOutlook): number {
   // Used up twice: the later reset is when it works again.
   if (a.state === "used-up") return (b.resetAt ?? Infinity) - (a.resetAt ?? Infinity) || 0;
   if (a.state === "runs-out") {
-    // The screens show the soonest recent estimate, so that one leads. Rough guesses come last.
-    const trust = (w: WindowOutlook) => (w.basis === "recent" ? 0 : w.confidence === "low" ? 2 : 1);
-    if (trust(a) !== trust(b)) return trust(a) - trust(b);
+    // The first to stop you leads, whichever way it was worked out. Rough guesses come last.
+    const rough = (w: WindowOutlook) => Number(runOutKind(w) === "rough");
+    if (rough(a) !== rough(b)) return rough(a) - rough(b);
     return (a.runsOutAt ?? 0) - (b.runsOutAt ?? 0);
   }
   return (b.projected ?? b.pct ?? 0) - (a.projected ?? a.pct ?? 0);
@@ -404,6 +407,12 @@ export function feedOutlook(feed: FeedSnapshot, now: number): FeedOutlook {
   };
 }
 
+/** The run-out every screen shows: the window that stops this feed, and when. Null while it lasts, or is too early to say. */
+export function feedForecast(feed: FeedSnapshot, now: number): { at: number; code: string } | null {
+  const { binding } = feedOutlook({ ...feed, enabled: true, configured: true }, now);
+  return binding && binding.runsOutAt !== null && runOutKind(binding) === "sound" ? { at: binding.runsOutAt, code: binding.code } : null;
+}
+
 // ---- The roster
 
 /** Fable's limit sits inside the Claude plan, so Claude's own limits hold it back too. */
@@ -462,24 +471,27 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
       if (!rooms) return [];
       const base = { feedId: feed.id, label: feed.label };
       if (rooms.length === 0) {
-        return [{ ...base, status: "ready", left: 100, spare: MAX_SPARE, tight: false, expiring: false, reason: "No limit is running, so all of it is available." }];
+        return [{ ...base, status: "ready", left: 100, limit: "", spare: MAX_SPARE, tight: false, expiring: false, reason: "No limit is running, so all of it is available." }];
       }
       const named = ({ w, owner }: Room) => (owner ? `${owner}’s ${w.name}` : `the ${w.name}`);
       const out = rooms.filter((r) => r.w.state === "used-up").sort((a, b) => byLimit(a.w, b.w))[0];
       const fullest = [...rooms].sort((a, b) => a.left - b.left)[0];
       const tight = rooms[0];
       const stops = rooms.filter((r) => runOutKind(r.w) === "sound").sort((a, b) => (a.w.runsOutAt ?? 0) - (b.w.runsOutAt ?? 0))[0];
-      const shared = { ...base, left: fullest.left, spare: tight.spare, tight: tight.spare < TIGHT_SPARE || stops !== undefined };
+      /** The number and the limit it belongs to always come from the same place as the sentence. */
+      const of = (r: Room) => ({ left: r.left, limit: `${r.owner ? `${r.owner}’s ` : ""}${r.w.name.replace(/ limit$/, "")}` });
+      const shared = { ...base, spare: tight.spare, tight: tight.spare < TIGHT_SPARE || stops !== undefined };
       const until = (r: Room) => (r.w.resetAt === null ? "" : ` until it resets ${whenWords(r.w.resetAt, now)}`);
-      if (out) return [{ ...shared, status: "out", expiring: false, reason: `${capital(named(out))} is used up${until(out)}.` }];
+      if (out) return [{ ...shared, ...of(out), status: "out", expiring: false, reason: `${capital(named(out))} is used up${until(out)}.` }];
       if (fullest.left < NEARLY_OUT_PCT) {
-        return [{ ...shared, status: "low", expiring: false, reason: `Only ${pctWords(fullest.left)} of ${named(fullest)} is left${until(fullest)}.` }];
+        return [{ ...shared, ...of(fullest), status: "low", expiring: false, reason: `Only ${pctWords(fullest.left)} of ${named(fullest)} is left${until(fullest)}.` }];
       }
       const lost = rooms.map((r) => ({ r, unused: goesUnused(r, now) })).filter((l) => l.unused !== null).sort((a, b) => (b.unused ?? 0) - (a.unused ?? 0))[0];
       // Not worth pushing when another limit is in the way.
       if (lost && !shared.tight && tight.spare >= 1 && lost.r.w.resetAt !== null) {
         return [{
           ...shared,
+          ...of(lost.r),
           status: "ready",
           expiring: true,
           reason: `Use it or lose it: about ${pctWords(lost.unused ?? 0)} of ${named(lost.r)} would go unused when it resets ${whenWords(lost.r.w.resetAt, now)}.`,
@@ -487,11 +499,11 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
       }
       if (stops) {
         const reason = `${pctWords(stops.left)} of ${named(stops)} is left, but at ${stops.w.basis === "recent" ? "the current rate" : "this pace"} it runs out ${aroundWords(stops.w.runsOutAt ?? now, now)}.`;
-        return [{ ...shared, status: "ready", expiring: false, reason }];
+        return [{ ...shared, ...of(stops), status: "ready", expiring: false, reason }];
       }
       const span = tight.w.resetAt === null ? "" : ` for the next ${durationWords(tight.w.resetAt - now).replace(/^an? /, "")}`;
       const text = `${pctWords(tight.left)} of ${named(tight)} is left${span}`;
-      return [{ ...shared, status: "ready", expiring: false, reason: shared.tight && span ? `${text}, less than an even pace needs.` : `${text}.` }];
+      return [{ ...shared, ...of(tight), status: "ready", expiring: false, reason: shared.tight && span ? `${text}, less than an even pace needs.` : `${text}.` }];
     })
     .sort((a, b) => order[a.status] - order[b.status] || Number(a.tight) - Number(b.tight) || b.spare - a.spare || b.left - a.left);
 }
@@ -537,6 +549,15 @@ export function summary(feeds: FeedSnapshot[], now: number): Summary {
     return { level, sentence: `${who} may run out early, but it is too soon to be sure.` };
   }
   const tight = known.filter(({ outlook }) => outlook.level === "warn" || outlook.level === "crit");
+  // Used a little fast for the time gone, but far from full: that is no alarm, and the screens show none.
+  const paced = tight.filter(({ feed, outlook }) => feed.level === "ok" && outlook.binding?.state === "lasts" && outlook.binding.projected !== null);
+  if (tight.length > 0 && paced.length === tight.length) {
+    const { feed, outlook } = paced[0];
+    const { projected, resetAt } = outlook.binding!;
+    const by = resetAt === null ? "" : ` by ${daysAway(resetAt, now) === 0 ? clockWords(resetAt) : dayWords(resetAt, now).trim()}`;
+    const who = paced.length === 1 ? `${feed.label} will only just last: about ${pctWords(projected!)} used${by}` : `${FEW[paced.length] ?? paced.length} feeds will only just last`;
+    return { level: "ok", sentence: `Nothing is set to run out early${unknownNote}, but ${who}.` };
+  }
   if (tight.length > 0) {
     const lead = tight.length === 1 ? `${tight[0].feed.label} is close to its limit` : `${capital(FEW[tight.length] ?? String(tight.length))} feeds are close to their limits`;
     return { level, sentence: `${lead}, but nothing is set to run out before it resets${unknownNote}.` };

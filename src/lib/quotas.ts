@@ -1,4 +1,5 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
+import { feedForecast } from "@/lib/insights";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
 import { cydFace, DEFAULT_FACE_KEY } from "@/lib/faces";
@@ -187,27 +188,35 @@ export function formatEta(at: number, now = at): string {
   if (at - now < ETA_TIME_ONLY_MS || d.toDateString() === new Date(now).toDateString()) {
     return `FULL ~${clock(d.getHours(), `:${d.getMinutes().toString().padStart(2, "0")}`)}`;
   }
-  // Round first, so 11:40PM on Monday reads TUE 12AM, not MON 12AM.
+  // To the nearest hour, but never into the next day: 11:40PM on Monday is MON 11PM, as the dashboard says "late Monday".
   const r = new Date(at + 30 * 60_000);
-  if (at - now < ETA_WEEKDAY_MS) return `FULL ~${ETA_DAYS[r.getDay()]} ${clock(r.getHours(), "")}`;
+  const hour = r.getDay() === d.getDay() ? r.getHours() : d.getHours();
+  if (at - now < ETA_WEEKDAY_MS) return `FULL ~${ETA_DAYS[d.getDay()]} ${clock(hour, "")}`;
   return `FULL ~${ETA_MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
-/**
- * Records when each window is projected to fill (`fullAt`) and returns the
- * soonest, which can be another window than the one with the highest percent.
- */
-function feedProjection(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
-  let first: FeedSnapshot["projection"];
+/** Records when each window is projected to fill at the rate of its last readings (`fullAt`). */
+function markFullAt(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
   for (const key of readingKeys(windows)) {
     const w = windows[key];
     const at = projectFullAt(state.samples?.[key], w.limit, w.resetAt, now);
-    if (at === null) continue;
-    w.fullAt = at;
-    if (!first || at < first.at) first = { at, code: w.code };
+    if (at !== null) w.fullAt = at;
   }
-  return first;
 }
+
+/**
+ * The run-out as the screens print it. They lead with the fullest window, so a
+ * time that belongs to another one carries that window's code: "M FULL ~THU 12AM".
+ * 17 chars at most, which is what the firmware holds.
+ */
+function etaText(windows: Record<WindowKey, WindowSnapshot>, { at, code }: { at: number; code: string }, now: number): string {
+  const lead = readingKeys(windows).reduce<WindowSnapshot | null>((most, key) => (most && Math.round(most.pct) >= Math.round(windows[key].pct) ? most : windows[key]), null);
+  const text = formatEta(at, now);
+  const named = `${code} ${text}`;
+  return lead && lead.code !== code && named.length <= ETA_MAX ? named : text;
+}
+/** One less than the firmware's `eta` buffer. */
+const ETA_MAX = 17;
 
 /** Appends a reading, dropping anything from a previous window and keeping the last SAMPLE_LIMIT. */
 export function appendSample(
@@ -311,8 +320,8 @@ export function feedSnapshot(
     week: windowSnapshot(feed, "week", state, thresholds),
   };
   const worstPct = Math.max(0, ...readingKeys(windows).map((key) => windows[key].pct));
-  const projection = stale ? undefined : feedProjection(windows, state, now);
-  return {
+  if (!stale) markFullAt(windows, state, now);
+  const snapshot: FeedSnapshot = {
     id: feed.id,
     label: feed.label,
     short: feed.short,
@@ -326,10 +335,11 @@ export function feedSnapshot(
     configured,
     enabled: isEnabledFeed(feed),
     stale,
-    ...(projection ? { projection, eta: formatEta(projection.at, now) } : {}),
     ...(feed.source ? { source: feed.source } : {}),
     ...thresholds,
   };
+  const projection = feedForecast(snapshot, now);
+  return projection ? { ...snapshot, projection, eta: etaText(windows, projection, now) } : snapshot;
 }
 
 export function formatClock(now: number) {
@@ -446,11 +456,12 @@ export function demoStore(store: Store, now: number): Store {
 
 /**
  * The alert count both screens show: displayed feeds that are fresh, metered,
- * non-ghost and at warn or crit. A stale or unmetered feed never raises an
- * alert it cannot back with a fresh reading.
+ * non-ghost, and either at warn or crit or on course to run out before the
+ * reset. A stale or unmetered feed never raises an alert it cannot back with a
+ * fresh reading.
  */
 export function countAlerts(feeds: DeviceFeed[]): number {
-  return feeds.filter((f) => f.g !== 1 && f.st !== 1 && f.w.length > 0 && f.lv !== "ok").length;
+  return feeds.filter((f) => f.g !== 1 && f.st !== 1 && f.w.length > 0 && (f.lv !== "ok" || f.eta !== undefined)).length;
 }
 
 /**
@@ -643,7 +654,7 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
       ...(f.stale && config?.source && source.collectors?.health?.[config.source]?.code === "login-expired"
         ? { login: 1 as const } : {}),
       ...(runway?.feed === f ? { rw: { k: runway.code, m: Math.ceil((runway.at - now) / 60_000) } } : {}),
-      ...(f.eta ? { eta: f.eta.slice(0, 16) } : {}),
+      ...(f.eta ? { eta: f.eta } : {}),
       w: metered.map((key) => {
         const w = f.windows[key];
         return {
@@ -653,7 +664,8 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
           p: Math.round(w.pct),
           lv: w.level,
           // An idle window has no reset: its `resetAt` only slides forward with the clock, so no `r` is sent.
-          ...(w.idle ? {} : { r: Math.max(0, Math.round((w.resetAt - now) / 60_000)) }),
+          // Nor does a stale reading whose reset has passed: nobody knows when the next one is.
+          ...(w.idle || (f.stale && w.resetAt <= now) ? {} : { r: Math.max(0, Math.round((w.resetAt - now) / 60_000)) }),
           ...(dollar(w) && !w.idle ? { d: usdDisplay(w) } : {}),
           ...(w.idle ? { i: 1 as const } : {}),
         };

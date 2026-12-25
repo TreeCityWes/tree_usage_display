@@ -10,16 +10,16 @@ Use the USB-C ESP32-2432S029 and the server and firmware from this revision. The
 
 | Seconds | Top left | Expected light | Runway |
 | --- | --- | --- | --- |
-| 0–8 | 58% | Slow theme-color breathing | NO ETA |
-| 8–16 | 74% | Amber breathing | NO ETA |
-| 16–24 | 84% | Amber breathing | NO ETA |
+| 0–8 | 58% | Slow theme-color breathing | NONE DUE |
+| 8–16 | 74% | Amber breathing | NONE DUE |
+| 16–24 | 84% | Amber breathing | NONE DUE |
 | 24–40 | 93% | Red pulses | Daily budget, ~6M, CLAUDE API |
-| 40–64 | 3%, 8%, 14% | Back to theme color | NO ETA |
+| 40–64 | 3%, 8%, 14% | Back to theme color | NONE DUE |
 
 The display time is accelerated. The six-minute estimate is synthetic. The demo holds the overview from seconds 4 to 44 unless a manual press overrides it. Turn off auto-rotate to keep the overview for the entire take.
 
 4. In a second take, tap once for the climbing feed's details. Hold a finger in place to check that only one advance occurs. Tap through the remaining providers to return. Runway has no extra detail page.
-5. Turn demo mode off. Check one percentage **and its window** against the source after a successful collection. A missing estimate can mean short history, flat usage or a reset that arrives first. An expired CLI login should show **LOGIN** without raising a usage warning. Renew the session on the collector host and confirm the label clears after a successful reading.
+5. Turn demo mode off. Check one percentage **and its window** against the source after a successful collection. A missing estimate can mean short history, flat usage or a reset that arrives first. An expired CLI login should show **SIGN IN** without raising a usage warning. Renew the session on the collector host and confirm the label clears after a successful reading.
 
 ## Find the light path before printing
 

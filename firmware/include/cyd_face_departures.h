@@ -6,7 +6,7 @@
 //   two lines  name over mark, status and reset; the percent flaps span both.
 //   tall       up to 4 feeds: larger name flaps across the row, larger percent, the other windows printed.
 // Percent, name, window code, reset (a balance's money) and status are flaps; the sign, the mark, the other windows
-// and the projected fill time are printed. The status word and its mark carry the level: disc ON TIME, triangle BUSY,
+// and the projected fill time are printed. The status word and its mark carry the level: disc ON TIME, triangle BUSY (or set to run out early),
 // diamond LAST CALL (CLOSING in seven cells), barred square CLOSED at the limit, ring for no live reading.
 //
 // Motion: when a payload changes a row, only the cells whose character changed turn, forward round the drum, at most
@@ -145,7 +145,7 @@ static inline CydBoardStatus cydBoardStatus(const CydFaceFeed& f, bool linkUp, i
   if (!w) return CydBoardStatus{"IDLE", CYD_MARK_RING, 3};
   if (w->pct >= 100) return CydBoardStatus{"CLOSED", CYD_MARK_BARRED, 2};
   if (w->lv >= 2) return CydBoardStatus{cells >= 9 ? "LAST CALL" : "CLOSING", CYD_MARK_DIAMOND, 2};
-  if (w->lv == 1) return CydBoardStatus{"BUSY", CYD_MARK_TRIANGLE, 1};
+  if (w->lv == 1 || (f.eta && *f.eta)) return CydBoardStatus{"BUSY", CYD_MARK_TRIANGLE, 1};
   return CydBoardStatus{"ON TIME", CYD_MARK_DISC, 0};
 }
 static inline void cydBoardPut(char* row, const CydFlapGroup& g, const char* s, bool right) {

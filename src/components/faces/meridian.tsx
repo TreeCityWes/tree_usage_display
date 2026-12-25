@@ -13,6 +13,7 @@
 
 "use client";
 
+import { shortNote } from "@/lib/faces/plain-words";
 import { memo, useMemo } from "react";
 import { BARE_BUTTON, groundInk, Numerals, SANS, sameCellProps, tweenOf, useFeedSelection, useTweenDelay } from "@/components/faces/meridian-tessera-shared";
 import type { FaceProps } from "@/components/faces/types";
@@ -166,7 +167,7 @@ function CellImpl({ feed, spec, x, y, w, h, offline, ambient, snap, onOpen }: Ce
   let nameSize = L.name.size;
   while (nameSize > Math.max(11, L.name.size * 0.72) && estW(feed.n, nameSize, 0.66, nameSize * 0.04) > L.name.w) nameSize -= 0.5;
   const noteFits = (text: string) => (L.note ? estW(text, L.note.size, 0.64, L.note.size * 0.08) <= L.note.w : false);
-  const noteText = !note || !L.note ? "" : noteFits(note.text) || !note.text.includes(" ") ? fitEst(note.text, L.note.w, L.note.size, 0.64, L.note.size * 0.08) : fitEst(note.text.slice(note.text.indexOf(" ") + 1), L.note.w, L.note.size, 0.64, L.note.size * 0.08);
+  const noteText = !note || !L.note ? "" : noteFits(note.text) || !note.text.includes(" ") ? fitEst(note.text, L.note.w, L.note.size, 0.64, L.note.size * 0.08) : fitEst(shortNote(note.text), L.note.w, L.note.size, 0.64, L.note.size * 0.08);
 
   return (
     <button

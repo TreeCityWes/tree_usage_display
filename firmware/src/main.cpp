@@ -1351,6 +1351,7 @@ uint32_t rosterKey() {
     h = cydFnv(h, fv, sizeof(fv));
     h = cydFnvStr(h, f.name);
     h = cydFnvStr(h, f.worstDisp);
+    h = cydFnvStr(h, f.eta);
     for (int k = 0; k < f.nWins && k < CYD_RA_WINS_MAX; k++) {
       const int32_t wv[3] = {(int32_t)f.w[k].resetMin, f.w[k].idle, f.w[k].pct};
       h = cydFnv(h, wv, sizeof(wv));
@@ -1378,6 +1379,7 @@ const CydRaPage &rosterLayout() {
     x.state = feedState(f);
     x.nW = f.nWins;
     x.pd = f.worstDisp;
+    x.eta = f.eta;
     for (int k = 0; k < CYD_RA_WINS_MAX; k++) {
       const bool has = k < f.nWins;
       x.w[k].k = has ? f.w[k].k : "";
@@ -1394,7 +1396,7 @@ const CydRaPage &rosterLayout() {
   return raPage;
 }
 
-// The page from rosterLayout(): separators in `panel`, each name in the page's font, its status in `dim`, then
+// The page from rosterLayout(): separators in `panel`, each name in the page's font, its status in `dim` (a run-out in `warn`), then
 // per slot the code in `accent`, the bar (slot.cells, no ticks) and the percent in its window's level colour
 // (`dim` when idle, waiting or muted). The dial window's bar follows the tween and flashes; an idle window is an
 // empty track that never moves. On a transparent page (landscape stack-tight) the name and status are drawn
@@ -1416,8 +1418,9 @@ void drawRosterA(D &dev) {
     else dev.setTextColor(textInk(), COL_BG);
     dev.drawString(r.name, p.nameX, r.nameY, p.font);
     if (r.status[0]) {
-      if (p.transparent) dev.setTextColor(COL_DIM);
-      else dev.setTextColor(COL_DIM, COL_BG);
+      const uint16_t statusInk = r.statusKind == CYD_RA_STATUS_ETA && !muted ? COL_WARN : COL_DIM;
+      if (p.transparent) dev.setTextColor(statusInk);
+      else dev.setTextColor(statusInk, COL_BG);
       dev.drawString(r.status, r.statusX, r.statusY, 2);
     }
     for (int k = 0; k < r.nSlots; k++) {

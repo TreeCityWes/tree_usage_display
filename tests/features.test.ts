@@ -113,7 +113,7 @@ describe("burn-rate ETA", () => {
     expect(eta(2026, 0, 15, 23, 50)).toBe("FULL ~11:50PM"); // today
     expect(eta(2026, 0, 16, 1, 30)).toBe("FULL ~1:30AM"); // tonight, under 12 hours away
     expect(eta(2026, 0, 16, 17, 10)).toBe("FULL ~FRI 5PM");
-    expect(eta(2026, 0, 19, 23, 40)).toBe("FULL ~TUE 12AM"); // Monday 11:40PM rounds into Tuesday
+    expect(eta(2026, 0, 19, 23, 40)).toBe("FULL ~MON 11PM"); // Monday 11:40PM rounds into Tuesday
     expect(eta(2026, 0, 21, 13, 0)).toBe("FULL ~WED 1PM");
     expect(eta(2026, 0, 22, 14, 0)).toBe("FULL ~JAN 22"); // a week out: THU would read as today
     // Early morning to late evening is over 12 hours, but it is still today.
@@ -166,17 +166,24 @@ describe("burn-rate ETA", () => {
     b.windows.week.used = 50; // 24.39 min, printed as 25 like feed A.
     const store = makeStore({ face: "drawer-meters", feeds, state: { a, b, c: makeState(0) } });
     const read = () => toDevicePayload(store, T0).f.map((f) => f.rw);
+    // At 90% by half time, B's hour is out in 4 minutes on average: sooner than its week's recent rate.
+    expect(read()).toEqual([undefined, { k: "H", m: 4 }, undefined]);
+    b.windows.hour.used = 40;
     expect(read()).toEqual([undefined, { k: "W", m: 25 }, undefined]);
+    b.windows.hour.used = 90;
     b.windows.week.idle = true;
     feeds[1].source = "codex";
     b.metered = ["hour", "week"];
+    // B's hour is 90% used at half time, so at that pace it is out in under 4 minutes, before A.
+    expect(read()[1]).toEqual({ k: "H", m: 4 });
+    b.windows.hour.used = 10;
     expect(read()[0]).toEqual({ k: "H", m: 25 });
     b.windows.hour.used = 100;
     expect(read()[1]).toEqual({ k: "H", m: 0 });
     store.collectors = { firstRunAt: T0, lastRunAt: T0, okAt: { codex: T0 }, health: { codex: { code: "login-expired", since: T0 } } };
     const payload = toDevicePayload(store, T0);
     expect(payload.f[1]).toMatchObject({ st: 1, login: 1 });
-    expect(payload.a).toBe(0);
+    expect(payload.a).toBe(1); // A, on course to run out; B is behind its login.
     expect(read()[0]).toEqual({ k: "H", m: 25 });
     delete store.collectors;
     feeds[1].ghost = true;

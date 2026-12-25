@@ -5,7 +5,7 @@
  *   - Energy is what is LEFT. The bar depletes as a plan is used, and the big
  *     score counts down with it, always with the word LEFT beside it. The
  *     header's HI-SCORE and the single view also print the percent USED.
- *   - A player says how it is doing: READY!, HURRY! (warn), DANGER! (crit),
+ *   - A player says how it is doing: READY!, HURRY! (warn, or set to run out early), DANGER! (crit),
  *     GAME OVER at the limit, with an hourglass and the time until it is back.
  *     A player that is not live says STALE, TRACKED, WAITING or NO LINK and
  *     turns grey. Level is a word and the bar's length first, colour second.
@@ -23,7 +23,7 @@
 
 import { LETTER_H, letterWidth, SCORE_ADVANCE, SCORE_H, SPRITE_H, SPRITE_W } from "@/lib/faces/arcade-pixels";
 import { isMuted, plainDuration, severity } from "@/lib/faces/plain-words";
-import { feedState, isIdle, type Box } from "@/lib/tile-layout";
+import { feedState, isIdle, type Box, stateText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 /** Smallest player card that keeps its sprite, and the tightest one that still holds every number. */
@@ -221,11 +221,11 @@ export function arcadeStatus(feed: DeviceFeed, w: DeviceWindow | undefined, offl
   const state = feedState(feed);
   if (!w || state === "waiting") return { words: ["WAITING"], tone: "dim" };
   if (offline) return { words: ["NO LINK"], tone: "dim" };
-  if (state) return { words: [state.toUpperCase()], tone: "dim" };
+  if (state) return { words: [stateText(feed)], tone: "dim" };
   const level = severity(w);
   if (level === "full") return { words: ["GAME OVER", "K.O."], tone: "crit" };
   if (level === "crit") return { words: ["DANGER!"], tone: "crit" };
-  if (level === "warn") return { words: ["HURRY!"], tone: "warn" };
+  if (level === "warn" || feed.eta) return { words: ["HURRY!"], tone: "warn" };
   return { words: ["READY!"], tone: "ok" };
 }
 

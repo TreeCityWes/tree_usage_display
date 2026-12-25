@@ -29,6 +29,7 @@ import {
   tileDescription,
   windowWord,
   WINDOW_WORDS,
+  stateText,
 } from "@/lib/tile-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
@@ -479,7 +480,7 @@ const HaloCell = memo(function HaloCell({ plan, feed, spec, offline, ambient, mo
 function levelWord(feed: DeviceFeed, muted: boolean, waiting: boolean, spec: ThemeSpec, dim: string): { text: string; color: string } {
   if (waiting) return { text: "WAITING", color: dim };
   const state = feedState(feed);
-  if (muted && state) return { text: state.toUpperCase(), color: dim };
+  if (muted && state) return { text: stateText(feed), color: dim };
   if (feed.w.length > 0 && feed.w.every(isIdle)) return { text: "IDLE", color: dim };
   if (muted) return { text: "HELD", color: dim };
   if (feed.lv === "crit") return { text: "CRITICAL", color: spec.crit };

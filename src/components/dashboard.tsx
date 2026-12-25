@@ -6,7 +6,7 @@ import { DevicePreview } from "@/components/dashboard/device-preview";
 import { FeedDetail } from "@/components/dashboard/feed-detail";
 import { FeedsSection, SORTS } from "@/components/dashboard/feeds-section";
 import { FirstRun } from "@/components/dashboard/first-run";
-import { ageFeeds, ago, arrange, countdown, demoFeeds, entries, grouped, isListed, tabTitle } from "@/components/dashboard/glance";
+import { ageFeeds, ago, arrange, countdown, demoFeeds, entries, grouped, isListed, screenOrder, tabTitle } from "@/components/dashboard/glance";
 import { HelpSheet } from "@/components/dashboard/help-sheet";
 import { DemoNotice, DownNotice } from "@/components/dashboard/notices";
 import { ProvidersPanel } from "@/components/dashboard/providers-panel";
@@ -53,7 +53,7 @@ export function Dashboard() {
     if (!snapshot) return [];
     if (snapshot.demo) return demoFeeds(snapshot.device, snapshot.feeds, snapshot.now);
     // The bench mirrors the device roster: no cards for collectors without credentials.
-    const listed = snapshot.feeds.filter(isListed);
+    const listed = screenOrder(snapshot.feeds.filter(isListed), snapshot.device);
     return down ? ageFeeds(listed, now) : listed;
   }, [snapshot, down, now]);
   const list = useMemo(() => entries(feeds, now), [feeds, now]);
@@ -94,10 +94,12 @@ export function Dashboard() {
     { enabled: prefs.keys && snapshot !== null, inDialog: panel.feedId !== null ? ["j", "k"] : [] },
   );
 
+  /** Nothing to judge by: the headline says so, and asking "use next" and "runs out first" as well would only repeat it. */
+  const blind = list.length > 0 && list.every(({ outlook }) => !outlook.binding || outlook.binding.state === "unknown");
   const lastAt = snapshot?.collectors?.lastAt;
   const link = (
     <ConnectionStatus
-      state={down ? "down" : status === "live" ? "live" : "connecting"}
+      state={down ? "down" : status === "live" ? (blind ? "silent" : "live") : "connecting"}
       detail={down && snapshot ? "Showing the last readings" : demo ? "Demo" : lastAt ? `Checked ${ago(Math.max(0, now - lastAt))}` : undefined}
     />
   );
@@ -167,7 +169,7 @@ export function Dashboard() {
       </Headline>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-x-6">
-        <Answers list={list} resets={resets} now={now} onOpen={panel.open} className="self-start" />
+        {!blind && <Answers list={list} resets={resets} now={now} onOpen={panel.open} className="self-start" />}
         {(beside || broken.length > 0) && (
           <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
             {!demo && <HealthNotice collectors={snapshot.collectors} now={now} onCheck={checks.checkOne} checking={checking} moreHref={HEALTH_HREF} />}
@@ -175,7 +177,7 @@ export function Dashboard() {
             {beside && preview}
           </div>
         )}
-        <FeedsSection list={list} now={now} demo={demo} prefs={prefs} onPrefs={setPrefs} onOpen={panel.open} />
+        <FeedsSection list={list} now={now} prefs={prefs} onPrefs={setPrefs} onOpen={panel.open} />
         {!beside && providers}
         {!beside && preview}
       </div>

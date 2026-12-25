@@ -40,8 +40,8 @@
 import { resetDuration } from "@/lib/display";
 import { singleLines, sunPosition } from "@/lib/faces/canopy-layout";
 import { clamp, estW, orderedWindows } from "@/lib/faces/meridian-layout";
-import { etaForms } from "@/lib/faces/plain-words";
-import { feedState, hasReset, isIdle, pctText, WINDOW_WORDS, type Box } from "@/lib/tile-layout";
+import { etaForms, etaParts } from "@/lib/faces/plain-words";
+import { dialWindow, feedState, hasReset, isIdle, pctText, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
 // ---------------------------------------------------------------- drums
@@ -89,12 +89,14 @@ export function boardStatus(feed: DeviceFeed, win: DeviceWindow | null, offline:
   const state = feedState(feed);
   if (state === "waiting" || !win) return quiet("WAITING");
   if (offline) return quiet("NO LINK");
-  if (state === "stale") return quiet("STALE");
+  if (state === "stale") return quiet(stateText(feed));
   if (state === "tracked") return quiet("TRACKED");
   if (isIdle(win)) return quiet("IDLE");
   if (Math.round(win.p) >= 100) return { word: "CLOSED", mark: "barred", tone: "crit" };
   if (win.lv === "crit") return { word: "LAST CALL", mark: "diamond", tone: "crit" };
-  if (win.lv === "warn") return { word: "BUSY", mark: "triangle", tone: "warn" };
+  // A plan that runs out before its reset is not on time, however little is used.
+  const early = feed.eta ? (etaParts(feed.eta)?.window ?? dialWindow(feed)?.k) : undefined;
+  if (win.lv === "warn" || (early !== undefined && (win.k === early || win.k === dialWindow(feed)?.k))) return { word: "BUSY", mark: "triangle", tone: "warn" };
   return { word: "ON TIME", mark: "disc", tone: "ok" };
 }
 
@@ -137,7 +139,7 @@ export function asides(feed: DeviceFeed, w: number, size: number): Aside[] {
 export function etaPrinted(feed: DeviceFeed, w: number, size: number): string {
   if (!feed.eta || feedState(feed)) return "";
   const words = etaForms(feed.eta);
-  const forms = words.length > 1 ? [...words, words[1].slice(5)] : words;
+  const forms = words.length > 1 ? [...words, words[1].replace(/^Full /, "").replace(" full ", " ")] : words;
   return forms.find((t) => estW(t, size, 0.58) <= w) ?? "";
 }
 

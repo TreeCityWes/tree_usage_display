@@ -13,6 +13,7 @@
 
 "use client";
 
+import { shortNote } from "@/lib/faces/plain-words";
 import { memo, useMemo, type ReactNode } from "react";
 import { BARE_BUTTON, Numerals, plateInk, SANS, sameCellProps, tweenOf, useFeedSelection, useTweenDelay } from "@/components/faces/meridian-tessera-shared";
 import type { FaceProps } from "@/components/faces/types";
@@ -22,7 +23,7 @@ import { arcPath, clamp, estW, faceGrid, fitEst, numText, numW, orderedWindows, 
 import { gaugeFor, tesseraSingle, tesseraTile, type TesseraGauge } from "@/lib/faces/tessera-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box } from "@/lib/tile-layout";
+import { feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const DEFAULT_WA = 70;
@@ -265,7 +266,7 @@ function tileRows(feed: DeviceFeed, wins: DeviceWindow[], state: string | null, 
   const primary = wins[0] ?? null;
   const strips: Row[] = multi ? [] : wins.slice(1).map((win) => ({ kind: "strip", win }));
   const notes: string[] = [];
-  if (state) notes.push(state.toUpperCase());
+  if (state) notes.push(stateText(feed));
   else if (primary && !isIdle(primary)) {
     if (primary.k !== "BAL" && hasReset(primary)) notes.push(`RESETS ${resetDuration(primary.r)}`);
     const pace = paceText(primary);
@@ -288,7 +289,7 @@ function Rows({ rows, area, size, pitch, C, snap }: { rows: Row[]; area: Box; si
         if (row.kind === "note") {
           // A note too long for its line drops its first word ("RESETS", "FULL") before it is cut.
           const whole = estW(row.left, size, 0.64, size * 0.04) <= area.w || !row.left.includes(" ");
-          const left = fitEst(whole ? row.left : row.left.slice(row.left.indexOf(" ") + 1), area.w, size, 0.64, size * 0.04);
+          const left = fitEst(whole ? row.left : shortNote(row.left), area.w, size, 0.64, size * 0.04);
           const right = row.right && estW(left, size, 0.64, size * 0.04) + 10 + estW(row.right, size, 0.64, size * 0.04) <= area.w ? row.right : "";
           return (
             <g key={i}>
@@ -371,7 +372,7 @@ function TileImpl({ feed, index, spec, x, y, w, h, offline, ambient, snap, onOpe
   const C = paintFor(spec, muted, offline);
   const edge = !muted && feed.lv !== "ok" ? levelColor(spec, feed.lv) : null;
   const rows = tileRows(feed, wins, state, L.multi, L.split, L.rows.max);
-  const corner = state ? state.toUpperCase() : primary ? primary.k : "";
+  const corner = state ? stateText(feed) : primary ? primary.k : "";
   const cornerFits = L.code && estW(corner, 11, 0.66, 0.6) <= Math.max(34, w * 0.34);
   const nameW = L.name.w - (cornerFits ? Math.max(0, estW(corner, 11, 0.66, 0.6) - 28) : 0);
   // A long name goes down to 11px before it loses letters.
@@ -418,7 +419,7 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
   const edge = !muted && feed.lv !== "ok" ? levelColor(spec, feed.lv) : null;
   const hp = clamp(L.head.h * 0.3, 8, 18);
   const noteSize = clamp(Math.round(L.head.h * 0.26), 11, 15);
-  const noteRaw = state ? state.toUpperCase() : (feed.eta ?? (feed.pd ? `${feed.pd} ${wins[0]?.k === "BAL" ? "LEFT" : "SPENT"}` : ""));
+  const noteRaw = state ? stateText(feed) : (feed.eta ?? (feed.pd ? `${feed.pd} ${wins[0]?.k === "BAL" ? "LEFT" : "SPENT"}` : ""));
   const note = fitEst(noteRaw, L.head.w * 0.5, noteSize, 0.64, noteSize * 0.06);
   const noteW = note ? estW(note, noteSize, 0.64, noteSize * 0.06) + 12 : 0;
   const nameSize = clamp(L.head.h * 0.44, 14, 28);
@@ -438,7 +439,7 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
     const gw = kind === "bar" || kind === "number" ? iw : Math.min(iw, Math.max(gh * 1.6, 90));
     const g: Box = { x: x0 + (iw - gw) / 2, y: gy, w: gw, h: gh };
     const idle = win !== null && isIdle(win);
-    const left = !win ? (state === "waiting" ? "WAITING" : "") : state ? state.toUpperCase() : idle ? "" : win.k !== "BAL" && hasReset(win) ? `RESETS ${resetDuration(win.r)}` : "";
+    const left = !win ? (state === "waiting" ? "WAITING" : "") : state ? stateText(feed) : idle ? "" : win.k !== "BAL" && hasReset(win) ? `RESETS ${resetDuration(win.r)}` : "";
     const pace = win && !idle && !state ? paceText(win) : null;
     const paceNote = pace ? `PACE ${pace}` : "";
     // Dollars before pace when the line is short: the long form, then the money, then the bare figure, then the pace.

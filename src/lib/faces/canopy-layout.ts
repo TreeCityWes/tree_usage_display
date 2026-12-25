@@ -39,7 +39,7 @@
  */
 
 import { resetDuration } from "@/lib/display";
-import { etaForms } from "@/lib/faces/plain-words";
+import { etaForms, etaParts } from "@/lib/faces/plain-words";
 import { clamp, estW, fitEst, numText, orderedWindows, paceText, windowElapsed } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import { feedState, hasReset, IDLE_WORD, isIdle, pctText, type Box } from "@/lib/tile-layout";
@@ -279,6 +279,7 @@ const moneyText = (w: DeviceWindow) => (w.d ? `${w.d} ${w.k === "BAL" ? "left" :
 export function stateWord(feed: DeviceFeed): string | null {
   const state = feedState(feed);
   if (state === "waiting") return "Waiting";
+  if (state === "stale" && feed.login === 1) return "Sign in";
   if (state === "stale") return typeof feed.age === "number" && feed.age >= 1 ? `Stale, ${softDuration(feed.age).split(" ")[0]} old` : "Stale";
   if (state === "tracked") return "Tracked only";
   return null;
@@ -297,7 +298,7 @@ export function rosterLines(feed: DeviceFeed, w: number, size: number): { first:
   const state = stateWord(feed);
   if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(/[, ]/)[0]], w, size), level: "quiet" }, others };
   if (isIdle(win)) return { first: { text: firstFit([`${win.k}, not running`, win.k], w, size), level: "quiet" }, others };
-  if (feed.eta) return { first: { text: firstFit([...etaForms(feed.eta).map((t) => `${win.k} · ${t}`), etaForms(feed.eta).at(-1) ?? ""], w, size), level: "note" }, others };
+  if (feed.eta) return { first: { text: firstFit([...etaForms(feed.eta).map((t) => (etaParts(feed.eta)?.window ? t : `${win.k} · ${t}`)), etaForms(feed.eta).at(-1) ?? "", (etaForms(feed.eta).at(-1) ?? "").replace(/full /i, "")], w, size), level: "note" }, others };
   if (win.k !== "BAL" && hasReset(win)) {
     const left = softDuration(win.r);
     return { first: { text: firstFit([`${win.k} · resets in ${left}`, `${win.k} · ${left}`, left], w, size), level: "quiet" }, others };

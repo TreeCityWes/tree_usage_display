@@ -3,7 +3,8 @@
 import type { ComponentType, CSSProperties } from "react";
 import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
-import { feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
+import { etaParts } from "@/lib/faces/plain-words";
+import { dialWindow, feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
 import { resetDuration } from "@/lib/display";
 import { bankShape } from "@/lib/faces/bank-shape";
 import type { DeviceFeed } from "@/lib/types";
@@ -36,6 +37,9 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
       const state = feedState(feed);
       const quiet = Boolean(state || offline);
       const padding = compact ? 4 : detail ? 16 : 10;
+      // The limit that runs out early says when, in place of its reset.
+      const code = feed.eta && etaParts(feed.eta)?.window;
+      const early = quiet || detail || !feed.eta ? undefined : feed.w.find(w => w.k === (code || dialWindow(feed)?.k));
       const showMeta = detail || (!compact && height / rows > 46 + feed.w.length * 42);
       return <button type="button" key={feed.id} aria-label={tileDescription(feed)} onClick={() => select(detail ? null : feed.id)}
         style={{ boxSizing: "border-box", minWidth: 44, minHeight: 44, overflow: "hidden", padding, display: "flex",
@@ -57,7 +61,7 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
             </span>
             <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease}
               tall={(detail && height > 260) || (!compact && height / rows / Math.max(1, feed.w.length) > 110)} />
-            {showMeta && <span style={{ color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
+            {showMeta && w === early ? <span style={{ marginTop: 3, color: levelColor(spec, "warn"), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=FULL)/, "")}</span> : showMeta && <span style={{ marginTop: 3, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
           </span>;
         })}
         {detail && feed.eta && <span style={{ color: muted }}>{feed.eta}</span>}

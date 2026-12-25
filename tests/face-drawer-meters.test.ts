@@ -136,8 +136,12 @@ it("keeps the dial, the numeral and the can chrome on the card", () => {
     expect(chrome.captionSize).toBeGreaterThanOrEqual(11);
     const dial = meterDial(chrome.plate.w, chrome.plate.h);
     expect(dial.cy - dial.r).toBeGreaterThanOrEqual(-0.01);
-    expect(dial.cx - dial.r).toBeGreaterThanOrEqual(-0.01);
-    expect(dial.cx + dial.r).toBeLessThanOrEqual(chrome.plate.w + 0.01);
+    expect(polar(dial.cx, dial.cy, dial.r, 0).x).toBeGreaterThanOrEqual(-0.01);
+    expect(polar(dial.cx, dial.cy, dial.r, 1).x).toBeLessThanOrEqual(chrome.plate.w + 0.01);
+    if (dial.readout) {
+      expect(inside(dial.readout, chrome.plate.w, chrome.plate.h)).toBe(true);
+      expect(dial.readout.x).toBeGreaterThan(polar(dial.cx, dial.cy, dial.r, 1).x);
+    }
     expect(dial.r).toBeGreaterThan(4);
     const numeral = numeralBox(chrome.plate.w, chrome.plate.h, dial.cx, dial.cy);
     if (numeral) {

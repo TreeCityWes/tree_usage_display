@@ -1,15 +1,15 @@
 # Numerals on the CYD: every rectangle by ink role. Written by the firmware test (--emit) and compared by
 # the firmware test and vitest. scene orientation: rectangles, hash; then x y w h ink for a dumped scene.
-eight port: 1168 1b8489c3
-seven port: 1142 a188b092
-six port: 1099 cca556d4
-five port: 1015 0b5b3082
-four port: 878 24b8c414
-three port: 832 2ebc7b13
-two port: 800 b2851288
+eight port: 1153 69184c9f
+seven port: 1127 073144dc
+six port: 1084 3d67979c
+five port: 1000 cf53d082
+four port: 873 925703bf
+three port: 824 6b6c2c1c
+two port: 792 c4885295
 one port: 661 0f3dd78a
-edges port: 1156 e555ff0e
-lost port: 1167 61c0dc01
+edges port: 1157 21c7d904
+lost port: 1152 39c52654
 lost2 port: 771 661f020d
 34 58 39 1 3
 32 59 43 1 3
@@ -785,10 +785,10 @@ lost2 port: 771 661f020d
 waits port: 130 1e5cd581
 idles port: 418 f25f5a83
 overs port: 1224 94728c4e
-money port: 1201 2d7af2ae
-bare port: 1021 e6541b65
+money port: 1189 2ae6ba9c
+bare port: 1024 c07f2c97
 zeros port: 854 5e897ad0
-warn port: 695 943e578f
+warn port: 688 3e024008
 2 50 236 4 7
 2 209 236 4 7
 2 54 4 155 7
@@ -1253,32 +1253,25 @@ warn port: 695 943e578f
 39 263 2 1 4
 42 263 2 1 4
 40 264 4 1 4
-49 254 3 1 4
-48 255 2 1 4
-51 255 2 1 4
-47 256 2 7 4
-52 256 2 7 4
-48 263 2 1 4
-51 263 2 1 4
-49 264 3 1 4
-61 254 4 1 4
-60 255 2 1 4
-64 255 2 3 4
-59 256 2 7 4
-62 259 4 1 4
-64 260 2 3 4
-60 263 2 1 4
-63 263 3 1 4
-61 264 3 1 4
-65 264 1 1 4
-70 254 3 1 4
-69 255 2 1 4
-72 255 2 1 4
+47 263 2 2 4
+56 254 4 1 4
+55 255 2 1 4
+59 255 2 3 4
+54 256 2 7 4
+57 259 4 1 4
+59 260 2 3 4
+55 263 2 1 4
+58 263 3 1 4
+56 264 3 1 4
+60 264 1 1 4
+65 254 3 1 4
+64 255 2 1 4
+67 255 2 1 4
+63 256 2 7 4
 68 256 2 7 4
-73 256 2 7 4
-69 263 2 1 4
-72 263 2 1 4
-70 264 3 1 4
+64 263 2 1 4
+67 263 2 1 4
+65 264 3 1 4
 7 267 5 1 4
 6 268 7 1 4
 5 269 3 3 4
@@ -1484,21 +1477,21 @@ warn port: 695 943e578f
 189 283 2 1 4
 160 286 73 3 9
 160 286 29 3 5
-day port: 1168 1b8489c3
+day port: 1153 69184c9f
 day2 port: 769 16b5e92c
-rot port: 1168 dd0896e7
-four2 port: 878 02cb5eff
-two2 port: 753 ab03269a
-eight land: 1133 a3188a16
-seven land: 1107 f6fbfab2
-six land: 1045 aabd4b9a
-five land: 982 02393914
-four land: 872 54835f2e
-three land: 799 339c6ea1
-two land: 802 ae8870f3
+rot port: 1153 7e0a5347
+four2 port: 873 269bbc8f
+two2 port: 745 72cd3b41
+eight land: 1126 53928d6b
+seven land: 1100 88195717
+six land: 1046 ff5b7ef7
+five land: 983 ba5307a6
+four land: 864 a08b259b
+three land: 800 b9030ba1
+two land: 801 5202f120
 one land: 659 3ad90461
-edges land: 1151 50862f13
-lost land: 1132 6eaa4f19
+edges land: 1151 73e3cf19
+lost land: 1125 b455cce7
 lost2 land: 728 94599c2b
 28 36 35 1 3
 26 37 39 1 3
@@ -2232,7 +2225,7 @@ waits land: 130 e286a2ca
 idles land: 400 4ee6df1f
 overs land: 1209 507a41d8
 money land: 1122 06de5439
-bare land: 1043 806edeb2
+bare land: 1045 fba49c8a
 zeros land: 859 8749e947
 warn land: 705 be2c2401
 2 28 202 4 7
@@ -2940,8 +2933,8 @@ warn land: 705 be2c2401
 243 205 2 1 4
 214 208 100 3 9
 214 208 41 3 5
-day land: 1133 a3188a16
+day land: 1126 53928d6b
 day2 land: 726 e6643fa0
-rot land: 1133 d4b4aa36
-four2 land: 872 5e35855c
-two2 land: 755 46dabba4
+rot land: 1126 badb6d48
+four2 land: 864 75d3d677
+two2 land: 754 2ab9463d

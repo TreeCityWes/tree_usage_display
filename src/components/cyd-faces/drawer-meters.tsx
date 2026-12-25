@@ -251,7 +251,7 @@ function drawRunway(p: Painter, b: CydRect, spec: ThemeSpec, feeds: DmFeed[], of
   const rw = next?.runway;
   let title = rw ? `RUNWAY ${rw.k}` : "RUNWAY";
   if (rw && tftWidth(title, 2) > b.w - 6) title = `ETA ${rw.k}`;
-  const value = !rw ? "NO ETA" : rw.m === 0 ? "FULL" : `~${durFull(rw.m)}`;
+  const value = !rw ? (offline || live.length === 0 ? "---" : "NONE DUE") : rw.m === 0 ? "FULL" : `~${durFull(rw.m)}`;
   const detail = next ? fitTft(next.name, b.w - 6, 2, 24) : offline ? "OFFLINE" : `${live.length} LIVE`;
   const col = !rw ? spec.dim : rw.m === 0 ? spec.crit : spec.warn;
   const cx = b.x + Math.trunc(b.w / 2);

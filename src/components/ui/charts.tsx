@@ -13,7 +13,8 @@ export type SparklineProps = {
   max?: number;
   /** Any CSS colour; the accent by default. Run a feed colour through `useUiTheme().ink(color, 3)`. */
   color?: string;
-  height?: number;
+  /** Pixels, or "100%" of a container that has a height. */
+  height?: number | "100%";
   className?: string;
 };
 

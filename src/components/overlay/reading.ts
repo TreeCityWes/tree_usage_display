@@ -75,7 +75,7 @@ export function readFeed(feed: DeviceFeed, link: LinkInfo): Reading {
     muted,
     note,
     codedNote: main ? note.replace(/^Resets/, `${main.k} resets`) : note,
-    ...(full ? { eta: `Full around ${[full.day, full.clock, full.half].filter(Boolean).join(" ")}` } : {}),
+    ...(full ? { eta: `${full.window ? `${windowLabel(full.window)} full` : "Full"} around ${[full.day, full.clock, full.half].filter(Boolean).join(" ")}` } : {}),
   };
 }
 

@@ -20,11 +20,12 @@ A store from before this version shows the same feeds, order, face and palette o
 - **A guide** (`/guide`) that explains every number, and a page of documentation for each subject.
 - **Settings**: search, dragging feeds into order, feed colours, a 12-hour clock, and backup and restore without keys.
 - **Account**: change the password, sign out everywhere, and choose whether to stay signed in.
-- **Runway** on Drawer Meters: with three, five or seven feeds, the spare gauge on the CYD names the limit that fills first. `LOGIN` says when a program on the server must be signed in again.
+- **Runway** on Drawer Meters: with three, five or seven feeds, the spare gauge on the CYD names the limit that fills first. `SIGN IN` says when a program on the server must be signed in again.
 
 ### Changed
 
 - Sign-in, dashboard and settings are redrawn, follow the palette of the displays, and work with a keyboard and on a phone.
+- **One forecast everywhere**: the displays, the overlays and the dashboard name the same limit and the same time. The forecast now also uses the pace since the limit last reset, so `FULL ~THU` can appear where a screen used to be silent, and it counts as an alert there. When the time belongs to another limit than the large number's, it says which: `M FULL ~THU 12AM`.
 - Alerts found at the same time are sent as one message, in new words. Generic webhooks still get `text`.
 - A failing provider is asked less and less often, up to every 30 minutes, and at once after a new key or sign-in.
 - **Firmware 0.8.0**: taps to open a feed and go back, the reason when the connection is lost, a 12-hour clock, limits on slow requests, and a watchdog. Firmware 0.6.0 and 0.7.0 keep working with this server.

@@ -288,9 +288,9 @@ export function dmPack(f: DmFeed, capW: number, maxLines: number, lead: boolean)
   if (lead && dmHasDial(f)) cand.push(c(DM_IT_LEAD, f.dial));
   if (f.state === STATE_STALE || f.state === STATE_TRACKED) cand.push(c(DM_IT_STATE));
   for (let k = 0; k < f.nW && k < 3; k++) if (k !== f.dial) cand.push(c(DM_IT_WIN, k));
+  if (f.eta) cand.push(c(DM_IT_ETA));
   if (dmLeadReset(f)) cand.push(c(DM_IT_RESET));
   if (dmDollar(f)) cand.push(c(DM_IT_DOLLAR));
-  if (f.eta) cand.push(c(DM_IT_ETA));
   const caps: DmCap[] = [];
   let line = 0;
   let x = 0;
@@ -338,7 +338,7 @@ export function dmWinText(c: DmCard, f: DmFeed): { text: string; font: 0 | TftFo
   if (c.win.w <= 0) return { text: "", font: 2 };
   let s: string;
   if (f.login || f.state === STATE_STALE) {
-    s = f.login ? "LOGIN" : "STALE";
+    s = f.login ? "SIGN IN" : "STALE";
   } else if (dmHasDial(f)) {
     if (c.winKind === DM_WIN_SEG) return { text: "", font: 0 };
     const p = f.w[f.dial].pct;

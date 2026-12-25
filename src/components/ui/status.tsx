@@ -50,9 +50,11 @@ export function StatusIcon({ state, label, size = 16, className }: { state: Stat
   return <Icon name={s.icon} size={size} title={label ?? s.label} className={cn(colour, className)} />;
 }
 
-export type ConnectionState = "live" | "connecting" | "down";
+export type ConnectionState = "live" | "silent" | "connecting" | "down";
 const LINK: Record<ConnectionState, { icon: IconName; label: string; className: string }> = {
   live: { icon: "link", label: "Live", className: "text-ok" },
+  /** The server answers, but none of its feeds has a fresh reading. */
+  silent: { icon: "link", label: "Connected", className: "text-dim" },
   connecting: { icon: "refresh", label: "Connecting", className: "text-dim" },
   down: { icon: "unlink", label: "Not connected", className: "text-crit" },
 };

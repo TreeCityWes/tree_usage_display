@@ -76,7 +76,7 @@ export function defaultOptions(layout: Layout = "bar"): OverlayOptions {
     feeds: [],
     scale: 1,
     align: ALIGNS[layout][0],
-    bg: "transparent",
+    bg: "soft",
     names: true,
     rotate: ROTATE_DEFAULT[layout],
     safe: "1080",
@@ -201,6 +201,8 @@ export type OverlayPalette = {
   well: string;
   line: string;
   unlit: string;
+  /** The dark segments behind a number: fainter than an unlit cell, or 41 reads as 48 on a stream. */
+  ghost: string;
   plate: string;
 };
 
@@ -221,6 +223,7 @@ export function overlayPalette(theme: string, wire: string | undefined): Overlay
     well: tokens.well,
     line: tokens.line,
     unlit,
+    ghost: mixHex(tokens.well, unlit, 0.3),
     plate: tokens.panel,
   };
 }

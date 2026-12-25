@@ -65,6 +65,17 @@ export function freshness(feed: FeedSnapshot, now: number): string {
   return feed.stale ? `Last reading ${age}` : `Checked ${age}`;
 }
 
+/** The same, only where it says something: a fresh reading is the normal case, and the header dates it for all of them. */
+export function freshnessNote(feed: FeedSnapshot, now: number): string | null {
+  return isLive(feed) && !feed.stale && !feed.from && feed.checkedAt !== undefined ? null : freshness(feed, now);
+}
+
+/** The screens' order, so "Your order" is the same list everywhere. Feeds no screen shows come after. */
+export function screenOrder(feeds: FeedSnapshot[], device: DevicePayload): FeedSnapshot[] {
+  const place = new Map(device.f.map((f, i) => [f.id, i]));
+  return [...feeds].sort((a, b) => (place.get(a.id) ?? place.size) - (place.get(b.id) ?? place.size));
+}
+
 /** Balances show what is left and spending what is gone, in dollars, as on the device. Everything else is a percent. */
 export function windowText(feed: FeedSnapshot, w: WindowSnapshot): string {
   if (feed.unit !== "usd" && w.code !== "BAL") return `${Math.round(w.pct)}%`;

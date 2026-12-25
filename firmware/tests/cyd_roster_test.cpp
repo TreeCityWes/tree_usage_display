@@ -634,6 +634,7 @@ static void parseFx(const Fx& x, FxParsed& o) {
   o.pd[sizeof(o.pd) - 1] = 0;
   o.in.name = o.name;
   o.in.pd = o.pd;
+  o.in.eta = nullptr;
   o.in.nW = x.nW;
   o.in.state = cydFeedState(x.nW, x.st != 0, x.g != 0);
   for (int k = 0; k < 3; k++) {
@@ -674,6 +675,7 @@ static const char* kindName(uint8_t k) {
     case CYD_RA_STATUS_BAL: return "bal";
     case CYD_RA_STATUS_RESET: return "reset";
     case CYD_RA_STATUS_SPEND: return "spend";
+    case CYD_RA_STATUS_ETA: return "eta";
     default: return "none";
   }
 }
@@ -686,12 +688,13 @@ static void emitFixture(const Fx& x) {
   outf("\n");
 }
 
-static void emitPage(const Screen& sc, const char* label, const Fx* const* fx, int n) {
+static void emitPage(const Screen& sc, const char* label, const Fx* const* fx, int n, const char* const* etas = nullptr) {
   static FxParsed parsed[CYD_RA_FEEDS_MAX];
   CydRaFeedIn in[CYD_RA_FEEDS_MAX];
   for (int i = 0; i < n; i++) {
     parseFx(*fx[i], parsed[i]);
     in[i] = parsed[i].in;
+    if (etas) in[i].eta = etas[i];
   }
   CydRaRowOut rows[CYD_RA_FEEDS_MAX];
   const CydRaPage p = cydRaLayout(sc.w, sc.h, n, in, rows, kFont2, kFont4);
@@ -746,6 +749,11 @@ static void emitGolden() {
     const Fx* live[6];
     for (int i = 0; i < 6; i++) live[i] = &kLive[i];
     emitPage(kScreens[s], "live-6", live, 6);
+    // Run-outs: a named window, today, a weekday, a date, and rows without one.
+    static const char* const kEtas[6] = {"W FULL ~SAT 11PM", "FULL ~8:52PM", "FULL ~SUN 4AM", "", "FULL ~JAN 12", ""};
+    emitPage(kScreens[s], "eta-6", live, 6, kEtas);
+    static const char* const kLongEtas[2] = {"5H FULL ~10:40PM", "5H FULL ~WED 12AM"};
+    emitPage(kScreens[s], "eta-2", live, 2, kLongEtas);
     const Fx* longPage[6] = {&kLong[0], &kShort[0], &kShort[1], &kShort[2], &kShort[3], &kShort[4]};
     emitPage(kScreens[s], "long-6", longPage, 6);
     const Fx* widePage[2] = {&kLong[1], &kShort[0]};

@@ -174,12 +174,13 @@ describe("drawer meters CYD preview", () => {
     }));
     expect(draw()).toContain(">RUNWAY 5H<");
     expect(draw()).toContain(">~1H 22M<");
-    expect(draw()).toContain(">LOGIN<");
+    expect(draw()).toContain(">SIGN IN<");
     expect(draw(true)).not.toContain(">~1H 22M<");
     feeds[2].rw.m = 0;
     expect(draw()).toContain(">FULL<");
     feeds[2].st = 1;
-    expect(draw()).toContain(">NO ETA<");
+    expect(draw()).toContain(">NONE DUE<");
+    expect(draw(true)).toContain(">---<");
   });
 
   it("has both test inks", () => {

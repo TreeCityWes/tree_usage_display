@@ -171,7 +171,7 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
       <div key={feed.id} className="flex flex-col gap-6">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <FeedState entry={entry} />
+            <FeedState entry={entry} now={now} />
             <span className="text-[0.8125rem] text-dim">{demo ? "Made-up numbers" : freshness(feed, now)}</span>
           </div>
           <p className="mt-2 text-lg leading-snug text-pretty text-text">{outlook.sentence}</p>

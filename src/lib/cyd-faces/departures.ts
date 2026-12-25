@@ -115,7 +115,7 @@ export function boardStatus(f: KitFeed, linkUp: boolean, cells: number): { word:
   if (!w) return { word: "IDLE", mark: "ring", tone: 3 };
   if (w.pct >= 100) return { word: "CLOSED", mark: "barred", tone: 2 };
   if (w.lv >= 2) return { word: cells >= 9 ? "LAST CALL" : "CLOSING", mark: "diamond", tone: 2 };
-  if (w.lv === 1) return { word: "BUSY", mark: "triangle", tone: 1 };
+  if (w.lv === 1 || f.eta) return { word: "BUSY", mark: "triangle", tone: 1 };
   return { word: "ON TIME", mark: "disc", tone: 0 };
 }
 

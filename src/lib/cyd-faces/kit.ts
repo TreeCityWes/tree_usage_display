@@ -152,7 +152,7 @@ export function kitText(d: CydScene, f: GlyphFont, s: string, x: number, y: numb
   }
 }
 
-/** cydKitFit: cut to maxW, keeping a short last word ("ANTIGRA 3P"); money loses its cents. */
+/** cydKitFit: cut to maxW, keeping a short last word ("ANTIGR. 3P"); money loses its cents. */
 export function kitFit(f: GlyphFont, s: string, maxW: number): string {
   if (kitWidth(f, s) <= maxW) return s;
   if (s[0] === "$" && s.includes(".")) {
@@ -163,7 +163,8 @@ export function kitFit(f: GlyphFont, s: string, maxW: number): string {
   const tail = sp > 0 && s.length - sp <= 4 ? s.slice(sp) : "";
   if (tail) {
     for (let k = sp - 1; k >= 3; k -= 1) {
-      if (s[k - 1] !== " " && kitWidth(f, s.slice(0, k) + tail) <= maxW) return s.slice(0, k) + tail;
+      const cut = `${s.slice(0, k)}.${tail}`;
+      if (s[k - 1] !== " " && kitWidth(f, cut) <= maxW) return cut;
     }
   }
   for (let k = s.length - 1; k >= 1; k -= 1) {

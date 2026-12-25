@@ -327,7 +327,7 @@ export type DeviceFeed = {
   login?: 1;
   /** Drawer Meters' first limit. Zero minutes means already full. */
   rw?: { k: string; m: number };
-  /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM", "FULL ~TUE 5PM", "FULL ~JAN 12"). Omitted when there is nothing to project. */
+  /** When a limit runs out before its reset, at most 17 chars ("FULL ~3:40PM", "FULL ~TUE 5PM", "FULL ~JAN 12"), with the window's code in front when it is not the fullest one ("M FULL ~THU 12AM"). Omitted while every limit lasts. */
   eta?: string;
   /** Warn threshold, percent (the feed's warnAt; 70 by default). Drawn as a tick on dials and bars. */
   wa?: number;

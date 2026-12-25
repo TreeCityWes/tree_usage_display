@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { FeedName, LEVEL_STATUS } from "@/components/insights/outlook";
+import { FeedName, pill } from "@/components/insights/outlook";
 import { useDisplayPalette } from "@/components/display-theme";
 import { LcdScreen } from "@/components/lcd-screen";
 import { Card, Meter, Segmented, Slider, StatusPill } from "@/components/ui";
 import { feedOutlook, limitName, whenWords, type Confidence } from "@/lib/insights";
 import { themeWireHex } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 import { exampleReading, resetFor, type ExampleCode } from "./example";
 import { Section } from "./parts";
 
@@ -16,7 +17,7 @@ const LIMITS: { value: ExampleCode; label: string }[] = [
   { value: "M", label: "Month" },
 ];
 
-const LEVEL_WORD = { ok: "Normal", warn: "High", crit: "Critical" } as const;
+const LEVEL_INK = { ok: "text-text", warn: "text-warn", crit: "text-crit" } as const;
 const TRUST: Record<Confidence, string> = {
   high: "A fair estimate: a good part of the time has passed.",
   medium: "A first estimate. It settles as more time passes.",
@@ -54,6 +55,7 @@ export function ReadAFeed() {
   const { feed, device } = exampleReading([{ code, used, gone }], now);
   const outlook = feedOutlook(feed, now);
   const verdict = outlook.binding;
+  const badge = pill(verdict, outlook.level, now);
 
   return (
     <Section
@@ -69,12 +71,12 @@ export function ReadAFeed() {
               <Pin n={1} />
               <span className="ml-auto flex items-center gap-2">
                 <Pin n={2} />
-                <StatusPill state={LEVEL_STATUS[feed.level]}>{LEVEL_WORD[feed.level]}</StatusPill>
+                <StatusPill state={badge.state}>{badge.word}</StatusPill>
               </span>
             </div>
             <div className="mt-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
               <p className="flex items-end gap-2.5">
-                <span className="t-num text-5xl leading-none text-text">{used}%</span>
+                <span className={cn("t-num text-5xl leading-none", LEVEL_INK[feed.level])}>{used}%</span>
                 <span className="pb-0.5 text-sm text-dim">of the {limitName(code)} used</span>
                 <span className="pb-0.5"><Pin n={3} /></span>
               </p>
@@ -105,10 +107,6 @@ export function ReadAFeed() {
             <p className="flex items-center gap-2 text-sm text-dim">
               <Pin n={6} />
               Where it is heading
-              {verdict?.state === "runs-out" && <StatusPill state={LEVEL_STATUS[outlook.level]}>Runs out early</StatusPill>}
-              {verdict?.state === "lasts" && <StatusPill state={LEVEL_STATUS[outlook.level]}>Lasts</StatusPill>}
-              {verdict?.state === "used-up" && <StatusPill state="crit">Used up</StatusPill>}
-              {verdict?.state === "too-early" && <StatusPill state="stale">Too early</StatusPill>}
             </p>
             {/* Room for three lines, so the page below does not jump while a slider moves. */}
             <p aria-live="polite" className="mt-2 min-h-21 max-w-prose font-heading text-xl leading-7 text-pretty text-text sm:min-h-14">{outlook.sentence}</p>
@@ -126,11 +124,11 @@ export function ReadAFeed() {
 
       <ol className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
         <Legend n={1} title="Name and colour">Each feed keeps its own colour on every display.</Legend>
-        <Legend n={2} title="Level">How full the limit is now. It turns high at {feed.warnAt}% and critical at {feed.critAt}%. You can change both marks for each feed.</Legend>
-        <Legend n={3} title="Percent used">This counts up. At {used}%, you have {100 - used}% left.</Legend>
-        <Legend n={4} title="Bar">The two small ticks under it are the high and critical marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
+        <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as FULL.</Legend>
+        <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, and you can change both marks for each feed.</Legend>
+        <Legend n={4} title="Bar">The two small ticks under it are those two marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
         <Legend n={5} title="Reset">When the limit starts over at zero.</Legend>
-        <Legend n={6} title="Verdict">Whether the limit will last at this pace. A high level is no trouble if the reset is close, and a low one can still run out.</Legend>
+        <Legend n={6} title="In words">Whether the limit will last at this pace. A nearly full limit is no trouble if the reset is close, and a half-empty one can still run out.</Legend>
       </ol>
     </Section>
   );
