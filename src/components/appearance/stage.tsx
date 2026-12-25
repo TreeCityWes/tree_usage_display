@@ -29,6 +29,8 @@ function Fitted({ w, h, maxH, frame, label, children }: { w: number; h: number; 
   const scale = Math.min((width - 12) / w, maxH / h, 1.5);
   return (
     <div ref={measure} className="flex w-full justify-center" style={{ minHeight: 120 }}>
+      {/* Holds the picture's place until it is measured, so what is below does not jump. */}
+      {width === 0 && <div className="w-full" style={{ aspectRatio: `${w} / ${h}`, maxHeight: Math.min(maxH, h * 1.5) + 12 }} />}
       {width > 0 && (
         <div className={cn("shrink-0 border p-[5px]", frame)} style={{ background: bezel.shell, borderColor: bezel.border }}>
           <div role="img" aria-label={label} className="relative overflow-hidden rounded-[4px]" style={{ width: w * scale, height: h * scale }}>
