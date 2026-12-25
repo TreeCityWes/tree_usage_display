@@ -210,7 +210,7 @@ export function DisplaySection() {
       <QuietCard />
 
       <Card>
-        <CardHeader title="Demo mode" description="Fills the screens with made-up numbers, for recordings and screenshots. Your real readings keep coming in and return when you switch this off." />
+        <CardHeader title="Demo mode" description="Fills the screens with made-up numbers, for recordings and screenshots. While it is on, no provider is asked and no alert is sent. Your last real readings return when you switch it off." />
         <Switch label="Show made-up numbers" hint={demo ? "The screens are showing a demo now." : undefined} checked={demo} onCheckedChange={(on) => void onDemo(on)} />
         <div className="mt-5 border-t border-line pt-4">
           <ChoiceCards

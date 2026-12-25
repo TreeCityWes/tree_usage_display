@@ -16,7 +16,7 @@ Some things worth knowing:
 - **Warning and critical marks** are 70% and 90% for each feed until you change them. `ALERT n` on a display counts the feeds that are over a mark right now. It is not a list of unread messages.
 - **Orientation** is portrait (240×320) or landscape (320×240). The CYD turns at its next reading, with no new firmware.
 - **Quiet hours** follow the server's clock. If the end is earlier than the start, they run past midnight.
-- **Ghost** ("Show it dimmed" in a feed's settings) keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
+- **Show it dimmed** in a feed's settings (`ghost` in the API) keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
 - **Order**: drag a feed by its handle, or focus the handle and press the up and down arrow keys. Until you do, the server sorts them. "Use the automatic order" goes back to that.
 - **Demo mode** shows made-up numbers on every display. Collecting and alerts pause until you switch it off. The showreel runs four dollar feeds for 64 seconds and repeats. "Full roster" shows your own feeds with made-up values, to check a layout.
 - The feed list is saved as a whole. If you edit it in two browser tabs at once, the last save wins.

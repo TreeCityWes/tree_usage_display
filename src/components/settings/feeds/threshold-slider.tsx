@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { Icon, InfoTip, Input } from "@/components/ui";
+import { GLOSSARY } from "@/lib/glossary";
 import { cn } from "@/lib/utils";
 import type { ConfigFeed } from "../types";
 import { useConfig } from "../use-config";
@@ -85,7 +86,7 @@ export function ThresholdSlider({ feed, reading }: { feed: ConfigFeed; reading: 
       <legend className="flex items-center gap-1.5 text-sm font-medium text-text">
         Change colour at
         <InfoTip label="About warning and critical">
-          Past the first mark the feed shows as a warning, past the second as critical. Critical can also send a message: see Alerts.
+          {GLOSSARY.marks.text} Reaching one can also send a message: see Alerts.
         </InfoTip>
       </legend>
       <div className="relative mt-1 h-10">

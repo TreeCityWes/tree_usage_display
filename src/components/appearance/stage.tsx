@@ -3,7 +3,8 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Badge, Button, InfoTip, Segmented, StatusPill, Switch } from "@/components/ui";
 import { useConfig } from "@/components/settings/use-config";
-import { cydFace, findFace } from "@/lib/faces";
+import { cydFace, FACE_LIST, findFace } from "@/lib/faces";
+import { GLOSSARY } from "@/lib/glossary";
 import { bezel } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { CydScreen, PHONE, PhoneScreen } from "./face-canvas";
@@ -138,7 +139,9 @@ export function StageInfo({ look, held }: { look: LookApi; held: boolean }) {
       <p className="text-sm text-dim">{face.pitch}</p>
       <div className="text-sm text-dim">
         {face.cyd ? "Your phone and the " : "On the phone. The "}
-        <InfoTip term="CYD">The small ESP32 colour LCD, nicknamed the cheap yellow display. It draws five of the faces itself; for the others it falls back to Classic.</InfoTip>
+        <InfoTip term={GLOSSARY.cyd.term}>
+          {GLOSSARY.cyd.text} It draws {FACE_LIST.filter((f) => f.cyd).length} of the {FACE_LIST.length} faces, and Classic for the others.
+        </InfoTip>
         {face.cyd ? " both draw this face." : " shows Classic instead, in matching colours."}
       </div>
       {(adapted || cydAdapted) && (

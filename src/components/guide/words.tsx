@@ -47,7 +47,7 @@ export function Words() {
   const [now] = useState(() => Date.now());
   const idle = exampleReading([{ code: "5H", used: 0, gone: 0, idle: true }], now).feed;
   return (
-    <Section id="words" title="Stale, idle, ghost and balance" intro="Four words for a feed that is not simply counting up. Dim always means: do not read this as your usage right now.">
+    <Section id="words" title="Stale, idle, dimmed and balance" intro="Four words for a feed that is not simply counting up. Dim always means: do not read this as your usage right now.">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <State word="stale" pill={<StatusPill state="stale">Stale</StatusPill>} muted value={62} amount="62%" line={limitName("W")}>
           The dashboard and Settings say why, and what to do. The server keeps trying by itself.
@@ -55,8 +55,8 @@ export function Words() {
         <State word="idle" pill={<StatusPill state="off">Idle</StatusPill>} muted value={0} amount="—" line={limitName("5H")}>
           The app says: “{feedOutlook(idle, now).sentence}”
         </State>
-        <State word="ghost" pill={<StatusPill state="off">Ghost</StatusPill>} muted value={35} amount="35%" line={limitName("W")}>
-          Good for a plan you keep but rarely use. To hide a feed completely, switch it off instead.
+        <State word="ghost" pill={<StatusPill state="off">Dimmed</StatusPill>} muted value={35} amount="35%" line={limitName("W")}>
+          Switch on “Show it dimmed” in the feed’s settings. Good for a plan you keep but rarely use. To hide a feed completely, switch it off instead.
         </State>
         <State word="balance" pill={<StatusPill state="ok">Balance</StatusPill>} value={40} amount="$30 left" line="40% of a $50 budget used">
           The bar compares it with a budget you set. $30 left of a $50 budget reads as 40% used.

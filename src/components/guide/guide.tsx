@@ -21,7 +21,7 @@ const SECTIONS = [
   { id: "read", label: "Read a feed", also: "percent used bar level verdict example slider colour color marks warning critical" },
   { id: "limits", label: "Limits", also: "5-hour five hour weekly monthly window several 5h w m bal reset" },
   { id: "pace", label: "Pace", also: "forecast full eta run out projection trust estimate" },
-  { id: "words", label: "Words", also: "stale idle ghost balance glossary meaning" },
+  { id: "words", label: "Words", also: "stale idle dimmed ghost tracked balance glossary meaning" },
   { id: "displays", label: "Displays", also: "set up setup screen connect" },
   { id: "sources", label: "Accuracy", also: "providers published unofficial api source key login credential numbers come from" },
   { id: "antigravity", label: "Antigravity", also: "another computer reporter agy gemini pc" },

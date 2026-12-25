@@ -29,7 +29,7 @@ export const GLOSSARY = {
   stale: { term: "Stale", text: "The provider has not given a reading for ten minutes, so the number shown is an old one. It is drawn dim and causes no usage alerts.", section: "words" },
   waiting: { term: "Waiting", text: "The feed is set up, but its first reading has not arrived yet.", section: "words" },
   idle: { term: "Idle", text: "The limit exists, but its clock is not running. It starts with your next use.", section: "words" },
-  ghost: { term: "Ghost", text: "A feed you chose to keep in view without it counting. It is drawn dim, sits last, and never raises an alert.", section: "words" },
+  ghost: { term: "Dimmed feed", text: "A feed you chose to keep in view without it counting. It is drawn dim, sits last, and never raises an alert. A small display marks it TRACKED.", section: "words" },
   balance: { term: "Balance", text: "Money you paid in advance. It only goes down as you use it, and it never resets.", section: "words" },
   budget: { term: "Budget", text: "The dollar amount you set as 100% for a feed that is measured in money. It changes the bar, not what you may spend.", section: "words" },
   subscription: { term: "Subscription feed", text: "A plan with a fixed price and usage limits." },

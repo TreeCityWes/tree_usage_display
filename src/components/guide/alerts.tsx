@@ -27,7 +27,7 @@ export function Alerts() {
             items={[
               "The marks are 70% for high and 90% for critical. Change them for each feed in Settings, Feeds.",
               "The server only checks for changes while something asks it for readings: a display, an open dashboard or an uptime monitor. With nothing open, no alert is sent.",
-              "Ghost feeds and stale readings never raise a usage alert. Demo mode pauses all alerts.",
+              "Dimmed feeds and stale readings never raise a usage alert. Demo mode pauses all alerts.",
               "One feed sends at most one critical alert an hour, besides reminders you switch on.",
               "Alerts can wait until quiet hours end. You then get one summary.",
               "Notifications in this browser only work while a tab is open, over https or on this computer.",
