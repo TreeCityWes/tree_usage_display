@@ -27,11 +27,19 @@ function subscribe(onChange: () => void) {
   };
 }
 
+/** "Skip to content" points at #main, which must not switch the section. */
+let shown = "";
+function sectionHash(): string {
+  const hash = window.location.hash.slice(1);
+  if (hash !== "main") shown = hash;
+  return shown;
+}
+
 /** The section named by the URL hash, or the first one when the hash is empty or unknown. */
 export function useHashSection<Key extends string>(keys: readonly [Key, ...Key[]]): Key {
   const hash = useSyncExternalStore(
     subscribe,
-    () => window.location.hash.slice(1),
+    sectionHash,
     () => "",
   );
   return keys.find((key) => key === hash) ?? keys[0];

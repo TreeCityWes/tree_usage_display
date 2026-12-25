@@ -283,7 +283,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
 
   const onQuiet = async (next: QuietHours | null) => {
     setQuiet(next);
-    await saveConfig({ quiet: next });
+    if (!(await saveConfig({ quiet: next }))) setQuiet(lastConfig.current?.quiet ?? null);
   };
 
   const onOrientation = async (next: "portrait" | "landscape") => {
