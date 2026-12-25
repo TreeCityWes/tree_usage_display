@@ -9,6 +9,12 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const firmwareDir = path.join(repoRoot, "firmware");
 export const bundleDir = path.join(repoRoot, "public", "firmware");
 export const factoryBinName = "firmware.factory.bin";
+export const appBinName = "usage-monitor-app.bin";
+
+/** True when a secrets.h is there to be compiled into the next image (see publicImageProblem in bundle-scan.mjs). */
+export function secretsHeaderExists() {
+  return existsSync(path.join(firmwareDir, "include", "secrets.h"));
+}
 
 /** UTF-8 env so esptool/PlatformIO progress bars don't crash on Windows consoles. */
 export function pythonEnv() {

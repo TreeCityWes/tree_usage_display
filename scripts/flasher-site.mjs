@@ -9,10 +9,10 @@
 //
 // The site serves the merged factory image (bootloader + partitions + app),
 // flashed at offset 0, the same image `npm run flash` writes.
-import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { bundleDir, factoryBinName, firmwareDir, repoRoot } from "./pio-util.mjs";
+import { publicImageProblem, sha256 } from "./bundle-scan.mjs";
+import { bundleDir, factoryBinName, firmwareDir, repoRoot, secretsHeaderExists } from "./pio-util.mjs";
 
 function fail(lines) {
   for (const line of lines) console.error(line);
@@ -22,7 +22,7 @@ function fail(lines) {
 // A filled-in secrets.h compiles your Wi-Fi password and OTA password into
 // the image. That is fine for your own board, but never for a public page.
 // CI builds from a clean checkout, where this file cannot exist.
-if (existsSync(path.join(firmwareDir, "include", "secrets.h"))) {
+if (secretsHeaderExists()) {
   fail([
     "firmware/include/secrets.h exists, so the built image may contain your Wi-Fi",
     "and OTA passwords. Refusing to package it for a public flasher page.",
@@ -34,6 +34,15 @@ if (existsSync(path.join(firmwareDir, "include", "secrets.h"))) {
 const image = path.join(bundleDir, factoryBinName);
 if (!existsSync(image)) {
   fail([`No ${factoryBinName} in public/firmware/. Run \`npm run firmware:bundle\` first.`]);
+}
+// The header being gone now does not clear an image that was built while it was there.
+const problem = publicImageProblem(bundleDir, factoryBinName);
+if (problem) {
+  fail([
+    `Refusing to publish public/firmware/${factoryBinName}: ${problem}.`,
+    "It may contain your Wi-Fi and OTA passwords. Run `npm run firmware:bundle` again without",
+    "firmware/include/secrets.h, then rerun this script.",
+  ]);
 }
 
 // Version and board label come from the firmware source, so the page and the
@@ -71,7 +80,7 @@ const info = {
   version,
   board,
   size: bytes.length,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
+  sha256: sha256(bytes),
   builtAt: new Date().toISOString(),
   commit: process.env.GITHUB_SHA ?? null,
 };
