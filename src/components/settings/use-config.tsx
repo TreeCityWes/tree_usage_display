@@ -71,6 +71,8 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const edits = useRef<Edits>(NO_EDITS);
   /** Refused or lost: still on screen, so the next edit takes them along. */
   const failed = useRef<Edits>(NO_EDITS);
+  /** The last save was refused because the session had ended. Signing in shows this page again, and it goes out then. */
+  const signedOut = useRef(false);
   /** One request at a time: every answer replaces the local form, so an old one must not arrive after a newer. */
   const requests = useRef<Promise<unknown>>(Promise.resolve());
   /** Last server-acknowledged config, for snapping optimistic controls back on failure. */
@@ -117,6 +119,35 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  /** The bare request. Only call it in turn (`inTurn`). */
+  const sendPatch = useCallback(
+    async (patch: ConfigPatch) => {
+      setBusy(true);
+      try {
+        const res = await fetch("/api/config", {
+          method: "PATCH",
+          headers: JSON_HEADERS,
+          body: JSON.stringify(patch),
+        });
+        signedOut.current = res.status === 401;
+        const data = (await res.json()) as ConfigPayload & { error?: string };
+        if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
+        failed.current = NO_EDITS;
+        applyConfig(data);
+        setError(null);
+        setNote("Saved.");
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Save failed.");
+        setNote(null);
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyConfig],
+  );
+
   const load = useCallback(
     () =>
       inTurn(async () => {
@@ -124,14 +155,16 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
           const res = await fetch("/api/config", { cache: "no-store" });
           const data = (await res.json()) as ConfigPayload & { error?: string };
           if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-          failed.current = NO_EDITS;
+          if (!signedOut.current) failed.current = NO_EDITS;
           applyConfig(data);
           setError(null);
+          const unsaved = signedOut.current ? editsPatch(failed.current) : null;
+          if (unsaved) await sendPatch(unsaved);
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not load the configuration.");
         }
       }),
-    [applyConfig, inTurn],
+    [applyConfig, inTurn, sendPatch],
   );
 
   /** Takes in what another tab or device changed. Silent: nobody asked for it, so nobody needs to hear that it failed. */
@@ -166,7 +199,10 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      // Behind the sign-in screen this page is only hidden, and comes back.
+      const unsent = edits.current;
       flush();
+      failed.current = mergeEdits(failed.current, unsent);
     };
   }, []);
 
@@ -200,34 +236,6 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => setConfirmDelete(null), 4000);
     return () => window.clearTimeout(timer);
   }, [confirmDelete]);
-
-  /** The bare request. Only call it in turn (`inTurn`). */
-  const sendPatch = useCallback(
-    async (patch: ConfigPatch) => {
-      setBusy(true);
-      try {
-        const res = await fetch("/api/config", {
-          method: "PATCH",
-          headers: JSON_HEADERS,
-          body: JSON.stringify(patch),
-        });
-        const data = (await res.json()) as ConfigPayload & { error?: string };
-        if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
-        failed.current = NO_EDITS;
-        applyConfig(data);
-        setError(null);
-        setNote("Saved.");
-        return true;
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Save failed.");
-        setNote(null);
-        return false;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [applyConfig],
-  );
 
   /**
    * Sends the title and feed edits that are waiting. Adding or deleting a feed
