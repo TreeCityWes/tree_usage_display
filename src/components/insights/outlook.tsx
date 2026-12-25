@@ -6,6 +6,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, InfoTip, Meter, StatusPill
 import {
   clockWords,
   feedOutlook,
+  runOutKind,
   type OutlookLevel,
   type OutlookState,
   type Suggestion,
@@ -32,7 +33,7 @@ export function FeedName({ color, children, className }: { color: string; childr
 export function UseNext({ list, feeds }: { list: Suggestion[]; feeds: FeedSnapshot[] }) {
   const color = (id: string) => feeds.find((f) => f.id === id)?.color ?? "";
   const ready = list.some((s) => s.status === "ready");
-  const roomy = list.some((s) => s.status === "ready" && s.spare >= 0.9);
+  const roomy = list.some((s) => s.status === "ready" && !s.tight);
   return (
     <Card>
       <CardHeader
@@ -176,6 +177,7 @@ export function pill(binding: WindowOutlook | null, level: OutlookLevel): { stat
   if (!binding) return { state: "off", word: "Waiting" };
   if (binding.state === "too-early" && level !== "ok") return { state: LEVEL_STATUS[level], word: "High early" };
   if (binding.state === "unknown" || binding.state === "too-early") return { state: "stale", word: STATE_WORD[binding.state] };
+  if (runOutKind(binding) === "rough") return { state: LEVEL_STATUS[level], word: "May run out" };
   if (binding.state === "lasts" && level !== "ok") return { state: LEVEL_STATUS[level], word: "Tight" };
   return { state: LEVEL_STATUS[level], word: STATE_WORD[binding.state] };
 }
@@ -213,10 +215,8 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
                 <StatusPill state={state}>{word}</StatusPill>
               </div>
               <p className="mt-1 text-sm text-pretty text-text">{outlook.sentence}</p>
-              {outlook.binding?.confidence === "low" && (
-                <p className="mt-0.5 text-[0.8125rem] text-dim">
-                  A rough estimate: {outlook.binding.basis === "recent" ? "it rests on the last half hour." : "the period has only just begun."}
-                </p>
+              {outlook.binding?.confidence === "low" && outlook.binding.basis === "recent" && (
+                <p className="mt-0.5 text-[0.8125rem] text-dim">A rough estimate: it rests on the last half hour.</p>
               )}
               {outlook.windows.length > 0 && (
                 <div className="mt-3 flex flex-col gap-2.5">

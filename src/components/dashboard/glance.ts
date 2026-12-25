@@ -1,4 +1,4 @@
-import { bestToUse, feedOutlook, type FeedOutlook, type Suggestion, type WindowOutlook } from "@/lib/insights";
+import { bestToUse, feedOutlook, runOutKind, runOuts, type FeedOutlook, type Suggestion, type WindowOutlook } from "@/lib/insights";
 import { STALE_FEED_MS } from "@/lib/quotas";
 import { WINDOW_KEYS, type DevicePayload, type FeedSnapshot, type WindowKey, type WindowSnapshot } from "@/lib/types";
 
@@ -88,15 +88,11 @@ export function ageFeeds(feeds: FeedSnapshot[], now: number): FeedSnapshot[] {
 
 // ---- Order
 
-/** An estimate good enough to put a time on, by the same rule as the headline. */
-const soundRunOut = (w: WindowOutlook | null) =>
-  w !== null && w.state !== "used-up" && w.runsOutAt !== null && !(w.basis === "average" && w.confidence === "low");
-
 function urgency({ outlook }: Entry): number {
   const w = outlook.binding;
   if (!w) return 6;
   if (w.state === "used-up") return 0;
-  if (soundRunOut(w)) return 1;
+  if (runOutKind(w) === "sound") return 1;
   if (w.state === "unknown") return 5;
   return outlook.level === "crit" ? 2 : outlook.level === "warn" ? 3 : 4;
 }
@@ -153,7 +149,11 @@ export function nextAnswer(list: Entry[], now: number, suggestions: Suggestion[]
       : { feedId: null, title: "No plans to compare", tone: "none", text: "Feeds paid by use are never suggested." };
   }
   const value = `${Math.round(best.left)}% left`;
-  if (best.status === "ready") return { feedId: best.feedId, title: best.label, value, tone: best.spare < 0.9 ? "warn" : "ok", text: best.reason };
+  if (best.status === "ready") {
+    // The ranking puts a plan with room first, so a tight one here means none has any.
+    const lead = best.tight ? (suggestions.length > 1 ? "No plan has room to spare, and this one has the most left for its time. " : "Your only plan with a reading. ") : "";
+    return { feedId: best.feedId, title: best.label, value, tone: best.tight ? "warn" : "ok", text: lead + best.reason };
+  }
   if (best.status === "low") return { feedId: best.feedId, title: best.label, value, tone: "crit", text: `Every plan is nearly out. ${best.reason}` };
   // All of them are out: the first one back is the answer.
   const back = suggestions
@@ -168,17 +168,13 @@ export function nextAnswer(list: Entry[], now: number, suggestions: Suggestion[]
   };
 }
 
-export type RunOut = { entry: Entry; window: WindowOutlook; state: "used-up" | "runs-out" };
+export type RunOut = { entry: Entry; window: WindowOutlook; state: "used-up" | "runs-out" | "may-run-out" };
 
-/** The feed that stops you first: the next to run out, else one that is out already. */
+/** The feed that stops you first: the next to run out, else one that is out already, else one that may, as in the headline. */
 export function firstToRunOut(list: Entry[]): RunOut | null {
-  const candidates = list.filter(usable);
-  const soon = candidates.filter((e) => soundRunOut(e.outlook.binding)).sort((a, b) => (a.outlook.binding?.runsOutAt ?? 0) - (b.outlook.binding?.runsOutAt ?? 0))[0];
-  if (soon?.outlook.binding) return { entry: soon, window: soon.outlook.binding, state: "runs-out" };
-  const out = candidates
-    .filter((e) => e.outlook.binding?.state === "used-up")
-    .sort((a, b) => (a.outlook.binding?.resetAt ?? Infinity) - (b.outlook.binding?.resetAt ?? Infinity) || 0)[0];
-  return out?.outlook.binding ? { entry: out, window: out.outlook.binding, state: "used-up" } : null;
+  const { soon, rough, out } = runOuts(list.filter(usable));
+  const found = (entry: Entry | undefined, state: RunOut["state"]) => (entry?.outlook.binding ? { entry, window: entry.outlook.binding, state } : null);
+  return found(soon[0], "runs-out") ?? found(out[0], "used-up") ?? found(rough[0], "may-run-out");
 }
 
 // ---- The browser tab

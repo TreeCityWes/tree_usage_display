@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ageFeeds, ago, arrange, countdown, demoFeeds, entries, firstToRunOut, freshness, grouped, mainWindow, nextAnswer, tabTitle, windowText } from "@/components/dashboard/glance";
 import { DEFAULT_PREFS, parsePrefs } from "@/components/dashboard/prefs";
+import { summary } from "@/lib/insights";
 import { toDevicePayload } from "@/lib/quotas";
 import { createDefaultStore } from "@/lib/seed";
 import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
@@ -86,6 +87,30 @@ describe("dashboard answers", () => {
     expect(firstToRunOut(entries([out, soon, sooner], NOW))).toMatchObject({ state: "runs-out", entry: { feed: { id: "sooner" } } });
     expect(firstToRunOut(entries([calm, out], NOW))).toMatchObject({ state: "used-up", entry: { feed: { id: "out" } } });
     expect(firstToRunOut(entries([calm, dim, old], NOW))).toBeNull();
+  });
+  it("never says nothing is in sight under a headline that says something may run out", () => {
+    // Every mix of three windows, from fresh to nearly over and from empty to full.
+    const shapes = [0, 4, 22, 45, 71, 92, 100].flatMap((pct) =>
+      [0.3, 3, 5, 6.2, 6.8].flatMap((days) => [undefined, NOW + 90 * MIN].map((fullAt, i) => feed(`p${pct}d${days}r${i}`, [win("week", "W", pct, days * DAY, fullAt && pct < 100 ? { fullAt } : {})]))),
+    );
+    for (let i = 0; i < shapes.length; i += 1) {
+      const roster = [shapes[i], shapes[(i * 7 + 3) % shapes.length], shapes[(i * 13 + 5) % shapes.length]];
+      const list = entries(roster, NOW);
+      const { sentence } = summary(roster, NOW);
+      const first = firstToRunOut(list);
+      const said = /used up/.test(sentence) ? "used-up" : /may run out/.test(sentence) ? "may-run-out" : /(is|are) on course to run out/.test(sentence) && !/^Nothing/.test(sentence) ? "runs-out" : null;
+      // A feed still running leads the card even when the headline opens with one that is out.
+      expect([said, said === "used-up" ? "runs-out" : said], sentence).toContain(first?.state ?? null);
+      const next = nextAnswer(list, NOW);
+      // A plan about to stop is never offered as the comfortable choice.
+      if (next.tone === "ok") expect(["lasts", "too-early"]).toContain(list.find((e) => e.feed.id === next.feedId)?.outlook.binding?.state);
+    }
+  });
+  it("names a feed that may run out, without promising a time", () => {
+    const rough = feed("rough", [win("week", "W", 25, 6.2 * DAY)]);
+    expect(firstToRunOut(entries([calm, rough], NOW))).toMatchObject({ state: "may-run-out", entry: { feed: { id: "rough" } } });
+    expect(entries([rough], NOW)[0].outlook.sentence).toContain("too soon to be sure");
+    expect(firstToRunOut(entries([rough, out], NOW))?.state).toBe("used-up");
   });
   it("suggests a plan with room, else the one that is back first", () => {
     expect(nextAnswer(entries([out, calm], NOW), NOW)).toMatchObject({ feedId: "calm", value: "70% left", tone: "ok" });

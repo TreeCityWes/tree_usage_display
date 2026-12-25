@@ -273,8 +273,20 @@ describe("bestToUse", () => {
     expect(list.map((s) => s.feedId)).toEqual(["roomy", "even", "short", "behind", "nearly", "empty"]);
     expect(list.map((s) => Number(s.spare.toFixed(2))).slice(0, 4)).toEqual([1.6, 1, 0.5, 0.4]);
     expect(list.map((s) => s.status)).toEqual(["ready", "ready", "ready", "ready", "low", "out"]);
-    expect(list[2].reason).toBe("Only 30% of the 5-hour limit is left for the next three hours, so go easy.");
+    expect(list[2].reason).toBe("30% of the 5-hour limit is left, but at this pace it runs out around 10:51 AM.");
     expect(list[4].reason).toBe("Only 5% of the weekly limit is left until it resets at 11 AM.");
+  });
+
+  it("prefers a plan that is not running out, and never tells the best one to go easy", () => {
+    // Plenty left for its time, but the last half hour would finish it by noon.
+    const racing = feed("racing", [win("week", "W", 20, DAY, { fullAt: NOW + 2 * HOUR })]);
+    const even = feed("even", [win("week", "W", 50, 3.5 * DAY)]);
+    const list = bestToUse([racing, even], NOW);
+    expect(list.map((s) => [s.feedId, s.tight, s.expiring])).toEqual([["even", false, false], ["racing", true, false]]);
+    expect(list[1].reason).toBe("80% of the weekly limit is left, but at the current rate it runs out around 12 PM.");
+    // Three hours into a week with 10% used says nothing about running out, only that it is less than an even pace.
+    const young = feed("young", [win("week", "W", 15, 6.8 * DAY)]);
+    expect(bestToUse([young], NOW)[0].reason).toBe("85% of the weekly limit is left for the next seven days, less than an even pace needs.");
   });
 
   it("puts a share about to expire first", () => {
