@@ -70,6 +70,7 @@ describe("proxy perimeter", () => {
       expect(contentTypeOk(post("application/json"))).toBe(true);
       expect(contentTypeOk(post("application/json; charset=utf-8"))).toBe(true);
       expect(contentTypeOk(post("text/plain"))).toBe(false);
+      expect(contentTypeOk(post("text/plain; x=application/json"))).toBe(false);
       expect(contentTypeOk(post())).toBe(false);
       expect(contentTypeOk(new Request("http://localhost/api/config"))).toBe(true);
       expect(

@@ -74,9 +74,9 @@ function isFirmwareUpload(request: Request): boolean {
 
 export function contentTypeOk(request: Request): boolean {
   if (!NEEDS_JSON.has(request.method)) return true;
-  const type = (request.headers.get("content-type") ?? "").toLowerCase();
-  if (isFirmwareUpload(request)) return type.startsWith("application/octet-stream");
-  return type.includes("application/json");
+  // The type itself, not its parameters: a browser sends "text/plain; x=application/json" without a preflight.
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  return type === (isFirmwareUpload(request) ? "application/octet-stream" : "application/json");
 }
 
 /** Route handlers buffer request.json() whole, so cap what they can be fed. */
