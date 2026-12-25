@@ -274,6 +274,23 @@ describe("tileLayout", () => {
     }
   });
 
+  it("uses the height of a tablet's squarer screen for larger dials, and leaves nothing out of its tile", () => {
+    // About 1024x768 at the display's own scale, in both orientations.
+    for (const [w, h, landscape] of [[696, 480, true], [496, 640, false]] as const) {
+      for (const n of [4, 5, 6, 8]) {
+        const feeds = roster(n);
+        const tiles = tileLayout(n, w, h, feeds);
+        const where = `${w}x${h} ${n}`;
+        checkTiles(tiles, feeds, where, landscape);
+        for (const g of tiles) expect(inside({ x: 0, y: 0, w, h }, g.tile), where).toBe(true);
+        // The dial takes most of the tile's shorter side rather than sitting small in it.
+        const { tile, dial } = tiles[0];
+        expect(2 * dial.r, where).toBeGreaterThanOrEqual(0.6 * Math.min(tile.w, tile.h));
+      }
+    }
+    expect(2 * tileLayout(8, 696, 480, roster(8))[0].dial.r).toBeGreaterThanOrEqual(112 * 1.2);
+  });
+
   it("gives every tile in a layout the same dial, including the spanned one", () => {
     for (const landscape of [true, false]) {
       for (const n of [5, 7]) {

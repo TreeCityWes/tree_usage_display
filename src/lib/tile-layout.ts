@@ -739,8 +739,40 @@ export function tileLayout(
     }
     return null;
   };
+
+  // 2. Off the table: every column count, the spec's variant rule, the largest dial that fits.
+  const runFit = (): TileGeom[] | null => {
+    let best: { tiles: TileGeom[]; score: number } | null = null;
+    for (let cols = 1; cols <= count; cols += 1) {
+      const grid = fillBoxes(count, cols, w, h);
+      const cell = grid[0].box;
+      const variant = fallbackVariant(cell.w, cell.h);
+      const dMax = Math.floor(Math.min(cell.w - 2 * TILE_PAD - 2 * TICK_DIAL_OUT, cell.h - 2 * TILE_PAD));
+      for (const withRows of [true, false]) {
+        // Rows carry the other windows' readings, so a layout with them gets a 15% edge.
+        const weight = withRows ? 1.15 : 1;
+        for (let d = dMax; d >= MIN_DIAL; d -= 1) {
+          if (best && d * weight <= best.score) break;
+          const got = tryPlan(fitPlan("fit", variant, d, withRows, grow, nominalDial), grid);
+          if (got) {
+            best = { tiles: got, score: d * weight };
+            break;
+          }
+        }
+      }
+    }
+    return best?.tiles ?? null;
+  };
+
   // The nominal one-feed dial wins unless it had to shrink below the spec formula; then the formula runs.
   const first = runTable();
+  // The table is drawn for a phone's long, thin screen. On a much squarer one (a tablet) it leaves small dials in tall
+  // tiles, so there a free fit with clearly larger dials wins.
+  const stretch = (w / nominal.w) / (h / nominal.h);
+  if (first && count > 1 && Math.max(stretch, 1 / stretch) > 1.4) {
+    const free = runFit();
+    if (free && free[0].dial.r >= first[0].dial.r * 1.25) return free;
+  }
   if (first && (fallbackDial === null || first[0].dial.r * 2 >= fallbackDial - 0.01)) return first;
   if (fallbackDial !== null) {
     tableDial = fallbackDial;
@@ -750,27 +782,8 @@ export function tileLayout(
   }
   if (first) return first;
 
-  // 2. Off the table: every column count, the spec's variant rule, the largest dial that fits.
-  let best: { tiles: TileGeom[]; score: number } | null = null;
-  for (let cols = 1; cols <= count; cols += 1) {
-    const grid = fillBoxes(count, cols, w, h);
-    const cell = grid[0].box;
-    const variant = fallbackVariant(cell.w, cell.h);
-    const dMax = Math.floor(Math.min(cell.w - 2 * TILE_PAD - 2 * TICK_DIAL_OUT, cell.h - 2 * TILE_PAD));
-    for (const withRows of [true, false]) {
-      // Rows carry the other windows' readings, so a layout with them gets a 15% edge.
-      const weight = withRows ? 1.15 : 1;
-      for (let d = dMax; d >= MIN_DIAL; d -= 1) {
-        if (best && d * weight <= best.score) break;
-        const got = tryPlan(fitPlan("fit", variant, d, withRows, grow, nominalDial), grid);
-        if (got) {
-          best = { tiles: got, score: d * weight };
-          break;
-        }
-      }
-    }
-  }
-  if (best) return best.tiles;
+  const free = runFit();
+  if (free) return free;
 
   // 3. Scroll: tiles at a readable minimum, in a grid that runs past the box.
   const cols = Math.max(1, Math.min(count, entry.cols, Math.floor((w + GRID_GAP) / (MIN_DIAL + 2 * TICK_DIAL_OUT + 2 * TILE_PAD + GRID_GAP))));
