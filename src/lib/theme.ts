@@ -162,7 +162,7 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("tessera", "kiln", "Kiln", "17120F 261D17 4A3B30 A8937F F6EADB 7BD1B3 9DB8FF F2A23A F0553F"),
   colorway("tessera", "riso", "Riso", "F2EAD8 E5DBC3 CBBD9F 7D7460 20242E 2C62D6 7A3FC4 EF8A00 DC2F1F"),
   colorway("tessera", "harbor", "Harbor", "071A2B 0E2940 24486A 7FA0BD EEF6FC 4FD8E8 FFE28A FF9F2E FF4F64"),
-  colorway("orrery", "midnight", "Brass on Midnight", "0D1424 17203A 3B4663 8D99B5 F3E9D2 DDBE6E A9C9E8 FF9142 F2545B"),
+  colorway("orrery", "midnight", "Brass on Midnight", "0D1424 17203A 3B4663 8D99B5 F3E9D2 9FD8C4 A9C9E8 FF9142 F2545B"),
   colorway("orrery", "blueprint", "Blueprint", "0D2B50 153A68 3F6796 A6C2DF F5F9FC BFE3FF F3E3A0 FFB648 FF8E86"),
   colorway("orrery", "ivory", "Ivory Plate", "F4EFE0 E9E2CE C5BB9F 6A624D 1D2330 24476E 8A5A14 AD5200 B3231C"),
   colorway("transit", "paper", "Paper Map", "F8F7F2 E9ECE8 C6CCCA 5C686D 14181C 0A58B0 00803A B85400 CF1026"),
@@ -179,7 +179,7 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("canopy", "moonrise", "Moonrise", "0A1220 131F33 2A3D59 8296B0 EDF2F8 7DBE92 D9E4F4 E9A64A E8604E"),
   colorway("canopy", "october", "October", "1E130E 2C1C14 513829 B79A82 FCEEDD B4B45C FFD48A F08C2E E5482F"),
   colorway("canopy", "first-light", "First Light", "F1F0E5 E4E7D8 BCC3AD 667060 1E2B21 3F7F49 D68A1C C4640E B72E25"),
-  colorway("departures", "concourse", "Concourse", "0B0B0C 1D1D1F 34343A 9C978A FFD94A F3EFE2 FFF3B8 FF9E3D FF6455"),
+  colorway("departures", "concourse", "Concourse", "0B0B0C 1D1D1F 34343A 9C978A F3EFE2 F3EFE2 FFD94A FF9E3D FF6455"),
   colorway("departures", "terminal", "Terminal Blue", "071B45 123070 2B4C92 9DB4DE FFFFFF 8DE8B4 FFD84D FFC247 FF8A7A"),
   colorway("departures", "day-board", "Day Board", "D9D8D1 F8F7F2 B9B7AC 65635A 18191B 12653F 1D4FA3 8F5200 B4231A"),
 ];

@@ -94,6 +94,9 @@ function needlePaint(spec: ThemeSpec, lv: AlertLevel, role: "a" | "b", quiet: bo
   return inkOn(spec, spec.text, [spec.bg, spec.line, spec.panel]);
 }
 
+/** Amber on a pale dial all but vanishes: such a mark gets a dark edge, as on the CYD. */
+const faintOn = (spec: ThemeSpec, color: string) => (color === spec.warn || color === spec.crit) && contrastRatio(color, spec.text) < 3;
+
 function captionPaint(spec: ThemeSpec, lv: AlertLevel, quiet: boolean, dim: boolean): string {
   if (quiet || dim) return dimOn(spec, spec.panel);
   if (lv === "warn" || lv === "crit") return levelColor(spec, lv);
@@ -138,12 +141,12 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
     const text = `${windowLabel(w.k, wide)} ${isIdle(w) ? IDLE_WORD : pctText(w.p)}`;
     const line: Caption = { text, lv: isIdle(w) ? "ok" : w.lv, dim: isIdle(w), ...(i < 2 && windows.length > 1 && wide ? { needle: i as 0 | 1 } : {}) };
     const room = width - captionW(text) - NEEDLE_KEY_W - 8;
-    const eta = w === fills ? feed.eta!.replace(/^\w+ (?=OUT)/, "") : "";
+    const eta = w === fills ? feed.eta!.replace(/^\w+ (?=OUT)/, "") : state ? "" : (w.o ?? "");
     const left = !isIdle(w) && hasReset(w) && w.k !== "BAL" ? resetDuration(w.r) : "";
     const fit = (eta ? [eta, eta.replace("OUT ", "")] : left ? [`RESET ${left}`, left] : []).find((t) => captionW(t) <= room);
     if (!fit || lines < 2) return line;
     placed.add(w);
-    return { ...line, aside: { text: fit, tone: eta ? etaTone(feed) : "dim", ...(left && !eta ? { title: spokenDuration(w.r!) } : {}) } };
+    return { ...line, aside: { text: fit, tone: !eta ? "dim" : w === fills ? etaTone(feed) : w.lv === "crit" ? "crit" : "warn", ...(left && !eta ? { title: spokenDuration(w.r!) } : {}) } };
   });
   const extra: Caption[] = [];
   if (fills && !placed.has(fills)) extra.push({ text: feed.eta!, lv: etaTone(feed), dim: false });
@@ -241,7 +244,13 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
         let stroke = ink;
         if (!quiet && pct >= ca) stroke = spec.crit;
         else if (!quiet && Math.abs(pct - wa) <= step / 2) stroke = spec.warn;
-        return <line key={i} x1={inner.x} y1={inner.y} x2={outer.x} y2={outer.y} stroke={stroke} strokeWidth={major ? 1.6 : 1} />;
+        const at = { x1: inner.x, y1: inner.y, x2: outer.x, y2: outer.y };
+        return (
+          <g key={i}>
+            {faintOn(spec, stroke) && <line {...at} stroke={ink} strokeWidth={(major ? 1.6 : 1) + 1.6} />}
+            <line {...at} stroke={stroke} strokeWidth={major ? 1.6 : 1} />
+          </g>
+        );
       })}
       {dial.labels && !faceWord &&
         [0, 50, 100].map((mark) => {
@@ -268,17 +277,14 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
         </text>
       )}
       {needles.map((needle) => (
-        <line
+        <g
           key={needle.key}
-          x1={dial.cx - tail}
-          y1={dial.cy}
-          x2={dial.cx + reach}
-          y2={dial.cy}
-          stroke={needle.color}
-          strokeWidth={needle.girth}
           strokeLinecap="butt"
           style={{ transform: `rotate(${deg(needle.t)}deg)`, transformOrigin: `${dial.cx}px ${dial.cy}px`, transformBox: "view-box", ...tween }}
-        />
+        >
+          {faintOn(spec, needle.color) && <line x1={dial.cx - tail - 1} y1={dial.cy} x2={dial.cx + reach + 1} y2={dial.cy} stroke={ink} strokeWidth={needle.girth + 2} />}
+          <line x1={dial.cx - tail} y1={dial.cy} x2={dial.cx + reach} y2={dial.cy} stroke={needle.color} strokeWidth={needle.girth} />
+        </g>
       ))}
       <circle cx={dial.cx} cy={dial.cy} r={Math.max(3, Math.min(5, dial.r / 12))} fill={spec.line} />
       <circle cx={dial.cx} cy={dial.cy} r={Math.max(1.5, Math.min(2.2, dial.r / 24))} fill={spec.bg} />

@@ -1,5 +1,5 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
-import { feedForecast, screenTone } from "@/lib/insights";
+import { feedForecast, screenTone, windowRunOut } from "@/lib/insights";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
 import { cydFace, DEFAULT_FACE_KEY } from "@/lib/faces";
@@ -662,6 +662,8 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
       ...(f.outlook ? { ol: f.outlook } : {}),
       w: metered.map((key) => {
         const w = f.windows[key];
+        // `eta` already speaks for the window that runs out first.
+        const out = f.eta && f.projection && f.projection.code !== w.code && !f.stale ? windowRunOut(f, w, now) : null;
         return {
           k: w.code,
           u: Math.round(w.used),
@@ -671,6 +673,7 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
           // An idle window has no reset: its `resetAt` only slides forward with the clock, so no `r` is sent.
           // Nor does a stale reading whose reset has passed: nobody knows when the next one is.
           ...(w.idle || (f.stale && w.resetAt <= now) ? {} : { r: Math.max(0, Math.round((w.resetAt - now) / 60_000)) }),
+          ...(out !== null ? { o: formatEta(out, now) } : {}),
           ...(dollar(w) && !w.idle ? { d: usdDisplay(w) } : {}),
           ...(w.idle ? { i: 1 as const } : {}),
         };

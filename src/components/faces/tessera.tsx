@@ -271,7 +271,7 @@ function tileRows(feed: DeviceFeed, wins: DeviceWindow[], state: string | null, 
   const notes: string[] = [];
   if (state) notes.push(stateText(feed));
   else if (primary && !isIdle(primary)) {
-    if (primary.k !== "BAL" && hasReset(primary)) notes.push(`RESETS ${resetDuration(primary.r)}`);
+    if (primary.k !== "BAL" && hasReset(primary)) notes.push(`${etaParts(feed.eta)?.window ? `${primary.k} ` : ""}RESETS ${resetDuration(primary.r)}`);
     const pace = paceWords(primary).toUpperCase();
     if (pace && split && !etaParts(feed.eta)?.window) notes.push(pace);
     const money = feed.pd ? `${feed.pd} ${primary.k === "BAL" ? "LEFT" : "SPENT"}` : moneyText(primary);
@@ -444,7 +444,7 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
     const gw = kind === "bar" || kind === "number" ? iw : Math.min(iw, Math.max(gh * 1.6, 90));
     const g: Box = { x: x0 + (iw - gw) / 2, y: gy, w: gw, h: gh };
     const idle = win !== null && isIdle(win);
-    const left = !win ? (state === "waiting" ? "WAITING" : "") : state ? stateText(feed) : idle ? "" : win.k !== "BAL" && hasReset(win) ? `RESETS ${resetDuration(win.r)}` : "";
+    const left = !win ? (state === "waiting" ? "WAITING" : "") : state ? stateText(feed) : idle ? "" : win.o ? win.o : win.k !== "BAL" && hasReset(win) ? `RESETS ${resetDuration(win.r)}` : "";
     const paceNote = win && !idle && !state && !etaParts(feed.eta)?.window ? paceWords(win).toUpperCase() : "";
     // Dollars before pace when the line is short: the long form, then the money, then the bare figure, then the pace.
     const rights = win && !idle && !state ? [[moneyText(win), paceNote].filter(Boolean).join(" · "), moneyText(win), win.d ?? "", paceNote].filter(Boolean) : [];

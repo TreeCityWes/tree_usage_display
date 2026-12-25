@@ -40,7 +40,7 @@ export function FeedsSection({ list, now, prefs, onPrefs, onOpen, className }: P
         <h2 id="feeds-title" className="flex items-center gap-1 font-heading text-xl font-semibold text-text">
           Feeds
           <InfoTip label="How to read the bars">
-            The bar is what you have used. The upright mark is how much of the time has gone: a bar short of its mark is on track. The two ticks below are your warning and critical levels.
+            The bar is what you have used. The upright mark is how much of the time has gone: past the mark, a limit runs out early; just short of it is tight; well short is on track. The two ticks below are your warning and critical levels.
           </InfoTip>
         </h2>
         <div className={cn("flex min-w-0 items-center gap-2", list.length < 2 && "hidden")}>

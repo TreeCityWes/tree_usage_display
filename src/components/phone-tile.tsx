@@ -6,6 +6,7 @@
 
 "use client";
 
+import { etaParts } from "@/lib/faces/plain-words";
 import { memo } from "react";
 import { Bar, Dial, Digits, ringPaths, type GlyphInk } from "@/components/glyphs";
 import { heldOpacity, useLight } from "@/components/use-light";
@@ -161,12 +162,13 @@ function NeedleBeat({ geom, marks, color, plan }: { geom: TileGeom; marks: BeatM
   );
 }
 
-/** The line under a row's bar: the state word, the reset, or the balance left. */
-export function rowResetText(w: DeviceWindow, state: FeedState, maxW: number, px: number): string {
+/** The line under a row's bar: the state word, `out` when this limit runs out first, the reset, or the balance left. */
+export function rowResetText(w: DeviceWindow, state: FeedState, maxW: number, px: number, out = w.o): string {
   if (state) return fitText(state.toUpperCase(), maxW, px);
   if (isIdle(w)) return "";
   if (w.k === "BAL") return w.d ? fitText(`${w.d} LEFT`, maxW, px) : "";
   if (!hasReset(w)) return "";
+  if (out) return textWidth(out, px) <= maxW ? out : fitText(out.replace("OUT ", ""), maxW, px);
   const full = `RESET ${resetDuration(w.r)}`;
   return textWidth(full, px) <= maxW ? full : fitText(resetDuration(w.r), maxW, px);
 }
@@ -377,6 +379,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
           // The window word is chosen for the widest value the track draws, so it does not flip mid-tween.
           const code = rowLabelText({ ...w, p: sample?.wide ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).code;
           const label = { code, value: rowLabelText({ ...w, p: sample?.value ?? w.p }, row.label.w, geom.rowLabelSize, geom.shortCodes).value };
+          const out = w.o ?? (etaParts(feed.eta)?.window === w.k ? feed.eta!.slice(w.k.length + 1) : undefined);
           return (
             <g key={`${w.k}-${i}`}>
               <text
@@ -407,12 +410,12 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
                   x={row.reset.x}
                   y={row.reset.y + row.reset.h / 2}
                   dominantBaseline="central"
-                  fill={quiet}
+                  fill={out && !state ? rowInk.level : quiet}
                   fontSize={geom.rowResetSize}
                   letterSpacing="0.1em"
                   style={lcd}
                 >
-                  {rowResetText(w, state, row.reset.w, geom.rowResetSize)}
+                  {rowResetText(w, state, row.reset.w, geom.rowResetSize, out)}
                 </text>
               )}
             </g>

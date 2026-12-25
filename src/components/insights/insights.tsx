@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Headline } from "@/components/headline";
 import { AppShell } from "@/components/site-nav";
 import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton, type IconName } from "@/components/ui";
-import { bestToUse, summary, upcomingResets, whenWords } from "@/lib/insights";
+import { bestToUse, feedOutlook, summary, upcomingResets, whenWords } from "@/lib/insights";
 import { HistorySection, type RangeDays } from "./history-section";
 import { PaceList, ResetTimeline, UseNext } from "./outlook";
 import { useHistory, useSnapshot } from "./use-insights";
@@ -14,8 +14,12 @@ export function Insights() {
   const [range, setRange] = useState<RangeDays>("7");
   const past = useHistory(Number(range));
 
+  /** The server answers, but no feed has a reading to judge by: the dashboard says the same. */
+  const seen = snapshot?.feeds.filter((f) => f.enabled && f.configured && !f.ghost).map((f) => feedOutlook(f, snapshot.now).binding) ?? [];
+  const blind = seen.length > 0 && seen.every((b) => !b || b.state === "unknown");
+
   const status = (
-    <ConnectionStatus state={down ? "down" : snapshot ? "live" : "connecting"} detail={down && snapshot ? "Showing the last readings" : undefined} />
+    <ConnectionStatus state={down ? "down" : snapshot ? (blind ? "silent" : "live") : "connecting"} detail={down && snapshot ? "Showing the last readings" : undefined} />
   );
   if (!snapshot) {
     return (

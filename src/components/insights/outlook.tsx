@@ -87,7 +87,7 @@ export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedS
                   </div>
                   <span className="shrink-0 text-right">
                     <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{s.status === "out" ? "0%" : spareText(s.spare)}</span>
-                    <span className="block text-xs text-dim">{s.status === "out" ? "left" : "even pace"}</span>
+                    <span className="block text-xs text-dim">{s.status === "out" ? "left" : "pace that lasts"}</span>
                   </span>
                 </li>
               );
@@ -229,7 +229,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
     <Card>
       <CardHeader
         title="Will it last?"
-        description="The bar is what you have used. The upright mark is how much of the time has gone: a bar short of its mark is on track."
+        description="The bar is what you have used. The upright mark is how much of the time has gone: past the mark, a limit runs out early; just short of it is tight; well short is on track."
       />
       <ul className="grid gap-x-10 lg:grid-cols-2">
         {rows.map(({ feed, outlook }) => {

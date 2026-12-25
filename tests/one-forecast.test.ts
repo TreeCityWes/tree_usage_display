@@ -41,11 +41,24 @@ describe("one forecast for every screen", () => {
     expect(eta!.length).toBeLessThanOrEqual(17);
   });
 
+  it("gives a second limit that runs out a time of its own", () => {
+    const { store: s, on } = store({ opencode: { hour: { used: 80, resetAt: NOW + 2.5 * HOUR, code: "5H" }, week: { used: 57, resetAt: NOW + 17 * DAY, code: "M" } } });
+    const [feed] = toDevicePayload(s, NOW, on).f;
+    expect(feed.eta).toMatch(/^OUT ~/);
+    const [hour, month] = feed.w;
+    // `eta` speaks for the first; only the other needs its own.
+    expect(hour.o).toBeUndefined();
+    expect(month.o).toMatch(/^OUT ~/);
+    expect(month.lv).not.toBe("ok");
+    expect(month.r).toBeGreaterThan(0);
+  });
+
   it("sends no reset for an old reading whose reset has passed", () => {
     const { store: s, on } = store({ claude: { week: week(20, HOUR) } });
     const later = toDevicePayload(s, NOW + 2 * HOUR, on).f[0];
     expect(later.st).toBe(1);
     expect(later.w[0].r).toBeUndefined();
+    expect(later.w[0].o).toBeUndefined();
   });
 });
 

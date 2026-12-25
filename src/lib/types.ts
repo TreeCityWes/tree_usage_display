@@ -283,6 +283,8 @@ export type DeviceWindow = {
   lv: AlertLevel;
   /** Minutes until this window resets. Omitted on an idle window, which has no reset. */
   r?: number;
+  /** "OUT ~SUN 2AM" when this window runs out before it resets too, and the feed's `eta` is about another one. */
+  o?: string;
   /**
    * Dollar text for usd feeds ("$9.60" left for BAL, "$2.10" spent otherwise).
    * On the redesigned screens it never replaces the numerals: dials, bars,

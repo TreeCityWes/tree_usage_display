@@ -339,6 +339,12 @@ export function screenTone(feed: FeedSnapshot, window: WindowSnapshot, now: numb
   return runOutKind(outlook) === "rough" ? window.level : windowTone(window, outlook);
 }
 
+/** When this window runs out, if it does before its reset and the estimate can carry a time. */
+export function windowRunOut(feed: FeedSnapshot, window: WindowSnapshot, now: number): number | null {
+  const outlook = windowOutlook(feed, window, now);
+  return runOutKind(outlook) === "sound" ? outlook.runsOutAt : null;
+}
+
 // ---- One feed
 
 const STATE_RANK: Record<OutlookState, number> = {
@@ -472,6 +478,8 @@ function roomIn(feed: FeedSnapshot, feeds: FeedSnapshot[], now: number): Room[] 
 const MAX_SPARE = 4;
 /** "1.4×": how much faster than an even pace a plan can go. The ranking caps it, so the cap reads as "or more". */
 export const spareText = (spare: number) => (spare >= MAX_SPARE ? `${MAX_SPARE}×+` : `${spare.toFixed(1)}×`);
+/** The same as advice, which cannot be read as the speed you are going now. */
+export const spareAdvice = (spare: number) => (Number(spare.toFixed(1)) >= 1 ? `room for ${spareText(spare)}` : `slow to ${spareText(spare)}`);
 /** Below this, a limit is being used faster than it allows for. 1 would call every even pace tight. */
 const TIGHT_SPARE = 0.9;
 

@@ -275,7 +275,7 @@ function Block({ b, win, k, compact, spec, ink, wa, ca, state, offline, snap }: 
   const money = !idle && win.d ? `${win.d} ${win.k === "BAL" ? "LEFT" : "SPENT"}` : "";
   const labelRoom = b.w - valueW - 10;
   const label = compact ? [win.k, ...(state ? [state.toUpperCase()] : [reset, win.d ?? ""])].filter(Boolean).join(" ") : word;
-  const left = state ? state.toUpperCase() : [reset && `RESETS IN ${reset}`, money].filter(Boolean).join(" · ");
+  const left = state ? state.toUpperCase() : [win.o ?? (reset && `RESETS IN ${reset}`), money].filter(Boolean).join(" · ");
   const leftW = estW(left, small, 0.64, small * 0.06);
   const longPace = pace ? `${pace} PTS VS EVEN PACE` : "";
   const right = !pace || state ? "" : leftW + 12 + estW(longPace, small, 0.64, small * 0.06) <= b.w ? longPace : leftW + 12 + estW(`${pace} PACE`, small, 0.64, small * 0.06) <= b.w ? `${pace} PACE` : "";

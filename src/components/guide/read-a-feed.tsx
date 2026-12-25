@@ -125,7 +125,7 @@ export function ReadAFeed() {
       </div>
 
       <ol className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-        <Legend n={1} title="Name and colour">Each feed keeps its own colour on every display.</Legend>
+        <Legend n={1} title="Name and colour">The colour is the feed’s own on this site. Most displays name the feed in the colours of their palette instead.</Legend>
         <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as OUT.</Legend>
         <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, or sooner when the pace is too fast for the limit to last. You can change both marks for each feed.</Legend>
         <Legend n={4} title="Reset">When the limit starts over at zero.</Legend>

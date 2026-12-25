@@ -504,7 +504,7 @@ export function FloodSingleView({
           <span key={w ? `${w.k}-${i}` : "empty"} style={{ position: "absolute", left: row.x, top: row.y, width: row.w, height: row.h, overflow: "hidden" }}>
             <span style={{ display: "flex", justifyContent: "space-between", gap: 8, fontFamily: MONO, fontSize: 12, color: ink }}>
               <span>{w ? (WINDOW_WORDS[w.k] ?? w.k) : "WAITING"}</span>
-              {w && hasReset(w) && <span style={{ color: dim }}>RESET {resetDuration(w.r)}</span>}
+              {w && hasReset(w) && <span style={{ color: w.o && !muted ? levelColor(spec, w.lv) : dim }}>{w.o && !muted ? w.o : `RESET ${resetDuration(w.r)}`}</span>}
               {w && idle && !waiting && <span style={{ color: dim }}>idle</span>}
             </span>
             <span style={{ display: "block", marginTop: 2, fontWeight: 800, fontSize: heroPx, lineHeight: 0.9, color: muted || waiting || idle ? dim : spec.text }}>{label}</span>

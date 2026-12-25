@@ -635,7 +635,7 @@ export function HaloSingleView({
                 {w ? (WINDOW_WORDS[w.k] ?? w.k) : "WAITING"}
               </span>
               {w && hasReset(w) && (
-                <span style={{ fontFamily: MONO, fontSize: 11, color: dim }}>RESET {resetDuration(w.r)}</span>
+                <span style={{ fontFamily: MONO, fontSize: 11, color: w.o && !muted ? levelColor(spec, w.lv) : dim }}>{w.o && !muted ? w.o : `RESET ${resetDuration(w.r)}`}</span>
               )}
               {w && idle && !waiting && <span style={{ fontFamily: MONO, fontSize: 11, color: dim }}>idle</span>}
             </span>

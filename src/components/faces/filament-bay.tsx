@@ -107,7 +107,8 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
   const extra: Caption[] = feed.eta && !state ? [{ text: feed.eta, lv: etaTone(feed), dim: false }] : [];
   for (const w of windows) {
     if (isIdle(w)) continue;
-    if (hasReset(w)) extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
+    if (w.o && !state) extra.push({ text: `${w.k} ${w.o.replace("OUT ", "")}`, lv: w.lv, dim: false });
+    else if (hasReset(w)) extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
     if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
   }
     if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });

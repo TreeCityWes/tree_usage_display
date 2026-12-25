@@ -63,13 +63,15 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
         {feed.w.map(w => {
           const idle = isIdle(w);
           const color = quiet || idle ? muted : levelColor(spec, w.lv);
+          /** This limit runs out before its reset, first of the plan's or not. */
+          const out = quiet ? undefined : w === early ? { text: feed.eta!.replace(/^\w+ (?=OUT)/, ""), color: levelColor(spec, etaTone(feed)) } : w.o ? { text: w.o, color } : undefined;
           return <span key={w.k} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "center",
             paddingLeft: plan ? 5 : 0, borderLeft: plan ? `1px solid ${spec.line}` : undefined }}>
             <span style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", width: "100%" }}>
-              <span style={{ color: muted, fontSize: small, whiteSpace: "nowrap" }}>{w.k}{!showMeta && !compact && w === early && <span style={{ marginLeft: 8, color: levelColor(spec, etaTone(feed)) }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span>}</span><b style={{ color, fontSize: figure }}>{idle ? "idle" : pctText(w.p)}</b>
+              <span style={{ color: muted, fontSize: small, whiteSpace: "nowrap" }}>{w.k}{!showMeta && !compact && out && <span style={{ marginLeft: 8, color: out.color }}>{out.text}</span>}</span><b style={{ color, fontSize: figure }}>{idle ? "idle" : pctText(w.p)}</b>
             </span>
             <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease} size={size} />
-            {showMeta && w === early ? <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: levelColor(spec, etaTone(feed)), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span> : showMeta && <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
+            {showMeta && out ? <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: out.color, whiteSpace: "nowrap" }}>{out.text}</span> : showMeta && <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
           </span>;
         })}
         {detail && feed.eta && <span style={{ color: quiet ? muted : levelColor(spec, etaTone(feed)) }}>{feed.eta}</span>}
