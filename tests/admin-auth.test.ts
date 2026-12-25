@@ -331,6 +331,202 @@ describe("admin auth", () => {
     expect((await adminGuard(new Request("http://localhost/api/config", { method: "PATCH" })))?.status).toBe(500);
   });
 
+  describe("stay signed in", () => {
+    const login = async (body: unknown, headers: Record<string, string> = {}) =>
+      (await importLogin()).POST(jsonPost(LOGIN_URL, body, headers));
+    const status = async (cookie: string) =>
+      (await importStatus()).GET(new Request(STATUS_URL, { headers: { cookie } }));
+
+    it("remember: false gives a cookie without Max-Age or Expires, still HttpOnly and SameSite", async () => {
+      await claimPassword();
+      const res = await login({ password: "hunter2hunter2", remember: false });
+      expect(res.status).toBe(200);
+      const header = res.headers.get("set-cookie")!;
+      expect(header).not.toMatch(/max-age|expires/i);
+      expect(header).toContain("HttpOnly");
+      expect(header).toContain("SameSite=Strict");
+      expect(((await (await status(cookieOf(res))).json()) as { authed: boolean }).authed).toBe(true);
+    });
+
+    it("remember: true, or leaving it out as older clients do, lasts 7 days", async () => {
+      await claimPassword();
+      for (const body of [{ password: "hunter2hunter2" }, { password: "hunter2hunter2", remember: true }]) {
+        expect((await login(body)).headers.get("set-cookie")).toContain("Max-Age=604800");
+      }
+    });
+
+    it("refuses a remember that is not a boolean", async () => {
+      await claimPassword();
+      const res = await login({ password: "hunter2hunter2", remember: "no" });
+      expect(res.status).toBe(400);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    });
+
+    it("status renews a persistent cookie, and never makes a browser-session one persistent", async () => {
+      await claimPassword();
+      const kept = cookieOf(await login({ password: "hunter2hunter2", remember: true }));
+      const renewed = (await status(kept)).headers.get("set-cookie");
+      expect(renewed).toContain(`${kept};`);
+      expect(renewed).toContain("Max-Age=604800");
+      expect(renewed).toContain("HttpOnly");
+      expect(renewed).toContain("SameSite=Strict");
+
+      const brief = cookieOf(await login({ password: "hunter2hunter2", remember: false }));
+      expect((await status(brief)).headers.get("set-cookie")).toBeNull();
+      expect((await status("monitor_session=made-up")).headers.get("set-cookie")).toBeNull();
+    });
+  });
+
+  describe("setup code check", () => {
+    const check = async (code: unknown) =>
+      (await importSetup()).POST(jsonPost(SETUP_URL, { code, checkOnly: true }));
+
+    it("accepts the right code without setting a password or signing anyone in", async () => {
+      const res = await check((await setupCode()).toLowerCase());
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(await (await importLib()).hasPassword()).toBe(false);
+    });
+
+    it("counts wrong codes against the lockout and closes once a password exists", async () => {
+      for (let i = 0; i < 6; i += 1) expect((await check("AAAA-AAAA")).status).toBe(401);
+      const locked = await check(await setupCode());
+      expect(locked.status).toBe(429);
+      expect(((await locked.json()) as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(0);
+
+      const lib = await importLib();
+      lib.clearLoginFailures("local");
+      await claimPassword();
+      expect((await check(await setupCode())).status).toBe(403);
+    });
+  });
+
+  describe("change password", () => {
+    const PASSWORD_URL = "http://localhost/api/auth/password";
+    const change = async (body: unknown, headers: Record<string, string> = {}) =>
+      (await import("../src/app/api/auth/password/route")).POST(jsonPost(PASSWORD_URL, body, headers));
+    const authed = async (cookie: string) =>
+      ((await (await (await importStatus()).GET(new Request(STATUS_URL, { headers: { cookie } }))).json()) as {
+        authed: boolean;
+      }).authed;
+    const right = { current: "hunter2hunter2", next: "a-better-password" };
+
+    it("needs a signed-in browser: no session, and QUOTA_TOKEN alone, are 401", async () => {
+      await claimPassword();
+      expect((await change(right)).status).toBe(401);
+      process.env.QUOTA_TOKEN = "machine-secret";
+      expect((await change(right, { "x-quota-token": "machine-secret" })).status).toBe(401);
+      expect(await (await importLib()).verifyPassword("hunter2hunter2")).toBe(true);
+    });
+
+    it("changes it, ends every other session and gives this browser a new one", async () => {
+      const other = await claimPassword();
+      const { POST: login } = await importLogin();
+      const mine = cookieOf(await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2", remember: false })));
+
+      const res = await change(right, { cookie: mine });
+      expect(res.status).toBe(200);
+      const fresh = cookieOf(res);
+      expect(fresh).not.toBe(mine);
+      // It keeps the choice made at sign-in.
+      expect(res.headers.get("set-cookie")).not.toContain("Max-Age");
+      expect(await authed(fresh)).toBe(true);
+      expect(await authed(mine)).toBe(false);
+      expect(await authed(other)).toBe(false);
+
+      expect((await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" }))).status).toBe(401);
+      expect((await login(jsonPost(LOGIN_URL, { password: "a-better-password" }))).status).toBe(200);
+    });
+
+    it("a wrong current password is 403, changes nothing and shares the sign-in lockout", async () => {
+      const cookie = await claimPassword();
+      for (let i = 0; i < 6; i += 1) {
+        const res = await change({ ...right, current: "wrong-password" }, { cookie });
+        expect(res.status).toBe(403);
+        expect(res.headers.get("set-cookie")).toBeNull();
+      }
+      expect((await change(right, { cookie })).status).toBe(429);
+      const { POST: login } = await importLogin();
+      expect((await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" }))).status).toBe(429);
+      expect(await authed(cookie)).toBe(true);
+    });
+
+    it("a parallel burst of wrong guesses cannot get past the lockout", async () => {
+      const cookie = await claimPassword();
+      const results = await Promise.all(
+        Array.from({ length: 20 }, () => change({ ...right, current: "wrong-password" }, { cookie })),
+      );
+      expect(results.filter((res) => res.status === 403).length).toBeLessThanOrEqual(6);
+    });
+
+    it("rejects malformed bodies without spending attempts", async () => {
+      const cookie = await claimPassword();
+      const { PASSWORD_MAX } = await importLib();
+      for (const body of [
+        null,
+        {},
+        { current: "hunter2hunter2" },
+        { current: 12345678, next: "a-better-password" },
+        { current: "x".repeat(PASSWORD_MAX + 1), next: "a-better-password" },
+        { current: "hunter2hunter2", next: "short" },
+        { current: "hunter2hunter2", next: "x".repeat(PASSWORD_MAX + 1) },
+        { current: "hunter2hunter2", next: "hunter2hunter2" },
+      ]) {
+        expect((await change(body, { cookie })).status).toBe(400);
+      }
+      expect((await change(right, { cookie })).status).toBe(200);
+    });
+
+    it("two changes at once with the same current password: only one wins", async () => {
+      const cookie = await claimPassword();
+      const results = await Promise.all([
+        change({ current: "hunter2hunter2", next: "first-password-1" }, { cookie }),
+        change({ current: "hunter2hunter2", next: "second-password-2" }, { cookie }),
+      ]);
+      expect(results.map((res) => res.status).sort()).toEqual([200, 403]);
+    });
+
+    it("a sign-in with the old password that was in flight gets no session", async () => {
+      const cookie = await claimPassword();
+      const { POST: login } = await importLogin();
+      const { destroyAllSessions } = await importLib();
+      const pending = login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" }));
+      destroyAllSessions();
+      const res = await pending;
+      expect(res.status).toBe(401);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(await authed(cookie)).toBe(false);
+    });
+  });
+
+  describe("sign out everywhere", () => {
+    const all = async (headers: Record<string, string> = {}) =>
+      (await import("../src/app/api/auth/logout-all/route")).POST(
+        jsonPost("http://localhost/api/auth/logout-all", {}, headers),
+      );
+
+    it("needs a session", async () => {
+      const cookie = await claimPassword();
+      expect((await all()).status).toBe(401);
+      const { sessionValid } = await importLib();
+      expect(sessionValid(new Request(STATUS_URL, { headers: { cookie } }))).toBe(true);
+    });
+
+    it("ends every session, clears the cookie and keeps the password", async () => {
+      const first = await claimPassword();
+      const { POST: login } = await importLogin();
+      const second = cookieOf(await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" })));
+      const res = await all({ cookie: second });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+      const { sessionValid } = await importLib();
+      for (const cookie of [first, second]) {
+        expect(sessionValid(new Request(STATUS_URL, { headers: { cookie } }))).toBe(false);
+      }
+      expect((await login(jsonPost(LOGIN_URL, { password: "hunter2hunter2" }))).status).toBe(200);
+    });
+  });
+
   describe("adminGuard", () => {
     const REQ_URL = "http://localhost/api/config";
 

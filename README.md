@@ -168,15 +168,17 @@ If a collector starts failing, check this repo for updates before assuming your 
 
 The admin surface works like a home router: one admin password, created in the browser on first run, exchanged at login for a session cookie. Machines (the ESP32, your cron scripts) use tokens instead and never see the password.
 
-**First run.** Until a password exists, `/` and `/config` show only a create-password screen (minimum 8 characters) and every mutating API answers `403 setup required` — a half-set-up box is closed, not open. The server listens on your whole LAN, so claiming the password also needs a one-time **setup code** (`ABCD-EFGH`) that the server prints in its terminal at start-up (Docker: `docker compose logs`). Only the person who started the server can see it, so nobody else on the network can claim the monitor first. Wrong codes count against the same per-IP lockout as wrong passwords. The password is stored as a salted scrypt hash in the gitignored `data/auth.json`; to reset it, stop the server and delete that file. If that file is damaged or unreadable, the server does **not** reopen setup: sign-in and every admin API answer an error that says to restore or delete the file.
+**First run.** Until a password exists, `/` and `/config` show only a create-password screen (minimum 8 characters) and every mutating API answers `403 setup required` — a half-set-up box is closed, not open. The server listens on your whole LAN, so claiming the password also needs a one-time **setup code** (`ABCD-EFGH`) that the server prints in its terminal at start-up (Docker: `docker compose logs`). Only the person who started the server can see it, so nobody else on the network can claim the monitor first. Wrong codes count against the same per-IP lockout as wrong passwords. The password is stored as a salted scrypt hash in the gitignored `data/auth.json`; to change it, use the current one in the browser; to reset a forgotten one, stop the server and delete that file. If that file is damaged or unreadable, the server does **not** reopen setup: sign-in and every admin API answer an error that says to restore or delete the file.
 
-**Sessions.** Logging in sets an `HttpOnly; SameSite=Strict` cookie (256-bit random id, `Secure` when served over HTTPS). Sessions live in server memory with a 7-day sliding expiry, so a server restart logs every browser out — by design. LOG OUT in the nav kills the session server-side.
+**Sessions.** Logging in sets an `HttpOnly; SameSite=Strict` cookie (256-bit random id, `Secure` when served over HTTPS). Sessions live in server memory with a 7-day sliding expiry, so a server restart logs every browser out — by design. **Stay signed in** decides whether the cookie outlives the browser window. Changing the password ends every other session, and signing out everywhere ends them all. LOG OUT in the nav kills the session server-side.
 
 **What each endpoint requires:**
 
 | Endpoint | Requires |
 | --- | --- |
 | Mutations (`/api/config` + `/secrets` + `/backup`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
+| `/api/auth/password` (change it) | session cookie and the current password; wrong ones count against the sign-in lockout |
+| `/api/auth/logout-all` (sign out everywhere) | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
 | `GET /api/snapshot`, `GET /api/history`, `GET /api/collect`, `GET /api/health` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
 | `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
 | `/api/firmware` (upload, status, cancel) and `/api/firmware/arm` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN`; arming also needs the board's OTA password |

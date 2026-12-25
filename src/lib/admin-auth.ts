@@ -137,31 +137,43 @@ export async function verifyPassword(password: string): Promise<boolean> {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/**
- * TOFU claim, single-flight: two concurrent first-run submissions must not
- * both pass a hasPassword() check and race the write — the chain serializes
- * check-and-set, so exactly one caller wins and the loser is told so.
- */
-let claimChain: Promise<unknown> = Promise.resolve();
+/** Password writes run one at a time, so a check and the write it allows are never interleaved with another. */
+let passwordChain: Promise<unknown> = Promise.resolve();
 
-export function claimPassword(password: string): Promise<boolean> {
-  const attempt = claimChain.then(
-    async () => {
-      if (await hasPassword()) return false;
-      await setPassword(password);
-      return true;
-    },
-    async () => {
-      if (await hasPassword()) return false;
-      await setPassword(password);
-      return true;
-    },
-  );
-  claimChain = attempt.then(
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const attempt = passwordChain.then(work, work);
+  passwordChain = attempt.then(
     () => undefined,
     () => undefined,
   );
   return attempt;
+}
+
+/**
+ * TOFU claim, single-flight: two concurrent first-run submissions must not
+ * both pass a hasPassword() check and race the write. Exactly one caller wins
+ * and the loser is told so.
+ */
+export function claimPassword(password: string): Promise<boolean> {
+  return serialized(async () => {
+    if (await hasPassword()) return false;
+    await setPassword(password);
+    return true;
+  });
+}
+
+/**
+ * Replaces the password if `current` is right, then ends every session. The
+ * caller starts a new one for the browser that asked. Of two concurrent changes
+ * made with the same current password, only the first succeeds.
+ */
+export function changePassword(current: string, next: string): Promise<boolean> {
+  return serialized(async () => {
+    if (!(await verifyPassword(current))) return false;
+    await setPassword(next);
+    destroyAllSessions();
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +231,14 @@ export function setupCodeMatches(input: unknown): boolean {
 // ---------------------------------------------------------------------------
 // Sessions — keyed by sha256(id) so a heap dump never contains a usable cookie.
 
-const sessions = new Map<string, { expiresAt: number }>();
+type Session = {
+  expiresAt: number;
+  /** "Stay signed in": the cookie outlives the browser window. */
+  persistent: boolean;
+};
+const sessions = new Map<string, Session>();
+/** Goes up whenever every session is ended; see sessionEpoch. */
+let epoch = 0;
 
 function sessionKey(id: string): string {
   return createHash("sha256").update(id).digest("hex");
@@ -236,25 +255,59 @@ function cookieValue(request: Request, name: string): string | null {
   return null;
 }
 
-export function createSession(): string {
+export function createSession(persistent = true): string {
   const id = randomBytes(32).toString("base64url");
-  sessions.set(sessionKey(id), { expiresAt: Date.now() + SESSION_TTL_MS });
+  sessions.set(sessionKey(id), { expiresAt: Date.now() + SESSION_TTL_MS, persistent });
   return id;
+}
+
+/** The live session behind this request's cookie, with its 7 days renewed. */
+function liveSession(request: Request): { id: string; session: Session } | null {
+  const id = cookieValue(request, SESSION_COOKIE);
+  if (!id) return null;
+  const key = sessionKey(id);
+  const session = sessions.get(key);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(key);
+    return null;
+  }
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  return { id, session };
 }
 
 /** Valid session? Sliding expiry: every authenticated hit renews the 7 days. */
 export function sessionValid(request: Request): boolean {
-  const id = cookieValue(request, SESSION_COOKIE);
-  if (!id) return false;
-  const key = sessionKey(id);
-  const session = sessions.get(key);
-  if (!session) return false;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(key);
-    return false;
-  }
-  session.expiresAt = Date.now() + SESSION_TTL_MS;
-  return true;
+  return liveSession(request) !== null;
+}
+
+/** Whether this browser asked to stay signed in; null without a live session. */
+export function sessionPersistence(request: Request): boolean | null {
+  return liveSession(request)?.session.persistent ?? null;
+}
+
+/**
+ * The same cookie with a fresh Max-Age, so "stay signed in" slides in the
+ * browser as it does here. Null for a browser-session cookie (it has no
+ * Max-Age, and must not gain one) and without a live session.
+ */
+export function renewedCookieHeader(request: Request): string | null {
+  const live = liveSession(request);
+  return live?.session.persistent ? sessionCookieHeader(request, live.id, true) : null;
+}
+
+/** Sign out everywhere. */
+export function destroyAllSessions(): void {
+  sessions.clear();
+  epoch += 1;
+}
+
+/**
+ * Read it before checking a password and again after: if it moved, everything
+ * was signed out in between, and the old password must not start a session.
+ */
+export function sessionEpoch(): number {
+  return epoch;
 }
 
 export function destroySession(request: Request): void {
@@ -279,9 +332,11 @@ function wantsSecure(request: Request): boolean {
   return false;
 }
 
-export function sessionCookieHeader(request: Request, id: string): string {
+/** Without `persistent` there is no Max-Age, so the browser drops the cookie when it closes. */
+export function sessionCookieHeader(request: Request, id: string, persistent = true): string {
   const secure = wantsSecure(request) ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`;
+  const maxAge = persistent ? `; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}` : "";
+  return `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict${maxAge}${secure}`;
 }
 
 export function clearedCookieHeader(request: Request): string {
@@ -348,6 +403,15 @@ export function beginLoginAttempt(ip: string): number {
   return 0;
 }
 
+/** The 429 every password route answers while the client is locked out. */
+export function lockedOutResponse(blockedMs: number): Response {
+  const retryAfterSeconds = Math.ceil(blockedMs / 1000);
+  return NextResponse.json(
+    { error: `Too many attempts — try again in ${retryAfterSeconds}s.`, retryAfterSeconds },
+    { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } },
+  );
+}
+
 export function clearLoginFailures(ip: string): void {
   loginFailures.delete(ip);
 }
@@ -355,7 +419,7 @@ export function clearLoginFailures(ip: string): void {
 // ---------------------------------------------------------------------------
 // Guards
 
-function unauthorized(): Response {
+export function unauthorized(): Response {
   return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 }
 

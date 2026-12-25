@@ -9,6 +9,7 @@ import {
   clientIp,
   createSession,
   hasPassword,
+  lockedOutResponse,
   sessionCookieHeader,
   setupCodeMatches,
   validPasswordShape,
@@ -20,19 +21,18 @@ export const dynamic = "force-dynamic";
  * First-run claim of the admin password. The server listens on the whole LAN,
  * so the claim also needs the one-time setup code printed in the server log:
  * only the person who started the server can see it. Once a password exists
- * this route is closed for good — changing it means deleting data/auth.json.
+ * this route is closed for good. Changing it needs the current one
+ * (/api/auth/password); a forgotten one means deleting data/auth.json.
+ *
+ * `{ code, checkOnly: true }` only says whether the code is right, so the page
+ * can ask for it before the password. It tells a guesser nothing the full
+ * request would not, and a wrong code counts against the same lockout.
  */
 export async function POST(request: Request) {
   // Wrong codes share the login limiter, so the code cannot be brute-forced.
   const ip = clientIp(request);
   const blockedMs = beginLoginAttempt(ip);
-  if (blockedMs > 0) {
-    const retryAfterSeconds = Math.ceil(blockedMs / 1000);
-    return NextResponse.json(
-      { error: `Too many attempts — try again in ${retryAfterSeconds}s.`, retryAfterSeconds },
-      { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } },
-    );
-  }
+  if (blockedMs > 0) return lockedOutResponse(blockedMs);
 
   try {
     if (await hasPassword()) {
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     }
 
     const body = (await request.json().catch(() => null)) as
-      | { password?: unknown; code?: unknown }
+      | { password?: unknown; code?: unknown; checkOnly?: unknown }
       | null;
     if (!setupCodeMatches(body?.code)) {
       return NextResponse.json(
@@ -52,6 +52,10 @@ export async function POST(request: Request) {
         },
         { status: 401 },
       );
+    }
+    if (body?.checkOnly === true) {
+      clearLoginFailures(ip);
+      return NextResponse.json({ ok: true });
     }
     if (!validPasswordShape(body?.password)) {
       return NextResponse.json(

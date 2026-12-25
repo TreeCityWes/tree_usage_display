@@ -1,0 +1,293 @@
+/*
+ * The sign-in instrument. Three framings of one gauge:
+ *   portrait            window on top, cover with the form below
+ *   landscape           window on the left, cover on the right
+ *   roomy + "dial"      the whole dial, form in its hub
+ */
+
+.screen {
+  --n: 0;
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 100dvh;
+  overflow: hidden;
+  background: var(--ui-panel);
+}
+/* Leave no room for the tab bar of a page that is hidden behind this screen. */
+body:has(.screen:not([data-leaving])) {
+  padding: 0;
+}
+
+.window {
+  position: relative;
+  flex: none;
+  background: var(--ui-well);
+}
+.dial,
+.tall,
+.side {
+  display: none;
+}
+.top {
+  display: block;
+  width: 100%;
+  height: clamp(200px, calc(100vw * 250 / 390), 38dvh);
+}
+.plate {
+  position: absolute;
+  top: calc(1rem + env(safe-area-inset-top));
+  left: calc(1.25rem + env(safe-area-inset-left));
+}
+.lamps {
+  display: none;
+}
+
+.cover {
+  position: relative;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  padding: 0.25rem calc(1.5rem + env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom)) calc(1.5rem + env(safe-area-inset-left));
+  background: var(--ui-panel);
+}
+.body {
+  width: 100%;
+  max-width: 24rem;
+}
+.screen[data-variant="panel"] .body {
+  max-width: 28rem;
+}
+
+/* A tall phone has the room for a longer needle. */
+@media (orientation: portrait) and (max-width: 520px) and (min-height: 740px) {
+  .screen[data-variant="dial"] {
+    .tall {
+      display: block;
+      width: 100%;
+    }
+    .top {
+      display: none;
+    }
+    .cover {
+      padding-top: 1rem;
+    }
+  }
+}
+
+@media (orientation: landscape) and (min-width: 600px) {
+  .screen {
+    flex-direction: row;
+  }
+  .window {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    width: min(calc(100dvh * 260 / 390), 42vw);
+  }
+  .top {
+    display: none;
+  }
+  .side {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .plate {
+    top: 0.625rem;
+  }
+  .cover {
+    align-items: center;
+    padding-block: 1.5rem;
+  }
+}
+
+@media (min-width: 760px) and (min-height: 720px) {
+  .screen[data-variant="dial"] {
+    display: grid;
+    place-items: center;
+
+    .window,
+    .cover {
+      grid-area: 1 / 1;
+    }
+    .window {
+      position: relative;
+      width: min(100dvh - 1.5rem, 100vw - 1.5rem, 56rem);
+      height: auto;
+      aspect-ratio: 1;
+      background: none;
+    }
+    .dial {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .top,
+    .side {
+      display: none;
+    }
+    .plate {
+      top: 24%;
+      left: 0;
+      width: 100%;
+      text-align: center;
+    }
+    .lamps {
+      position: absolute;
+      bottom: 6.5%;
+      left: 0;
+      display: flex;
+      justify-content: center;
+      width: 100%;
+      gap: 0.25rem;
+    }
+    .cover {
+      flex: none;
+      padding: 0;
+      background: none;
+    }
+    .body {
+      width: 19.5rem;
+    }
+  }
+}
+
+/* The gauge itself. */
+.rim {
+  fill: var(--ui-panel);
+  stroke: var(--ui-edge);
+  stroke-width: 1.5;
+}
+.face {
+  fill: var(--ui-well);
+  stroke: var(--ui-line);
+  stroke-width: 1.5;
+}
+.hub {
+  fill: var(--ui-panel);
+  stroke: var(--ui-edge);
+  stroke-width: 1.5;
+}
+.hubLine {
+  fill: none;
+  stroke: var(--ui-line);
+}
+.segment {
+  --lit: var(--ui-primary);
+  fill: var(--ui-line);
+}
+.screen[data-zones] .segment[data-zone="warn"] {
+  --lit: var(--ui-warn);
+  fill: color-mix(in srgb, var(--ui-warn) 30%, var(--ui-well));
+}
+.screen[data-zones] .segment[data-zone="crit"] {
+  --lit: var(--ui-crit);
+  fill: color-mix(in srgb, var(--ui-crit) 38%, var(--ui-well));
+}
+/* Doubled classes: a lit segment outranks its zone's unlit tint. */
+.screen .segment.segment.segment[data-on] {
+  fill: var(--lit);
+}
+.screen[data-alarm] .segment.segment[data-seg] {
+  --lit: var(--ui-warn);
+}
+.numerals {
+  fill: var(--ui-ink-dim);
+  font-family: var(--font-lcd);
+  font-size: 19px;
+}
+.dial .numerals {
+  font-size: 22px;
+}
+.ticks {
+  stroke: var(--ui-edge);
+  stroke-width: 1.5;
+}
+.needle {
+  fill: var(--ui-ink-text);
+  transform: rotate(calc((var(--from) + var(--n) * var(--span)) * 1deg));
+}
+
+.lamp {
+  display: flex;
+  width: 5.75rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  color: var(--ui-ink-dim);
+}
+.lamp svg {
+  opacity: 0.55;
+}
+.lamp[data-on],
+.screen[data-test] .lamp {
+  color: var(--ui-ink-warn);
+}
+.lamp[data-on] svg,
+.screen[data-test] .lamp svg {
+  opacity: 1;
+}
+
+/* Power: an unlit instrument shows only after the server has been slow to answer. */
+.numerals,
+.needle,
+.segment,
+.lamps {
+  transition: opacity 220ms ease-out;
+}
+.screen[data-power="off"] :is(.numerals, .needle, .segment, .lamps) {
+  opacity: 0.35;
+}
+.screen[data-power="off"] {
+  animation: fade 300ms ease-out;
+}
+.arrive {
+  animation: arrive 260ms ease-out;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Out: the page is already mounted underneath, so this delays nothing. */
+.screen[data-leaving] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  animation: leave 280ms ease-in forwards;
+}
+@keyframes leave {
+  40% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrive,
+  .screen[data-power="off"] {
+    animation: none;
+  }
+  .screen[data-leaving] {
+    display: none;
+  }
+  .numerals,
+  .needle,
+  .segment,
+  .lamps {
+    transition: none;
+  }
+}
