@@ -44,14 +44,14 @@ export function parseKimiCodeUsages(json: unknown): CollectorWindows {
 export async function collectKimi(): Promise<AdapterResult> {
   const key = await kimiCodeCandidate();
   if (!key) {
-    return { status: { state: "skipped", code: "not-configured", detail: "Set a Kimi Code sk-kimi- key as MOONSHOT_API_KEY." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set your Kimi Code membership key as MOONSHOT_API_KEY." } };
   }
   if (!isKimiCodeKey(key)) {
     return {
       status: {
         state: "skipped",
         code: "not-configured",
-        detail: "Open Platform key detected — it feeds the Kimi API card; the Code plan needs an sk-kimi- key.",
+        detail: "Open Platform key detected — it feeds the Kimi API card; the Code plan needs a Kimi Code membership key.",
       },
     };
   }
