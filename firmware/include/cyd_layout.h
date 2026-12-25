@@ -487,9 +487,9 @@ static inline uint8_t cydFrameMode(bool linkUp, bool haveGood) {
   return haveGood ? CYD_FRAME_MUTED : CYD_FRAME_COLD;
 }
 // Whether a failed poll pushes a frame: once per transition (or when nothing link-lost is on screen yet), and
-// on cold start again when the reason it prints changes (a static label, §4 buffer rule 5).
-static inline bool cydLinkLostPush(bool wasUp, bool linkFrameShown, bool cold, bool reasonChanged) {
-  return wasUp || !linkFrameShown || (cold && reasonChanged);
+// again when the reason it prints changes (the explanation page and, since 0.7.0, the footer of a muted page).
+static inline bool cydLinkLostPush(bool wasUp, bool linkFrameShown, bool reasonChanged) {
+  return wasUp || !linkFrameShown || reasonChanged;
 }
 
 // ---- Backlight (§3 quiet hours). Duties are 0-255.

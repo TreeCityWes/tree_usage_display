@@ -1,0 +1,122 @@
+# The explanation of a lost link. Printed by cyd_link_test.cpp and tests/cyd-screen.test.ts; each checks this file.
+port CONNECTING | CONNECTING >
+  Asking 192.168.1.50:43127 for
+  the first reading.
+port NO WI-FI | NO WI-FI >
+  Cannot join Treehouse Guest.
+  Check that the router is on and in
+  range.
+port NO SERVER | NO SERVER >
+  192.168.1.50:43127 does not
+  answer. Check that the server is
+  running.
+port BAD TOKEN | BAD TOKEN >
+  The server refused this display
+  (401). Check the device token in
+  setup: hold BOOT 10 s.
+port NOT FOUND | NOT FOUND >
+  192.168.1.50:43127 answers, but
+  not as a usage monitor. Check the
+  address.
+port SERVER ERROR | ERROR >
+  The server answered with error
+  502. Check its log.
+port BAD REPLY | BAD REPLY >
+  The reply was cut short or
+  unreadable. Update the server and
+  this display.
+port CONNECTING | CONNECTING >
+  Asking
+  usage-monitor.a-long-tailnet-name..
+  for the first reading.
+port NO WI-FI | NO WI-FI >
+  Cannot join Treehouse Guest.
+  Check that the router is on and in
+  range.
+port NO SERVER | NO SERVER >
+  usage-monitor.a-long-tailnet-name..
+  does not answer. Check that the
+  server is running.
+port BAD TOKEN | BAD TOKEN >
+  The server refused this display
+  (401). Check the device token in
+  setup: hold BOOT 10 s.
+port NOT FOUND | NOT FOUND >
+  usage-monitor.a-long-tailnet-name..
+  answers, but not as a usage
+  monitor. Check the address.
+port SERVER ERROR | ERROR >
+  The server answered with error
+  502. Check its log.
+port BAD REPLY | BAD REPLY >
+  The reply was cut short or
+  unreadable. Update the server and
+  this display.
+land CONNECTING | CONNECTING >
+  Asking
+  192.168.1.50:43127
+  for the first reading.
+land NO WI-FI | NO WI-FI >
+  Cannot join
+  Treehouse Guest.
+  Check that the router
+  is on and in range.
+land NO SERVER | NO SERVER >
+  192.168.1.50:43127
+  does not answer.
+  Check that the server
+  is running.
+land BAD TOKEN | BAD TOKEN >
+  The server refused
+  this display (401).
+  Check the device
+  token in setup: hold
+  BOOT 10 s.
+land NOT FOUND | NOT FOUND >
+  192.168.1.50:43127
+  answers, but not as a
+  usage monitor. Check
+  the address.
+land SERVER ERROR | ERROR >
+  The server answered
+  with error 502. Check
+  its log.
+land BAD REPLY | BAD REPLY >
+  The reply was cut
+  short or unreadable.
+  Update the server and
+  this display.
+land CONNECTING | CONNECTING >
+  Asking
+  usage-monitor.a-long.
+  for the first reading.
+land NO WI-FI | NO WI-FI >
+  Cannot join
+  Treehouse Guest.
+  Check that the router
+  is on and in range.
+land NO SERVER | NO SERVER >
+  usage-monitor.a-long.
+  does not answer.
+  Check that the server
+  is running.
+land BAD TOKEN | BAD TOKEN >
+  The server refused
+  this display (401).
+  Check the device
+  token in setup: hold
+  BOOT 10 s.
+land NOT FOUND | NOT FOUND >
+  usage-monitor.a-long.
+  answers, but not as a
+  usage monitor. Check
+  the address.
+land SERVER ERROR | ERROR >
+  The server answered
+  with error 502. Check
+  its log.
+land BAD REPLY | BAD REPLY >
+  The reply was cut
+  short or unreadable.
+  Update the server and
+  this display.

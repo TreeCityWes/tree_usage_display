@@ -3,6 +3,26 @@
 #include <stdio.h>
 #include <string.h>
 
+// How the clock prints: the payload's `ck`. Absent, or a key this build does not know, is 24-hour with seconds.
+enum ClockStyle : uint8_t { CLOCK_24S = 0, CLOCK_12S = 1, CLOCK_12 = 2, CLOCK_24 = 3 };
+inline uint8_t clockStyleFromKey(const char* ck) {
+  if (!ck) return CLOCK_24S;
+  if (!strcmp(ck, "12")) return CLOCK_12S;
+  if (!strcmp(ck, "12s")) return CLOCK_12;
+  if (!strcmp(ck, "24s")) return CLOCK_24;
+  return CLOCK_24S;
+}
+// Seconds since midnight as text: `14:05:09`, `14:05`, `2:05:09 PM`, `2:05 PM`. At most 11 characters.
+inline void clockText(char* output, size_t size, unsigned total, uint8_t style, bool seconds) {
+  const unsigned h = total / 3600 % 24, m = total / 60 % 60, s = total % 60;
+  const bool twelve = style == CLOCK_12S || style == CLOCK_12;
+  const unsigned h12 = h % 12 ? h % 12 : 12;
+  if (twelve && seconds) snprintf(output, size, "%u:%02u:%02u %s", h12, m, s, h < 12 ? "AM" : "PM");
+  else if (twelve) snprintf(output, size, "%u:%02u %s", h12, m, h < 12 ? "AM" : "PM");
+  else if (seconds) snprintf(output, size, "%02u:%02u:%02u", h, m, s);
+  else snprintf(output, size, "%02u:%02u", h, m);
+}
+
 // Synchronize from the server's local time; count elapsed monotonic milliseconds.
 // No timezone configuration or additional network requests are needed on the CYD.
 class DisplayClock {
@@ -22,14 +42,22 @@ class DisplayClock {
     return true;
   }
 
-  void format(char* output, size_t size, uint64_t nowMs) const {
-    if (!valid_) { snprintf(output, size, "--:--:--"); return; }
-    const uint64_t elapsed = nowMs >= syncedAt_ ? (nowMs - syncedAt_) / 1000 : 0;
-    const unsigned total = (seconds_ + elapsed) % 86400;
-    snprintf(output, size, "%02u:%02u:%02u", total / 3600, (total / 60) % 60, total % 60);
+  void format(char* output, size_t size, uint64_t nowMs, uint8_t style = CLOCK_24S) const {
+    const bool seconds = style == CLOCK_24S || style == CLOCK_12S;
+    if (!valid_) { snprintf(output, size, "%s", seconds ? "--:--:--" : "--:--"); return; }
+    clockText(output, size, at(nowMs), style, seconds);
+  }
+  // Hours and minutes only, in the same 12- or 24-hour style (the footer's LINK LOST time).
+  void formatShort(char* output, size_t size, uint64_t nowMs, uint8_t style = CLOCK_24S) const {
+    if (!valid_) { snprintf(output, size, "--:--"); return; }
+    clockText(output, size, at(nowMs), style, false);
   }
 
  private:
+  unsigned at(uint64_t nowMs) const {
+    const uint64_t elapsed = nowMs >= syncedAt_ ? (nowMs - syncedAt_) / 1000 : 0;
+    return (unsigned)((seconds_ + elapsed) % 86400);
+  }
   bool valid_ = false;
   unsigned seconds_ = 0;
   uint64_t syncedAt_ = 0;

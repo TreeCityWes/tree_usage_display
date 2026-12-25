@@ -15,6 +15,7 @@
 #include "cyd_band.h"    // CYD_*_DATUM (the faces name datums by these, never by TFT_eSPI's macros)
 #include "cyd_layout.h"
 #include "cyd_motion.h"  // CydRect
+#include "cyd_touch.h"   // cydTouchCell
 
 #define CYD_FACE_CLASSIC 0
 #define CYD_FACE_SIGNAL_PLAN 1
@@ -133,4 +134,13 @@ void cydFaceDraw(uint8_t face, D& dev, const CydRect& box, const CydFaceFeed* f,
     case CYD_FACE_FLOOD: cydFaceFlood(dev, box, f, n, ink); break;
     default: break;
   }
+}
+
+// The feed under a tap at panel pixel (x, y), or -1. Every face so far lays its feeds out with cydFaceGrid; a face
+// that does not adds a case here, and to cydFaceHit in src/lib/cyd-face.ts.
+static inline int cydFaceHit(uint8_t face, const CydRect& box, int n, int x, int y) {
+  (void)face;
+  if (n > 8) n = 8;
+  const CydFaceGrid g = cydFaceGrid(box, n, 0);
+  return cydTouchCell(x, y, box.x, box.y, box.w, box.h, g.cols, g.rows, n);
 }

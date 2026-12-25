@@ -34,4 +34,8 @@ jobs:
           /tmp/cyd-band-test
           g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_roster_test.cpp -o /tmp/cyd-roster-test -lm
           /tmp/cyd-roster-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_touch_test.cpp -o /tmp/cyd-touch-test
+          /tmp/cyd-touch-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_link_test.cpp -o /tmp/cyd-link-test
+          /tmp/cyd-link-test
       - run: npm run build

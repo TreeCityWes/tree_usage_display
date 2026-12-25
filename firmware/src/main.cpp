@@ -7,6 +7,8 @@
 #include "cyd_roster.h"  // §3 roster layout A: rows, slots and strings (golden table shared with the phone)
 #include "cyd_band.h"    // §4 band buffer: strips, groups and the region-vs-box skips, host-tested
 #include "cyd_raster.h"  // §4 the dial's arc and wedge raster (TFT_eSPI 2.5.43 port), in panel coordinates
+#include "cyd_touch.h"   // where a tap lands and what it opens, host-tested
+#include "cyd_link.h"    // a lost link in words, retry pace, Wi-Fi watch, frame hash, host-tested
 #include "cyd_face.h"    // display faces: the roster page as Signal Plan, Drawer Meters, Filament Bay or Flood
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
@@ -34,11 +36,12 @@ using NetworkClientSecure = WiFiClientSecure;
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/md.h>
+#include <esp_task_wdt.h>
 
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.6.0"
+#define FW_VERSION "0.7.0"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -145,6 +148,28 @@ XPT2046_Touchscreen touchPanel(33);
 TouchPress touchPress;
 uint32_t lastTouchMs = 0;
 constexpr uint8_t TOUCH_IRQ_PIN = 36;
+// Tap zones: a tap on a feed opens it, on a page's header goes back. 0 restores "any tap turns the page".
+#ifndef TOUCH_ZONES
+#define TOUCH_ZONES 1
+#endif
+// The raw readings at the glass's edges with the panel in landscape (TFT rotation 1); stock CYD values. The serial
+// log prints each tap's raw and mapped point, so an odd board can be corrected in secrets.h: swap a pair to flip an
+// axis.
+#ifndef TOUCH_RAW_LEFT
+#define TOUCH_RAW_LEFT 200
+#endif
+#ifndef TOUCH_RAW_RIGHT
+#define TOUCH_RAW_RIGHT 3700
+#endif
+#ifndef TOUCH_RAW_TOP
+#define TOUCH_RAW_TOP 240
+#endif
+#ifndef TOUCH_RAW_BOTTOM
+#define TOUCH_RAW_BOTTOM 3800
+#endif
+#ifndef TOUCH_SWAP_XY
+#define TOUCH_SWAP_XY 0
+#endif
 
 #define C565(r, g, b) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
 
@@ -185,10 +210,16 @@ void themeChanged();
 #define SCR_W 240
 #define SCR_H 320
 
-// The server payload's response body must stay far under this — a huge (or
-// malicious) body would need three live copies on ~300KB of heap and reboot-loop
-// the board. Frames larger than this are skipped, not read.
+// The server payload's response body must stay far under this (eight feeds with
+// three windows each are about 3 KB): a huge or malicious body would exhaust the
+// heap and reboot-loop the board. readBody() stops there, whatever the headers say.
 #define MAX_PAYLOAD_BYTES 16384
+#define BODY_STEP 2048          // the body buffer grows by this when the server sends no length
+#define BODY_DEADLINE_MS 10000  // the whole body must arrive in this; HTTPClient's own reader waits forever
+
+// The loop must come round this often or the board restarts. The longest honest pass is a poll of an
+// unreachable server over TLS: a DNS lookup, the connect, the handshake, the headers and the body, each bounded.
+#define LOOP_WDT_S 60
 
 // PlatformIO's espressif32 package ships Arduino core 2; core 3 uses pin-based
 // PWM instead of explicit channels. Keep backlight/RGB behavior identical.
@@ -286,6 +317,7 @@ struct FeedData {
   uint8_t nWins;  // 0..3 — only the windows the provider actually meters; 0 = no reading yet
   char worstDisp[10];  // dollar text for the WORST column; empty = draw worst%
   char eta[18];   // soonest-full projection ("FULL ~3:40PM"); empty = none
+  char age[8];    // stale feeds: how long ago the last reading was ("45M"); empty = not sent, or fresh
   WinData w[3];
 };
 
@@ -525,15 +557,25 @@ uint64_t clockTickMs = 0;
 // can rebrand from the config page without reflashing.
 char hdrTitle[16] = "USAGE MONITOR";
 bool linkUp = false;
-char linkDownMsg[24] = "connecting";  // last LINK DOWN reason, for honest repaints
-char lastGoodHhmm[6] = "--:--";       // server clock of the last good poll, for the footer's LINK LOST hh:mm
+uint8_t linkCause = CYD_LINK_STARTING;  // why the last poll failed (cyd_link.h), for honest repaints
+int linkHttp = 0;                       // ...and its status code
+uint32_t pollFails = 0;                 // failed polls in a row: paces the next one (cydPollEvery)
+bool linkAnswered = true;               // the last poll got some answer, so the Wi-Fi join is good
+CydWifiWatch wifiWatch = {};            // when to restart the join
+bool wifiWasUp = false;
+// The explanation page (drawLinkHelp) over the last known numbers, opened by a tap on the footer's cause.
+#define LINK_HELP_MS 60000  // then the numbers come back by themselves
+bool linkHelp = false;
+uint32_t linkHelpAt = 0;
+uint8_t clockStyle = CLOCK_24S;         // payload ck
+char lastGoodHhmm[10] = "--:--";        // server clock of the last good poll, for the footer's LINK LOST hh:mm
 bool haveGood = false;        // a good payload has been parsed: link loss re-renders it muted, not cold start
 bool linkFrameShown = false;  // the panel shows a link-lost frame (muted or cold start) for the current outage
 
 uint32_t pollMs = 8000;
 uint32_t lastPoll = 0;
 int lastHttp = 0;
-String lastFrameSig;
+uint64_t lastFrameSig = 0;  // CydFrameHash of the last frame parsed; 0 = none, so the next poll repaints
 char lastClock[12] = "";
 // Server clock (§4 phase and demo clock): server epoch ms = esp_timer ms + srvBaseMs. 0 until the first
 // payload that carries `e`. See noteServerClock().
@@ -587,6 +629,9 @@ uint8_t g_face = CYD_FACE_CLASSIC;  // payload fc: the roster page's face (cyd_f
 bool faceOn() { return g_face != CYD_FACE_CLASSIC; }
 bool wakeActive = false;  // BOOT or a tap during quiet hours lights the panel for CYD_WAKE_MS
 uint32_t wakeStartMs = 0;
+
+// What the page area shows: live, last known and muted, or the explanation (cold start, or asked for by a tap).
+uint8_t frameMode() { return !linkUp && linkHelp ? CYD_FRAME_COLD : cydFrameMode(linkUp, haveGood); }
 
 uint8_t blTier = 2;   // ambient brightness tier: 0 low, 1 med, 2 full
 int ldrAvg = -1;      // running-average light-sensor reading
@@ -1207,7 +1252,7 @@ uint16_t bracketInk() {
   }
 }
 
-// Footer: rule at H-25; `DEMO` on the left; one pip per screen in the centre (none for a single feed);
+// Footer: rule at H-25; on the left why the link is lost (a tap there explains it), else `DEMO` or `AUTO`; one pip per screen in the centre (none for a single feed);
 // on the right LINK LOST hh:mm, NO FRESH DATA (both also take the centre), N ALERTS or NOMINAL. On cold
 // start the right is empty. The pips, text and ink are cydFooterView's (host-tested): only fresh, metered,
 // non-ghost feeds speak for the footer, and labelSig hashes the same view, so it repaints exactly when the
@@ -1216,14 +1261,17 @@ CydFooterView footerView(bool coldStart) {
   return cydFooterView(coldStart, !linkUp, usageSeverity(), alerts, lastGoodHhmm, scrW, pageCount + feedCount,
                        feedCount, [](const char *s) { return (int)tft.textWidth(s, 2); });
 }
+void footerLeft(char *out, size_t n) { cydFooterLeft(out, n, !linkUp, linkCause, demoMode, autoCycle); }
 template <typename D>
 void drawFooter(D &dev, bool coldStart = false) {
   const int mid = cydFooterTop(scrH) + 12;
   dev.drawFastHLine(0, cydFooterRule(scrH), scrW, COL_LINE);
-  if (demoMode) {
+  char left[24];
+  footerLeft(left, sizeof(left));
+  if (left[0] && !coldStart) {
     dev.setTextDatum(ML_DATUM);
-    dev.setTextColor(COL_DIM, COL_BG);
-    dev.drawString("DEMO", CYD_EDGE, mid, 2);
+    dev.setTextColor(linkUp ? COL_DIM : COL_WARN, COL_BG);
+    dev.drawString(left, CYD_EDGE, mid, 2);
   }
   const CydFooterView v = footerView(coldStart);
   for (int i = 0; i < v.pips; i++) {
@@ -1569,6 +1617,16 @@ void drawDetailStatus(D &dev, const CydDetail &d, const char *text, uint16_t col
   drawFitted(dev, text, d.cx, d.statusCy, d.statusW, 2);
 }
 
+// The status slot's text and its kind: cydStatusText, except that a stale or waiting feed also says how old its
+// last reading is and where to look (cydStateHelp). drawDetailScreen and labelSig share it.
+uint8_t statusLine(char *out, size_t n, const FeedData &f, uint8_t state, const WinData *dw, int maxW) {
+  const uint8_t kind =
+      cydStatusText(out, n, state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
+  if (kind == CYD_STATUS_STATE)
+    cydStateHelp(out, n, state, f.age, maxW, [](const char *s) { return (int)tft.textWidth(s, 2); });
+  return kind;
+}
+
 // One feed's page: name, dial, digits, window word and status slot, then the other windows as rows
 // (portrait) or the right column (landscape); a one-window feed shows `used / limit` there instead.
 // With the link down the page renders muted: every level colour, digit and text goes `dim`.
@@ -1609,8 +1667,7 @@ void drawDetailScreen(D &dev, int idx) {
     dev.drawString(CYD_IDLE_WORD, hd.idleX, d.wordCy, 2);
   }
   char status[32];
-  const uint8_t kind =
-      cydStatusText(status, sizeof(status), state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
+  const uint8_t kind = statusLine(status, sizeof(status), f, state, dw, d.statusW);
   drawDetailStatus(dev, d, status, kind == CYD_STATUS_ETA && linkUp ? COL_WARN : COL_DIM);
 
   // `used / limit` only for a one-window feed whose window is live: an idle window's `0 / limit` is no reading.
@@ -1675,10 +1732,12 @@ void drawDetailScreen(D &dev, int idx) {
   drawFooter(dev);
 }
 
-// Cold start (no good payload yet): LINK LOST in FONT4 `warn` at the name datum, an unlit dial with a `dim`
-// `--`, and the reason in `dim` in the status slot. The footer right stays empty. Nothing animates.
+// The explanation of a lost link: on cold start (no good payload yet), or over the last known numbers after a tap on
+// the footer. LINK LOST in FONT4 `warn` at the name datum, an unlit dial with a `dim` `--`, the cause in the status
+// slot, then what to do about it and the tap that tries again. The footer stays empty. Nothing animates.
+void linkWhere(char *out, size_t n) { snprintf(out, n, "%s:%u", cfgHost, (unsigned)cfgPort); }
 template <typename D>
-void drawColdStart(D &dev) {
+void drawLinkHelp(D &dev) {
   const CydDetail d = cydDetail(landscape);
   dev.fillScreen(COL_BG);
   drawHeader(dev, clockStr, !linkUp);
@@ -1689,7 +1748,18 @@ void drawColdStart(D &dev) {
   dev.drawString("LINK LOST", CYD_EDGE, d.nameY4, 4);
   drawDial(dev, d, 0, true, COL_LINE, false, -1, -1);
   drawDetailDigits(dev, d, 0, true, COL_DIM);
-  drawDetailStatus(dev, d, linkDownMsg, COL_DIM);
+  drawDetailStatus(dev, d, cydLinkWord(linkCause), COL_WARN);
+  char where[72], text[192];
+  static char lines[8][CYD_WRAP_N];  // off the loop task's stack
+  linkWhere(where, sizeof(where));
+  cydLinkHelp(text, sizeof(text), linkCause, cfgSsid, where, linkHttp);
+  const CydHelpBox box = cydHelpBox(landscape);
+  const int n = cydWrap(text, box.w, box.lines, [&dev](const char *s) { return (int)dev.textWidth(s, 2); }, lines);
+  dev.setTextDatum(box.centred ? TC_DATUM : TL_DATUM);
+  dev.setTextColor(COL_TEXT, COL_BG);
+  for (int i = 0; i < n; i++) dev.drawString(lines[i], box.x, box.y + i * CYD_HELP_LINE_H, 2);
+  dev.setTextColor(COL_BLUE, COL_BG);
+  dev.drawString(CYD_HELP_TAP, box.x, box.y + n * CYD_HELP_LINE_H + 1, 2);
   drawFooter(dev, true);
 }
 
@@ -1697,8 +1767,8 @@ void drawColdStart(D &dev) {
 template <typename D>
 void renderScreen(D &dev) {
   nBars = 0;  // the drawers record this frame's bars for the step
-  if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) {
-    drawColdStart(dev);
+  if (frameMode() == CYD_FRAME_COLD) {
+    drawLinkHelp(dev);
   } else if (!cydRosterShown(feedCount)) {
     drawDetailScreen(dev, 0);
   } else if (screen >= pageCount && screen < pageCount + feedCount) {
@@ -1740,7 +1810,7 @@ uint32_t digitRedraws = 0;  // digit boxes redrawn by a step since boot (the ben
 
 // The page on screen: -2 cold start (nothing animates), -1 the roster, else the detail page's feed index.
 int animPage() {
-  if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) return -2;
+  if (frameMode() == CYD_FRAME_COLD) return -2;
   if (!cydRosterShown(feedCount)) return 0;
   if (screen >= pageCount && screen < pageCount + feedCount) return screen - pageCount;
   return -1;
@@ -1860,7 +1930,7 @@ bool endFlashes() {
 // identity lives here and in the track keys, not in labelSig (round-2 fix 5): the feed in each roster slot is
 // part of the layout, so a different feed in a slot renders in full.
 uint32_t frameSig() {
-  const int32_t page[5] = {screen, landscape, linkUp, haveGood, feedCount};
+  const int32_t page[6] = {screen, landscape, linkUp, haveGood, feedCount, frameMode()};
   uint32_t h = cydFnv(2166136261u, page, sizeof(page));
   const int ap = animPage();
   if (ap == -2) return h;
@@ -1905,8 +1975,14 @@ uint32_t labelSig() {
   uint32_t h = cydFnv(2166136261u, page, sizeof(page));
   h = cydFnv(h, g_theme, sizeof(g_theme));
   h = cydFnvStr(h, hdrTitle);
-  if (cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD) return cydFnvStr(h, linkDownMsg);
+  if (frameMode() == CYD_FRAME_COLD) {
+    const int32_t why[2] = {linkCause, linkHttp};  // the address and the network are fixed until a reboot
+    return cydFnv(h, why, sizeof(why));
+  }
   h = cydFooterSig(h, footerView(false));  // LINK LOST carries lastGoodHhmm in its text
+  char left[24];
+  footerLeft(left, sizeof(left));
+  h = cydFnvStr(h, left);
   const int ap = animPage();
   const auto measure2 = [](const char *s) { return (int)tft.textWidth(s, 2); };
   if (ap == -1) {
@@ -1949,7 +2025,7 @@ uint32_t labelSig() {
   else if (pick.head >= 0) h = cydFnvStr(cydFnvStr(h, cydIdleHead(f.w[pick.head].k, d.cx, measure2).label), CYD_IDLE_WORD);
   else h = cydFnvStr(h, "");
   const uint8_t kind =  // 32: drawDetailScreen's status buffer, so the hashed line is the drawn one
-      cydStatusText(text, 32, state, f.eta, dw ? dw->k : nullptr, dw ? dw->resetMin : -1, f.worstDisp);
+      statusLine(text, 32, f, state, dw, d.statusW);
   cydFitText(text, d.statusW, measure2, cut, sizeof(cut));
   h = cydFnvStr(h, cut);
   const int32_t fv[7] = {nameFont,       kind == CYD_STATUS_ETA && linkUp,  // the status ink: `warn`, else `dim`
@@ -2096,33 +2172,34 @@ void renderAt(bool rebuildOnly, uint32_t now) {
 }
 void renderCurrent(bool rebuildOnly = false) { renderAt(rebuildOnly, millis()); }
 
-// A failed poll. The current page re-renders muted (or cold start, without a last good payload), pushed once
-// per transition rather than on every failed poll; cold start also re-pushes when its printed reason changes.
-// In quiet hours nothing is pushed: the BOOT wake renders it. Under the reset countdown nothing is drawn over
-// the overlay; releasing or cancelling it repaints.
-void showLinkDown(const char *msg) {
+// A failed poll. The current page re-renders muted (or the explanation, without a last good payload), pushed once
+// per transition rather than on every failed poll, and again when the printed reason changes: the footer names it
+// on a muted page too. In quiet hours nothing is pushed: the BOOT wake renders it. Under the reset countdown
+// nothing is drawn over the overlay; releasing or cancelling it repaints.
+void showLinkDown(uint8_t cause, int http) {
   animCancel(false);  // rule 2: the tween lands, pending ones too; the render below is the one full push (fix 12)
   const bool wasUp = linkUp;
-  const bool reasonChanged = strcmp(msg, linkDownMsg) != 0;
+  const bool reasonChanged = cause != linkCause || ((cause == CYD_LINK_HTTP || cause == CYD_LINK_TOKEN) && http != linkHttp);
   linkUp = false;
-  if (msg != linkDownMsg) strlcpy(linkDownMsg, msg, sizeof(linkDownMsg));
+  linkCause = cause;
+  linkHttp = http;
+  if (pollFails < 1000000) pollFails++;
   applyStatusLed();
-  lastFrameSig = "";
+  lastFrameSig = 0;
   if (displayAsleep() || resetCountdown) {
     linkFrameShown = false;
     return;
   }
-  const bool cold = cydFrameMode(linkUp, haveGood) == CYD_FRAME_COLD;
   // A repeated outage pushes only if the panel no longer shows its frame (fix 11, rule 1); a transition pushes.
   // Without the band a render goes straight to the panel, so a repeated outage draws nothing (as Day 6).
-  const bool push = cydLinkLostPush(wasUp, linkFrameShown, cold, reasonChanged);
+  const bool push = cydLinkLostPush(wasUp, linkFrameShown, reasonChanged);
   if (push || sprOk) renderCurrent(!push);
 }
 
+// After fetchDevice() failed: the cause from its status code.
 void showHttpDown() {
-  char msg[16];
-  snprintf(msg, sizeof(msg), "http %d", lastHttp);
-  showLinkDown(msg);
+  linkAnswered = lastHttp > 0 || lastHttp == CYD_HTTP_BAD_JSON || lastHttp == CYD_HTTP_TOO_BIG;
+  showLinkDown(cydLinkCause(WiFi.status() == WL_CONNECTED, lastHttp), lastHttp);
 }
 
 // Every local repaint (buttons, touch, wake, reset cancel) goes through here. With the link down,
@@ -2134,7 +2211,7 @@ void repaint() { renderCurrent(); }
 void dismissOtaFail() {
   if (!otaFailShown) return;
   otaFailShown = false;
-  lastFrameSig = "";
+  lastFrameSig = 0;
   if (!displayAsleep() && !resetCountdown) repaint();
 }
 
@@ -2788,6 +2865,7 @@ void setupOta() {
     Serial.println("ota start");
   });
   ArduinoOTA.onProgress([](unsigned int prog, unsigned int total) {
+    esp_task_wdt_reset();  // the whole transfer runs inside one ArduinoOTA.handle()
     int fill = total ? (int)((uint64_t)prog * 196 / total) : 0;
     tft.fillRect(scrW / 2 - 98, scrH / 2 + 2, fill, 10, COL_GREEN);
   });
@@ -2817,7 +2895,7 @@ void setupOta() {
     // C.4: a failed transfer says nothing about the link. Restore the usage LED now; the loop repaints the page
     // as it was (muted only if the link was already down) when the line has shown; the next poll judges the link.
     applyStatusLed();
-    lastFrameSig = "";  // full repaint on the next poll
+    lastFrameSig = 0;  // full repaint on the next poll
   });
   ArduinoOTA.begin();
   otaReady = true;
@@ -2852,6 +2930,7 @@ void parseFeeds(JsonDocument &doc) {
     f.worstDisp[sizeof(f.worstDisp) - 1] = 0;
     strncpy(f.eta, item["eta"] | "", sizeof(f.eta) - 1);
     f.eta[sizeof(f.eta) - 1] = 0;
+    strlcpy(f.age, item["age"] | "", sizeof(f.age));  // a short duration by now (fetchWith), stale feeds only
     JsonArrayConst wins = item["w"].as<JsonArrayConst>();
     int wi = 0;
     for (int i = 0; i < 3; i++) {
@@ -3072,6 +3151,7 @@ const char *fwDownload(NetworkClient &client, bool tls) {
   int lastFill = -1;
   const char *fail = nullptr;
   while (got < fwOffer.size) {
+    esp_task_wdt_reset();  // each stall below is bounded by lastData
     size_t avail = stream.available();
     if (!avail) {
       if (!stream.connected() || millis() - lastData > 15000) break;
@@ -3144,6 +3224,7 @@ void runWebUpdate() {
     took = true;
     if (cfgTls) {
       NetworkClientSecure client;
+      client.setHandshakeTimeout(15);  // well inside LOOP_WDT_S
 #ifdef QUOTA_TLS_CA
       client.setCACert(QUOTA_TLS_CA);
 #else
@@ -3162,7 +3243,7 @@ void runWebUpdate() {
   fwFailedAt = millis();
   Serial.printf("web update refused/failed: %s\n", fail);
   applyStatusLed();
-  lastFrameSig = "";  // full repaint on the next poll
+  lastFrameSig = 0;  // full repaint on the next poll
   if (took) {
     // fix 16: the line shows for ~3 s without blocking; the loop then repaints the page (carry-forward 5).
     showOtaFailed(strncmp(fail, "err:", 4) == 0 ? fail + 4 : fail);
@@ -3181,15 +3262,71 @@ void noteServerClock(int64_t epochMs, int64_t getEndMs) { srvBaseMs = clockWindo
 // fetchDevice, after the client (and its TLS and TCP buffers) is gone.
 enum FetchResult : uint8_t { FETCH_FAIL, FETCH_SAME, FETCH_NEW };
 
+// The response body as one heap block (NUL-terminated; the caller frees it), or nullptr with lastHttp saying why.
+// HTTPClient's getString() waits for ever on a server that stalls mid-body and reads a body without a length to
+// its end; this stops at BODY_DEADLINE_MS and MAX_PAYLOAD_BYTES. The request is HTTP/1.0, so the body is never
+// chunked: it ends at Content-Length, or when the server closes.
+char *readBody(HTTPClient &http, size_t &len) {
+  len = 0;
+  const int size = http.getSize();  // -1: no length sent
+  if (size > MAX_PAYLOAD_BYTES) {
+    Serial.printf("payload too large: %d bytes\n", size);
+    lastHttp = CYD_HTTP_TOO_BIG;
+    return nullptr;
+  }
+  size_t cap = size >= 0 ? (size_t)size : 2 * BODY_STEP;
+  char *buf = (char *)malloc(cap + 1);
+  NetworkClient &stream = http.getStream();
+  const uint32_t start = millis();
+  bool whole = false;
+  while (buf) {
+    if (size >= 0 && len >= (size_t)size) {
+      whole = true;
+      break;
+    }
+    if (millis() - start > BODY_DEADLINE_MS) break;
+    const int avail = stream.available();
+    if (avail <= 0) {
+      if (!stream.connected()) {
+        whole = size < 0 && len > 0;  // without a length, the close is the end
+        break;
+      }
+      delay(2);
+      continue;
+    }
+    if (len == cap) {  // only without a length: grow, up to the limit
+      if (cap >= MAX_PAYLOAD_BYTES) {
+        free(buf);
+        lastHttp = CYD_HTTP_TOO_BIG;
+        return nullptr;
+      }
+      cap = cap + BODY_STEP < MAX_PAYLOAD_BYTES ? cap + BODY_STEP : MAX_PAYLOAD_BYTES;
+      char *more = (char *)realloc(buf, cap + 1);
+      if (!more) break;
+      buf = more;
+    }
+    const int n = stream.read((uint8_t *)buf + len, min((size_t)avail, cap - len));
+    if (n > 0) len += n;
+  }
+  if (!whole) {
+    Serial.printf("body: %u of %d bytes in %lu ms, given up\n", (unsigned)len, size, (unsigned long)(millis() - start));
+    free(buf);
+    lastHttp = CYD_HTTP_STALLED;
+    return nullptr;
+  }
+  buf[len] = 0;
+  return buf;
+}
+
 FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   relink = false;
-  String url = String(tls ? "https://" : "http://") + cfgHost + ":" + cfgPort + cfgPath;
   HTTPClient http;
-  http.setConnectTimeout(5000);
+  http.useHTTP10(true);  // readBody: no chunked transfer
+  http.setConnectTimeout(3000);  // on a LAN an answer takes milliseconds; this is how long a tap waits for a dead host
   http.setTimeout(8000);
   if (!http.begin(client, cfgHost, cfgPort, cfgPath, tls)) {
     lastHttp = 0;
-    Serial.printf("http begin failed %s\n", url.c_str());
+    Serial.printf("http begin failed %s:%u%s\n", cfgHost, (unsigned)cfgPort, cfgPath);
     return FETCH_FAIL;
   }
   if (cfgToken[0]) {
@@ -3206,27 +3343,23 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   http.addHeader("X-Screen-Clock", "1");
   lastHttp = http.GET();
   const int64_t getEndMs = esp_timer_get_time() / 1000;
-  Serial.printf("GET %s -> %d\n", url.c_str(), lastHttp);
+  Serial.printf("GET %s:%u%s -> %d\n", cfgHost, (unsigned)cfgPort, cfgPath, lastHttp);
   if (lastHttp != 200) {
     http.end();
     return FETCH_FAIL;
   }
   fwResult[0] = 0;  // delivered; the server keeps it for the panel
-  // A runaway body would need several live copies on ~300KB of heap — skip the
-  // frame instead of reading it. (-1 = chunked/no Content-Length; those pass.)
-  int bodySize = http.getSize();
-  if (bodySize > MAX_PAYLOAD_BYTES) {
-    Serial.printf("payload too large: %d bytes\n", bodySize);
-    lastHttp = -98;
-    http.end();
-    return FETCH_FAIL;
-  }
-  String payload = http.getString();
+  size_t bodyLen = 0;
+  char *body = readBody(http, bodyLen);
   http.end();
+  if (!body) return FETCH_FAIL;
 
   JsonDocument doc;
-  if (deserializeJson(doc, payload)) {
-    lastHttp = -99;
+  const DeserializationError bad = deserializeJson(doc, (const char *)body, bodyLen);
+  free(body);  // the document holds its own copies: only one of the two lives on through the frame
+  if (bad) {
+    Serial.printf("json: %s (%u bytes, heap largest %u)\n", bad.c_str(), (unsigned)bodyLen, (unsigned)ESP.getMaxAllocHeap());
+    lastHttp = CYD_HTTP_BAD_JSON;
     return FETCH_FAIL;
   }
   // A good frame from the server: a fresh update has proven itself.
@@ -3239,14 +3372,9 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
 
   const uint64_t clockNow = esp_timer_get_time() / 1000;
   displayClock.sync(doc["t"] | "--:--:--", clockNow);
-  {
-    const char *t = doc["t"] | "";
-    if (strlen(t) >= 5 && t[2] == ':') {
-      memcpy(lastGoodHhmm, t, 5);
-      lastGoodHhmm[5] = 0;
-    }
-  }
-  displayClock.format(clockStr, sizeof(clockStr), clockNow);
+  clockStyle = clockStyleFromKey(doc["ck"] | "");  // stays in the signature, so a change repaints
+  displayClock.formatShort(lastGoodHhmm, sizeof(lastGoodHhmm), clockNow, clockStyle);
+  displayClock.format(clockStr, sizeof(clockStr), clockNow, clockStyle);
   // hdr stays in the signature so a config-page rebrand triggers a redraw.
   cydAsciiFold(doc["hdr"] | "USAGE MONITOR", hdrTitle, sizeof(hdrTitle));  // ASCII, cut at a character
   // dim/demo/o stay in the signature (only `t`, `e` and `do` are stripped), so a flip repaints.
@@ -3283,21 +3411,33 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   doc.remove("t");
   doc.remove("e");
   doc.remove("do");
-  // A feed's `age` (minutes since its collector last succeeded) is drawn only on the phone; each feed's counter
-  // ticks over at its own phase, so left in it made nearly every poll a changed frame (Day 8 band notes).
-  for (JsonObject f : doc["f"].as<JsonArray>()) f.remove("age");
-  String sig;
+  // A feed's `age` (minutes since its collector last succeeded): each feed's counter ticks over at its own phase, so
+  // left in it made nearly every poll a changed frame (Day 8 band notes). Only a stale feed's page prints it, as a
+  // short duration, so only that stays in the signature, in that form.
+  for (JsonObject f : doc["f"].as<JsonArray>()) {
+    if ((f["st"] | 0) == 0 || !f["age"].is<long>()) {
+      f.remove("age");
+      continue;
+    }
+    char age[8];
+    cydDurShort(age, sizeof(age), f["age"].as<long>());
+    f["age"] = age;  // a char array: the document copies it
+  }
+  CydFrameHash sig;
   serializeJson(doc, sig);
 
   linkUp = true;
+  linkHelp = false;
+  linkAnswered = true;
+  pollFails = 0;
 
-  const bool sameSig = sig == lastFrameSig;
+  const bool sameSig = sig.value() == lastFrameSig;
   const bool sameFrame = sameSig && !wasDown;
   // One line per poll, so a serial log proves two polls in one demo step share a signature
   // ("relink": same signature, repainted because the link just came back).
-  Serial.printf("frame %s (sig %u bytes)\n", sameFrame ? "same" : sameSig ? "relink" : "changed", (unsigned)sig.length());
+  Serial.printf("frame %s (sig %u bytes)\n", sameFrame ? "same" : sameSig ? "relink" : "changed", (unsigned)sig.n);
   if (sameFrame) return FETCH_SAME;
-  lastFrameSig = sig;
+  lastFrameSig = sig.value();
   parseFeeds(doc);
   relink = wasDown;
   return FETCH_NEW;
@@ -3332,6 +3472,7 @@ bool fetchDevice() {
   bool relink = false;
   if (cfgTls) {
     NetworkClientSecure client;
+    client.setHandshakeTimeout(15);  // seconds; the default is two minutes of frozen panel
 #ifdef QUOTA_TLS_CA
     client.setCACert(QUOTA_TLS_CA);  // pin the server's root CA (PEM)
 #else
@@ -3424,6 +3565,37 @@ void noteManualFlip(uint32_t now) {
   if (demoClock()) pinPark = cydPinParkTap(pinPark, serverNowMs(), demoOriginMs, MANUAL_HOLD_MS);
 }
 
+// Start the Wi-Fi join over with the saved network.
+void joinWifi() {
+  Serial.println("wifi: joining again");
+  WiFi.disconnect();
+  WiFi.begin(cfgSsid, cfgPass);
+}
+
+// A tap on the explanation: say so at once, then poll on this pass. Off Wi-Fi the join restarts instead, and the loop
+// polls as soon as it is back.
+void retryLink() {
+  linkCause = CYD_LINK_STARTING;
+  pollFails = 0;
+  linkHelpAt = millis();
+  repaint();
+  if (WiFi.status() != WL_CONNECTED) {
+    joinWifi();
+    lastPoll = millis();
+  } else {
+    pollDue = true;
+    pollDueMs = millis();
+  }
+}
+
+void closeLinkHelp() {
+  if (!linkHelp) return;
+  linkHelp = false;
+  if (!displayAsleep() && !resetCountdown) repaint();
+}
+
+// A tap, by where it lands (cyd_touch.h): a feed on the roster opens, the header of a feed's page goes home, anything
+// else turns the page. While the link is lost the footer opens the explanation, and a tap on that tries again.
 void handleTouch(uint32_t now) {
   if (uint32_t(now - lastTouchMs) < 20) return;
   lastTouchMs = now;
@@ -3436,12 +3608,38 @@ void handleTouch(uint32_t now) {
     Serial.println("touch: wake");
     return;
   }
+  const TS_Point raw = touchPanel.getPoint();  // the reading touched() just took
+  const CydTouchCal cal = {TOUCH_RAW_LEFT, TOUCH_RAW_RIGHT, TOUCH_RAW_TOP, TOUCH_RAW_BOTTOM, TOUCH_SWAP_XY != 0};
+  const CydPoint at = cydTouchPoint(raw.x, raw.y, cal, tft.getRotation());
+  Serial.printf("touch: raw %d,%d at %d,%d\n", raw.x, raw.y, at.x, at.y);
+  if (!linkUp && frameMode() == CYD_FRAME_COLD) {
+    if (haveGood && TOUCH_ZONES && at.y < CYD_TOUCH_HOME_H) closeLinkHelp();  // the header: back to the last numbers
+    else retryLink();
+    return;
+  }
   if (!haveGood) {
     dismissOtaFail();  // no pages to turn yet, but the tap still clears the OTA failure line (Day 8 fix 15)
     return;
   }
+  if (!linkUp && TOUCH_ZONES && cydTouchFooter(at.y, scrH)) {
+    animCancel(false);
+    otaFailShown = false;
+    linkHelp = true;
+    linkHelpAt = now;
+    repaint();
+    return;
+  }
   noteManualFlip(now);
+#if TOUCH_ZONES
+  const int hit = screen >= pageCount ? -1
+                  : faceOn()          ? cydFaceHit(g_face, cydFaceBox(scrW, scrH), feedCount, at.x, at.y)
+                                      : cydTouchRow(at.y, scrH, feedCount);
+  const int next = cydTouchScreen(screen, feedCount, at.y, scrH, hit);
+  if (next == screen) dismissOtaFail();
+  else enterScreen(next);
+#else
   nextScreen();
+#endif
   Serial.printf("touch: screen=%d\n", screen);
 }
 
@@ -3848,6 +4046,19 @@ void runBench() {
 }
 #endif
 
+// The loop task joins the task watchdog at the end of setup (station mode only: the portal has no blocking calls to
+// guard and no polls to lose). A pass that never ends, whatever hung it, restarts the board instead of leaving a
+// frozen panel showing old numbers.
+void startWatchdog() {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  const esp_task_wdt_config_t cfg = {LOOP_WDT_S * 1000, 1 << 0, true};
+  esp_task_wdt_reconfigure(&cfg);
+#else
+  esp_task_wdt_init(LOOP_WDT_S, true);
+#endif
+  esp_task_wdt_add(nullptr);
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(0, INPUT_PULLUP);
@@ -3921,6 +4132,7 @@ void setup() {
 
   loadConfig();
   Serial.println(FW_MARKER);
+  Serial.printf("boot: reset reason %d\n", (int)esp_reset_reason());  // 6 or 7: the watchdog
   fwBootCheck();
 
   // "your-ssid" is the secrets.example.h placeholder — treat it as unset.
@@ -3965,6 +4177,8 @@ void setup() {
   bootSelfTest = false;
   lastPoll = millis();
   lastCycleMs = millis();
+  wifiWasUp = WiFi.status() == WL_CONNECTED;
+  startWatchdog();
 }
 
 // The next showreel poll on the server's grid (do + 8000k + 150, strictly after now and the last slot).
@@ -3978,6 +4192,7 @@ void scheduleDemoPoll() {
 
 void loop() {
   uint32_t nowMs = millis();
+  if (!portalMode) esp_task_wdt_reset();
   fwRollbackDeadline();
   // The backlight ramp and the RGB LED run in ledTick (a 20 ms esp_timer); the loop only publishes targets.
 
@@ -4039,7 +4254,7 @@ void loop() {
   // An OTA failure line has shown long enough: restore the usage frame (Fable carry-forward 5).
   if (otaFailShown && millis() - otaFailAt >= OTA_FAIL_SHOW_MS) {
     otaFailShown = false;
-    lastFrameSig = "";
+    lastFrameSig = 0;
     if (!displayAsleep() && !resetCountdown) repaint();
   }
 
@@ -4104,8 +4319,12 @@ void loop() {
         repaint();
       } else if (!longFired && nowMs - bootDownMs >= 60) {
         // A manual flip parks auto-rotate (and the showreel pin) so the screen doesn't jump away.
-        noteManualFlip(nowMs);
-        nextScreen();
+        if (linkHelp) {
+          closeLinkHelp();
+        } else {
+          noteManualFlip(nowMs);
+          nextScreen();
+        }
       }
     }
   }
@@ -4150,7 +4369,7 @@ void loop() {
   const uint64_t clockNow = esp_timer_get_time() / 1000;
   if (clockNow - clockTickMs >= 50) {
     clockTickMs = clockNow;
-    displayClock.format(clockStr, sizeof(clockStr), clockNow);
+    displayClock.format(clockStr, sizeof(clockStr), clockNow, clockStyle);
     // The clock keeps ticking (in `dim`) on a link-lost frame; before the first sync it stays --:--:--.
     if (!displayAsleep() && !resetCountdown && !otaFailShown) paintClock();
   }
@@ -4196,17 +4415,30 @@ void loop() {
   } else if (!demoPollArmed) {
     scheduleDemoPoll();
   }
-  // Rule 3: a due poll waits for a running tween or flash, at most CYD_POLL_DEFER_MS (fetchDevice then snaps it).
-  if (!pollDue && (grid ? (int32_t)(nowMs - demoPollAtMs) >= 0 : nowMs - lastPoll >= pollMs)) {
+  // The explanation page gives way to the last known numbers after a minute.
+  if (linkHelp && nowMs - linkHelpAt >= LINK_HELP_MS) closeLinkHelp();
+
+  // Wi-Fi: restart the join when it has been gone too long, and poll at once when it comes back.
+  const bool wifiUp = WiFi.status() == WL_CONNECTED;
+  if (cydWifiKick(wifiWatch, wifiUp, linkAnswered, nowMs)) joinWifi();
+  if (wifiUp && !wifiWasUp && !linkUp && !pollDue) {
+    pollFails = 0;
     pollDue = true;
-    pollDueMs = grid ? demoPollAtMs : lastPoll + pollMs;  // the poll's real due time, not this pass (fix 6)
+    pollDueMs = nowMs;
+  }
+  wifiWasUp = wifiUp;
+
+  // Rule 3: a due poll waits for a running tween or flash, at most CYD_POLL_DEFER_MS (fetchDevice then snaps it).
+  const uint32_t pollEvery = cydPollEvery(linkUp, pollFails, pollMs);
+  if (!pollDue && (grid ? (int32_t)(nowMs - demoPollAtMs) >= 0 : nowMs - lastPoll >= pollEvery)) {
+    pollDue = true;
+    pollDueMs = grid ? demoPollAtMs : lastPoll + pollEvery;  // the poll's real due time, not this pass (fix 6)
   }
   if (pollDue && !otaFailShown && (!animBusy() || millis() - pollDueMs >= CYD_POLL_DEFER_MS)) {
     pollDue = false;
     lastPoll = nowMs;
-    if (WiFi.status() != WL_CONNECTED) {
-      WiFi.reconnect();
-      showLinkDown("wifi dropped");
+    if (!wifiUp) {
+      showLinkDown(CYD_LINK_WIFI, 0);
     } else if (!fetchDevice()) {
       showHttpDown();
     } else if (fwOffer.pending && !resetCountdown) {

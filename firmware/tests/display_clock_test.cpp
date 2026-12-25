@@ -26,6 +26,27 @@ int main() {
   clock.format(text, sizeof(text), start + 7000);
   assert(strcmp(text, "12:00:01") == 0);
 
+  // The payload's `ck`: how the same time prints.
+  assert(clockStyleFromKey(nullptr) == CLOCK_24S && clockStyleFromKey("") == CLOCK_24S);
+  assert(clockStyleFromKey("24") == CLOCK_24S && clockStyleFromKey("x") == CLOCK_24S);
+  struct { const char* ck; const char* t; const char* full; const char* brief; } styles[] = {
+      {"", "14:05:09", "14:05:09", "14:05"},      {"24s", "14:05:09", "14:05", "14:05"},
+      {"12", "14:05:09", "2:05:09 PM", "2:05 PM"}, {"12s", "14:05:09", "2:05 PM", "2:05 PM"},
+      {"12", "00:00:00", "12:00:00 AM", "12:00 AM"}, {"12", "12:59:59", "12:59:59 PM", "12:59 PM"},
+      {"12s", "11:59:59", "11:59 AM", "11:59 AM"},
+  };
+  for (const auto& s : styles) {
+    const uint8_t style = clockStyleFromKey(s.ck);
+    char brief[12];
+    assert(clock.sync(s.t, start));
+    clock.format(text, sizeof(text), start, style);
+    clock.formatShort(brief, sizeof(brief), start, style);
+    assert(!strcmp(text, s.full) && !strcmp(brief, s.brief));
+    DisplayClock never;
+    never.format(text, sizeof(text), start, style);
+    assert(!strcmp(text, style == CLOCK_12 || style == CLOCK_24 ? "--:--" : "--:--:--"));
+  }
+
   // Server clock base: the largest of the last five samples wins (each is low by its return trip).
   ServerClockWindow win;
   const int64_t e0 = 1763700000000LL;  // a 2025 epoch in ms: needs all 64 bits

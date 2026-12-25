@@ -557,11 +557,12 @@ static void frames() {
   assert(cydFrameMode(true, false) == CYD_FRAME_LIVE && cydFrameMode(true, true) == CYD_FRAME_LIVE);
   assert(cydFrameMode(false, true) == CYD_FRAME_MUTED && cydFrameMode(false, false) == CYD_FRAME_COLD);
   // Push once per transition; a repeated failure pushes nothing...
-  assert(cydLinkLostPush(true, true, false, false));
-  assert(!cydLinkLostPush(false, true, false, true));  // muted frames print no reason
-  // ...except a cold start whose reason changed, or when nothing link-lost is on screen yet.
-  assert(cydLinkLostPush(false, true, true, true) && !cydLinkLostPush(false, true, true, false));
-  assert(cydLinkLostPush(false, false, false, false));
+  assert(cydLinkLostPush(true, true, false));
+  assert(!cydLinkLostPush(false, true, false));
+  // ...except when the printed reason changed (0.7.0: the footer of a muted page prints it too), or when nothing
+  // link-lost is on screen yet.
+  assert(cydLinkLostPush(false, true, true));
+  assert(cydLinkLostPush(false, false, false));
 }
 
 static void backlight() {
