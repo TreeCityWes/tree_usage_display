@@ -4,6 +4,7 @@ import { DEFAULT_PREFS, parsePrefs } from "@/components/dashboard/prefs";
 import { summary } from "@/lib/insights";
 import { toDevicePayload } from "@/lib/quotas";
 import { createDefaultStore } from "@/lib/seed";
+import { SHOWREEL_STEP_MS } from "@/lib/showreel";
 import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
 
 const MIN = 60_000;
@@ -151,6 +152,18 @@ describe("dashboard without a server, and in demo mode", () => {
     for (const [i, f] of feeds.entries()) {
       expect(Object.values(f.windows).filter((w) => w.metered).map((w) => w.code).sort()).toEqual(device.f[i].w.map((w) => w.k).sort());
     }
+  });
+});
+
+describe("the demo story on the dashboard", () => {
+  it.each(["drawer-meters", "classic"])("runs out when the %s screens say so", (face) => {
+    const at = NOW + 3 * SHOWREEL_STEP_MS;
+    const store = { ...createDefaultStore(NOW), face, demo: true, demoOrigin: NOW };
+    const device = toDevicePayload(store, at);
+    expect(device.f[0].eta).toBeDefined();
+    const feeds = demoFeeds(device, [], at);
+    expect(feeds.flatMap((f) => Object.values(f.windows)).flatMap((w) => w.fullAt ?? [])).toEqual([at + 6 * MIN]);
+    expect(firstToRunOut(entries(feeds, at))?.entry.feed.id).toBe(device.f[0].id);
   });
 });
 

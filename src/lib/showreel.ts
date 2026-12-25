@@ -32,7 +32,7 @@ const CLIMB_RESET_MIN = [50, 40, 30, 20, 10, 1440, 1439, 1438] as const;
 const ETA_STEPS = new Set([3, 4]);
 /** The projection: full 6 minutes after the step-3 boundary, the same text on both steps. */
 const ETA_ANCHOR_STEP = 3;
-const ETA_AHEAD_MS = 6 * 60_000;
+export const ETA_AHEAD_MS = 6 * 60_000;
 
 type Window = { k: string; budget: number; resetMin: number; bal?: boolean };
 type Cast = { id: string; n: string; base: number; windows: Window[] };

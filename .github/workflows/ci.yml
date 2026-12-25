@@ -32,7 +32,7 @@ jobs:
       # The layout the Dockerfile ships: only standalone's own node_modules, where a file the tracer missed shows up.
       - name: The standalone server answers its API
         run: |
-          NEXT_OUTPUT=standalone npm run build
+          NEXT_OUTPUT=standalone npm run build && node scripts/standalone-runtimes.mjs
           mkdir -p /tmp/image /tmp/image-data
           cp -r .next/standalone/server.js .next/standalone/package.json .next/standalone/.next .next/standalone/node_modules /tmp/image/
           cd /tmp/image && STORE_DIR=/tmp/image-data HOSTNAME=127.0.0.1 PORT=43127 node server.js &

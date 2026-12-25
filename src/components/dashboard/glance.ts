@@ -1,5 +1,6 @@
 import { bestToUse, feedOutlook, runOutKind, runOuts, type FeedOutlook, type Suggestion, type WindowOutlook } from "@/lib/insights";
 import { STALE_FEED_MS } from "@/lib/quotas";
+import { ETA_AHEAD_MS } from "@/lib/showreel";
 import { WINDOW_KEYS, type DevicePayload, type FeedSnapshot, type WindowKey, type WindowSnapshot } from "@/lib/types";
 
 /** The dashboard's own decisions: what to show, in what order, in which words. Pure. */
@@ -202,6 +203,8 @@ export function demoFeeds(device: DevicePayload, real: FeedSnapshot[], now: numb
     const known = real.find((r) => r.id === f.id);
     const blank = (key: WindowKey): WindowSnapshot => ({ key, used: 0, limit: 100, pct: 0, remaining: 100, resetAt: now, level: "ok", metered: false, code: "" });
     const windows = { hour: blank("hour"), day: blank("day"), week: blank("week") };
+    // The screens name the window that fills first (Runway) or, in the story, only the climber's time.
+    const full = f.rw ?? (device.do !== undefined && f.eta && f.w[0] ? { k: f.w[0].k, m: ETA_AHEAD_MS / MINUTE } : undefined);
     for (const w of f.w) {
       const wanted = KEY_OF[w.k] ?? "week";
       const key = windows[wanted].metered ? WINDOW_KEYS.find((k) => !windows[k].metered) : wanted;
@@ -210,6 +213,7 @@ export function demoFeeds(device: DevicePayload, real: FeedSnapshot[], now: numb
         key, used: w.u, limit: w.l, pct: w.p, remaining: Math.max(0, w.l - w.u), level: w.lv, metered: true, code: w.k,
         resetAt: now + (w.r ?? 0) * MINUTE,
         ...(w.i ? { idle: true } : {}),
+        ...(full && full.k === w.k && full.m > 0 ? { fullAt: now + full.m * MINUTE } : {}),
         ...(w.r === undefined && !w.i ? { noReset: true as const } : {}),
       };
     }

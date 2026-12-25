@@ -20,6 +20,7 @@ A store from before this version shows the same feeds, order, face and palette o
 - **A guide** (`/guide`) that explains every number, and a page of documentation for each subject.
 - **Settings**: search, dragging feeds into order, feed colours, a 12-hour clock, and backup and restore without keys.
 - **Account**: change the password, sign out everywhere, and choose whether to stay signed in.
+- **Runway** on Drawer Meters: with three, five or seven feeds, the spare gauge on the CYD names the limit that fills first. `LOGIN` says when a program on the server must be signed in again.
 
 ### Changed
 
@@ -30,5 +31,8 @@ A store from before this version shows the same feeds, order, face and palette o
 
 ### Fixed
 
+- The CYD painted every palette sent by the server in slightly wrong colours. This needs the new firmware.
+- A critical alert held back by the hourly limit was lost. It is now sent when the hour is over, if the feed is still critical.
+- `FULL ~5:00PM` could mean another day. A later day is now named, as in `FULL ~TUE 5PM`.
 - The Docker image answered every API request with an error, because one of Next.js's files was missing from it.
 - Built firmware in `public/firmware/` could be downloaded by anyone on the network. It can contain a Wi-Fi password.
