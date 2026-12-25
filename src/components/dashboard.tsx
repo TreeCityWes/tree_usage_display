@@ -1,373 +1,213 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { DeviceBezel } from "@/components/device-bezel";
+import { useEffect, useMemo, useState } from "react";
+import { Answers } from "@/components/dashboard/answers";
+import { DevicePreview } from "@/components/dashboard/device-preview";
+import { FeedDetail } from "@/components/dashboard/feed-detail";
+import { FeedsSection, SORTS } from "@/components/dashboard/feeds-section";
+import { FirstRun } from "@/components/dashboard/first-run";
+import { ageFeeds, ago, arrange, countdown, demoFeeds, entries, grouped, isListed, tabTitle } from "@/components/dashboard/glance";
+import { HelpSheet } from "@/components/dashboard/help-sheet";
+import { DemoNotice, DownNotice } from "@/components/dashboard/notices";
+import { ProvidersPanel } from "@/components/dashboard/providers-panel";
+import { useChecks } from "@/components/dashboard/use-checks";
+import { useDeviceTwin } from "@/components/dashboard/use-device-twin";
+import { useLiveSnapshot } from "@/components/dashboard/use-live-snapshot";
+import { feedHref, HEALTH_HREF, usePanel } from "@/components/dashboard/use-panel";
+import { useMedia, usePrefs } from "@/components/dashboard/use-prefs";
+import { useShortcuts } from "@/components/dashboard/use-shortcuts";
+import { PanelLink } from "@/components/dashboard/panel-link";
+import { HealthList, HealthNotice } from "@/components/health";
+import { LEVEL_STATUS } from "@/components/insights/outlook";
 import { deviceScreenCount } from "@/components/lcd-screen";
-import { SiteNav } from "@/components/site-nav";
-import { clamp } from "@/lib/utils";
-import { DisplayThemeProvider, displayPalette, useDisplayPalette } from "@/components/display-theme";
-import { checkedLabel } from "@/lib/display";
-import type { CollectorStatus, FeedSnapshot, SnapshotPayload, WindowKey } from "@/lib/types";
+import { AppShell } from "@/components/site-nav";
+import { Button, Card, ConnectionStatus, Dialog, EmptyState, Skeleton, StatusIcon, Icon } from "@/components/ui";
+import { needsAttention, problemsFirst } from "@/lib/collectors/health";
+import { summary, upcomingResets, type OutlookLevel } from "@/lib/insights";
 
-const WINDOW_KEYS: WindowKey[] = ["hour", "day", "week"];
+const LEVEL_WORD: Record<OutlookLevel, string> = { ok: "On track", warn: "Needs an eye", crit: "Needs attention", unknown: "Not known" };
 
-const panelStyle = (phosphor: ReturnType<typeof displayPalette>) => ({
-  background: phosphor.panel,
-  border: `1px solid ${phosphor.line}`,
-} as const);
-
-/**
- * Mirrors the device's honest-dollar rule: balances show what's left, spend
- * meters what's gone. A BAL-coded window is a dollar balance even when the
- * feed's unit is "%" (Moonshot Open Platform keys on the Kimi feed).
- */
-function windowText(feed: FeedSnapshot, key: WindowKey): string {
-  const w = feed.windows[key];
-  if (feed.unit !== "usd" && w.code !== "BAL") return `${Math.round(w.pct)}%`;
-  const value = w.code === "BAL" ? w.remaining : w.used;
-  const text = value >= 100 ? `$${Math.round(value)}` : `$${value.toFixed(2)}`;
-  return w.code === "BAL" ? `${text} left` : `${text} spent`;
-}
-
-function FeedStatusRow({ feed, now }: { feed: FeedSnapshot; now: number }) {
-  const phosphor = useDisplayPalette();
-  const LEVEL_COLOR = { ok: phosphor.glow, warn: phosphor.warn, crit: phosphor.crit };
-  const muted = feed.ghost || feed.stale;
-  const metered = WINDOW_KEYS.filter((key) => feed.windows[key].metered);
-  // No metered window yet means the collector has not had a good reading.
-  const waiting = metered.length === 0;
-  return (
-    <div
-      className="rounded-sm px-3 py-2"
-      style={{
-        background: phosphor.well,
-        border: `1px solid ${phosphor.line}`,
-        opacity: feed.ghost ? 0.65 : 1,
-      }}
-    >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex items-center gap-2 text-[12px]" style={{ color: phosphor.text }}>
-          <span className="size-2 rounded-full" style={{ background: feed.color }} />
-          {feed.label}
-          {feed.stale && (
-            <span className="text-[10px] tracking-[0.14em]" style={{ color: phosphor.warn }}>
-              STALE
-            </span>
-          )}
-        </span>
-        <span
-          className="font-mono text-[12px]"
-          style={{ color: muted ? phosphor.dim : LEVEL_COLOR[feed.level] }}
-        >
-          {waiting ? "--" : `${Math.round(feed.worstPct)}%`}
-        </span>
-      </div>
-      <p className="mt-1 text-[10px]" style={{ color: phosphor.dim }}>{checkedLabel(feed.checkedAt === undefined ? undefined : Math.max(0, Math.floor((now - feed.checkedAt) / 60000)))}</p>
-      {waiting && (
-        <p className="mt-2 text-[10px] tracking-[0.1em]" style={{ color: phosphor.dim }}>
-          WAITING FOR FIRST READING
-        </p>
-      )}
-      <div className="mt-2 flex gap-2">
-        {metered.map((key) => {
-          const w = feed.windows[key];
-          const color = muted || w.idle ? phosphor.dim : LEVEL_COLOR[w.level];
-          return (
-            <div key={key} className="min-w-0 flex-1">
-              <div className="flex justify-between gap-1 text-[10px] leading-none">
-                <span style={{ color: muted ? phosphor.dim : phosphor.accent }}>{w.code}</span>
-                <span className="truncate font-mono" style={{ color }}>
-                  {w.idle ? "idle" : windowText(feed, key)}
-                </span>
-              </div>
-              <div className="mt-1 h-[4px] w-full" style={{ background: phosphor.panel }}>
-                <div
-                  className="h-full"
-                  style={{ width: `${clamp(w.pct, 0, 100)}%`, background: color }}
-                />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {feed.eta && (
-        <p className="mt-1.5 text-[10px] tracking-[0.1em]" style={{ color: phosphor.warn }}>
-          {feed.eta} at the current burn rate
-        </p>
-      )}
-    </div>
-  );
-}
-
-function CollectorsPanel({
-  collectors,
-  busy,
-  note,
-  onRefresh,
-}: {
-  collectors: CollectorStatus | null;
-  busy: boolean;
-  note: string | null;
-  onRefresh: () => void;
-}) {
-  const phosphor = useDisplayPalette();
-  return (
-    <section className="rounded-sm p-4" style={panelStyle(phosphor)}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
-          COLLECTORS
-        </h2>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onRefresh}
-          className="h-7 rounded-sm px-3 text-[10px] tracking-[0.14em] disabled:opacity-40"
-          style={{ border: `1px solid ${phosphor.glow}44`, color: phosphor.glow }}
-        >
-          REFRESH NOW
-        </button>
-      </div>
-      {note && (
-        <p className="mt-2 text-[11px]" style={{ color: phosphor.dim }}>
-          {note}
-        </p>
-      )}
-      <div className="mt-2 flex flex-col gap-1.5">
-        {(collectors?.providers ?? []).map((provider) => {
-          const color =
-            provider.state === "ok"
-              ? phosphor.glow
-              : provider.state === "error"
-                ? phosphor.crit
-                : phosphor.dim;
-          return (
-            <div
-              key={provider.id}
-              className="rounded-sm px-2.5 py-1.5 text-[11px]"
-              style={{ background: phosphor.well, border: `1px solid ${phosphor.line}` }}
-            >
-              <span style={{ color: phosphor.text }}>{provider.label}</span>
-              <span className="ml-2 tracking-[0.14em]" style={{ color }}>
-                {provider.state === "ok" ? "OK" : provider.state.toUpperCase()}
-              </span>
-              <p className="mt-0.5" style={{ color: phosphor.dim }}>
-                {provider.detail}
-              </p>
-            </div>
-          );
-        })}
-        {!collectors?.providers.length && (
-          <p className="text-[11px]" style={{ color: phosphor.dim }}>
-            No providers configured yet — add credentials in{" "}
-            <Link href="/config" style={{ color: phosphor.accent }}>
-              Settings
-            </Link>
-            .
-          </p>
-        )}
-      </div>
-    </section>
-  );
+/** Moves focus along the feeds, starting at the first. */
+function stepFocus(by: 1 | -1) {
+  const links = [...document.querySelectorAll<HTMLElement>("[data-feed-link]")];
+  const at = links.indexOf(document.activeElement as HTMLElement);
+  const next = at < 0 ? (by === 1 ? 0 : links.length - 1) : Math.min(links.length - 1, Math.max(0, at + by));
+  links[next]?.focus();
 }
 
 export function Dashboard() {
-  const [snapshot, setSnapshot] = useState<SnapshotPayload | null>(null);
-  const [status, setStatus] = useState<"loading" | "live" | "error">("loading");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [collectNote, setCollectNote] = useState<string | null>(null);
-  const [sweepKey, setSweepKey] = useState(0);
-  const [pollPulse, setPollPulse] = useState(false);
-  const [now, setNow] = useState(0);
-  // Mirrors the device: BOOT cycles screens locally, long-press toggles auto-rotate.
-  const [screenIndex, setScreenIndex] = useState(0);
-  const [autoCycle, setAutoCycle] = useState(false);
-
-  const inFlight = useRef(false);
-  const pulseTimer = useRef<number | null>(null);
-  const lastVisual = useRef("");
-  const abortRef = useRef<AbortController | null>(null);
-  // A manual flip parks auto-rotate for a while, same as the firmware's 30s hold.
-  const manualHoldUntil = useRef(0);
-
-  const interval = snapshot?.pollIntervalMs ?? 8000;
-
-  const refresh = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      const res = await fetch("/api/snapshot", { cache: "no-store", signal: controller.signal });
-      const data = (await res.json().catch(() => null)) as SnapshotPayload & { error?: string };
-      if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
-      setSnapshot(data);
-      setStatus("live");
-      setError(null);
-      const visual = JSON.stringify(data.device?.f.map((f) => ({ id: f.id, p: f.p, st: f.st, w: f.w.map((w) => [w.k, w.p, w.d, w.i]) })));
-      if (visual !== lastVisual.current) setSweepKey((k) => k + 1);
-      lastVisual.current = visual;
-      setPollPulse(true);
-      if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
-      pulseTimer.current = window.setTimeout(() => setPollPulse(false), 700);
-    } catch (err) {
-      if (!(err instanceof Error && err.name === "AbortError")) {
-        setStatus("error");
-        setError(err instanceof Error ? err.message : "Could not reach the companion server.");
-      }
-    } finally {
-      inFlight.current = false;
-    }
-  }, []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => void refresh(), interval);
-    const kick = window.setTimeout(() => void refresh(), 0);
-    return () => {
-      window.clearInterval(id);
-      window.clearTimeout(kick);
-      if (pulseTimer.current !== null) {
-        window.clearTimeout(pulseTimer.current);
-        pulseTimer.current = null;
-      }
-    };
-  }, [interval, refresh]);
-
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  // Age labels advance independently of provider collection and browser polling.
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [interval]);
-
-  const runCollectors = useCallback(async () => {
-    setBusy(true);
-    setCollectNote("Polling every provider…");
-    try {
-      const res = await fetch("/api/collect", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-      });
-      const data = (await res.json().catch(() => null)) as { error?: string } | null;
-      if (!res.ok) throw new Error(data?.error || `Collect failed (${res.status})`);
-      setCollectNote(null);
-      await refresh();
-    } catch (err) {
-      setCollectNote(err instanceof Error ? err.message : "Collect failed.");
-    } finally {
-      setBusy(false);
-    }
-  }, [refresh]);
+  const live = useLiveSnapshot();
+  const { snapshot, status, error, now, refresh } = live;
+  const [prefs, setPrefs] = usePrefs();
+  const panel = usePanel();
+  const [help, setHelp] = useState(false);
+  const beside = useMedia("(min-width: 64rem)");
+  const checks = useChecks(snapshot?.collectors, live.setCollectors, refresh);
 
   const device = snapshot?.device ?? null;
-  const phosphor = displayPalette(device?.th);
-  const totalScreens = deviceScreenCount(device);
+  const demo = snapshot?.demo ?? false;
+  const screens = deviceScreenCount(device);
+  const twin = useDeviceTwin(screens);
+  const down = status === "error";
 
-  const bootPress = useCallback(() => {
-    manualHoldUntil.current = Date.now() + 30_000;
-    setScreenIndex((i) => (i + 1) % totalScreens);
-  }, [totalScreens]);
+  const feeds = useMemo(() => {
+    if (!snapshot) return [];
+    if (snapshot.demo) return demoFeeds(snapshot.device, snapshot.feeds, snapshot.now);
+    // The bench mirrors the device roster: no cards for collectors without credentials.
+    const listed = snapshot.feeds.filter(isListed);
+    return down ? ageFeeds(listed, now) : listed;
+  }, [snapshot, down, now]);
+  const list = useMemo(() => entries(feeds, now), [feeds, now]);
+  /** In the order on screen, for stepping through the details. */
+  const shown = grouped(arrange(list, prefs.sort, now), prefs.group).flatMap((g) => g.list);
+  const previewOpen = prefs.preview ?? beside;
 
-  const bootLongPress = useCallback(() => setAutoCycle((v) => !v), []);
-
-  // Firmware CYCLE_MS: auto-rotate advances every 7s unless a manual flip parked it.
+  const title = snapshot ? tabTitle(list, now, down ? "down" : demo ? "demo" : "live") : null;
   useEffect(() => {
-    if (!autoCycle) return;
-    const id = window.setInterval(() => {
-      if (Date.now() < manualHoldUntil.current) return;
-      setScreenIndex((i) => (i + 1) % totalScreens);
-    }, 7000);
-    return () => window.clearInterval(id);
-  }, [autoCycle, totalScreens]);
+    if (title === null) return;
+    const before = document.title;
+    document.title = title;
+    return () => {
+      // Another page may have named itself by now.
+      if (document.title === title) document.title = before;
+    };
+  }, [title]);
 
-  // The bench mirrors the device roster: no cards for collectors without credentials.
-  const feeds = (snapshot?.feeds ?? []).filter((feed) => feed.enabled && feed.configured !== false);
-  const title = snapshot?.device?.hdr || "USAGE MONITOR";
+  const step = (by: 1 | -1) => {
+    const at = shown.findIndex((e) => e.feed.id === panel.feedId);
+    if (at >= 0) panel.open(feedHref(shown[(at + by + shown.length) % shown.length].feed.id));
+  };
+  const move = (by: 1 | -1) => (panel.feedId !== null ? step(by) : stepFocus(by));
+  useShortcuts(
+    {
+      r: checks.checkAll,
+      j: () => move(1),
+      k: () => move(-1),
+      1: () => setPrefs({ sort: SORTS[0].value }),
+      2: () => setPrefs({ sort: SORTS[1].value }),
+      3: () => setPrefs({ sort: SORTS[2].value }),
+      d: () => setPrefs({ density: prefs.density === "compact" ? "comfortable" : "compact" }),
+      p: () => setPrefs({ preview: !previewOpen }),
+      n: twin.next,
+      o: () => window.open("/display", "_blank", "noopener"),
+      "?": () => setHelp(true),
+    },
+    { enabled: prefs.keys && snapshot !== null, inDialog: panel.feedId !== null ? ["j", "k"] : [] },
+  );
+
+  const lastAt = snapshot?.collectors?.lastAt;
+  const link = (
+    <ConnectionStatus
+      state={down ? "down" : status === "live" ? "live" : "connecting"}
+      detail={down && snapshot ? "Showing the last readings" : demo ? "Demo" : lastAt ? `Checked ${ago(Math.max(0, now - lastAt))}` : undefined}
+    />
+  );
+  const shell = { active: "dashboard" as const, title: device?.hdr, wire: device?.th, status: link, wide: true };
+
+  if (!snapshot) {
+    return (
+      <AppShell {...shell} heading={<span className="sr-only">Dashboard</span>}>
+        {error ? (
+          <Card>
+            <EmptyState icon="unlink" title="The server did not answer" action={<Button icon="refresh" onClick={() => void refresh()}>Try again</Button>}>
+              {error} Check that the usage monitor is running. This page keeps trying by itself.
+            </EmptyState>
+          </Card>
+        ) : (
+          <Loading />
+        )}
+      </AppShell>
+    );
+  }
+
+  const downNotice = down && error && <DownNotice error={error} readAt={snapshot.now} now={now} everyMs={snapshot.pollIntervalMs} onRetry={refresh} />;
+  if (list.length === 0) {
+    return (
+      <AppShell {...shell}>
+        {downNotice}
+        <FirstRun collectors={snapshot.collectors} refresh={refresh} />
+      </AppShell>
+    );
+  }
+
+  const headline = summary(feeds, now);
+  const resets = upcomingResets(feeds, now);
+  const [next] = resets;
+  const { running } = checks;
+  const checking = running.size === 1 ? [...running][0] : running.size > 1 ? "all" : null;
+  const broken = demo ? [] : problemsFirst(snapshot.collectors?.providers ?? []).filter((p) => needsAttention(p, now));
+  const providers = !demo && <ProvidersPanel collectors={snapshot.collectors} checks={checks} now={now} onOpen={panel.open} />;
+  const preview = (
+    <DevicePreview
+      payload={device}
+      status={status}
+      sweepKey={live.sweepKey}
+      pollPulse={live.pollPulse}
+      twin={twin}
+      screens={screens}
+      open={previewOpen}
+      onToggle={() => setPrefs({ preview: !previewOpen })}
+    />
+  );
 
   return (
-    <DisplayThemeProvider root wire={device?.th}>
-    <div
-      className="min-h-screen w-full px-4 py-8"
-      style={{ background: phosphor.bg, color: phosphor.text, fontFamily: "var(--font-share)" }}
-    >
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-        <SiteNav title={title} active="dashboard" />
+    <AppShell {...shell}>
+      {downNotice}
+      {demo && <DemoNotice refresh={refresh} />}
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] tracking-[0.14em]">
-          <span style={{ color: status === "live" ? phosphor.glow : status === "error" ? phosphor.crit : phosphor.warn }}>
-            {status === "live" ? "LINK UP" : status === "error" ? "LINK DOWN" : "SYNCING"}
-          </span>
-          {status === "live" && snapshot?.collectors?.lastAt && (
-            <span style={{ color: phosphor.dim }}>PROVIDERS CHECKED {Math.max(0, Math.floor(((now || snapshot.now) - snapshot.collectors.lastAt) / 60000))}m AGO</span>
-          )}
-          {snapshot && (
-            <span style={{ color: snapshot.alerts > 0 ? phosphor.warn : phosphor.dim }}>
-              {snapshot.alerts > 0 ? `${snapshot.alerts} ALERT${snapshot.alerts === 1 ? "" : "S"}` : "NOMINAL"}
-            </span>
-          )}
-          {snapshot?.demo && (
-            <span style={{ color: phosphor.warn }}>DEMO MODE — FAKE NUMBERS</span>
-          )}
-        </div>
-
-        {error && (
-          <p
-            role="alert"
-            aria-live="polite"
-            className="rounded-sm px-3 py-2 text-[12px]"
-            style={{ ...panelStyle(phosphor), color: phosphor.crit, borderColor: `${phosphor.crit}55` }}
-          >
-            {error}
-          </p>
-        )}
-
-        <main className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
-          <DeviceBezel
-            payload={device}
-            status={status}
-            sweepKey={sweepKey}
-            pollPulse={pollPulse}
-            screenIndex={screenIndex}
-            autoCycle={autoCycle}
-            onBoot={bootPress}
-            onBootLong={bootLongPress}
-          />
-
-          <div className="flex flex-col gap-4">
-            <section className="rounded-sm p-4" style={panelStyle(phosphor)}>
-              <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
-                FEEDS
-              </h2>
-              <div className="mt-2 flex flex-col gap-2">
-                {feeds.map((feed) => (
-                  <FeedStatusRow key={feed.id} feed={feed} now={now || snapshot?.now || 0} />
-                ))}
-                {feeds.length === 0 && (
-                  <p className="text-[11px]" style={{ color: phosphor.dim }}>
-                    Nothing enabled. Turn feeds on and add credentials in{" "}
-                    <Link href="/config" style={{ color: phosphor.accent }}>
-                      Settings
-                    </Link>
-                    .
-                  </p>
-                )}
-              </div>
-            </section>
-
-            <CollectorsPanel
-              collectors={snapshot?.collectors ?? null}
-              busy={busy}
-              note={collectNote}
-              onRefresh={() => void runCollectors()}
-            />
+      <div className="flex max-w-5xl items-start gap-3 sm:gap-4">
+        <StatusIcon state={LEVEL_STATUS[headline.level]} label={LEVEL_WORD[headline.level]} size={38} className="mt-0.5 size-8 shrink-0 sm:size-[2.4rem]" />
+        <div className="min-w-0">
+          <h1 className="font-heading text-[1.65rem] leading-[1.18] font-semibold text-balance text-text sm:text-4xl sm:leading-[1.15] [@media(max-height:30rem)]:text-2xl">{headline.sentence}</h1>
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-base text-dim">
+            {next && <p>Next to reset: {next.label}, {next.name}, in {countdown(next.at - now)}.</p>}
+            {/* Beside the feeds the notice itself is in view. */}
+            {!beside && broken.length > 0 && (
+              <PanelLink href={HEALTH_HREF} onOpen={panel.open} className="hit-40 inline-flex items-center gap-1.5 rounded-sm text-text underline decoration-edge underline-offset-4">
+                <Icon name="warn" size={18} className="text-warn" />
+                {broken.length === 1 ? `${broken[0].label} needs fixing` : `${broken.length} providers need fixing`}
+              </PanelLink>
+            )}
           </div>
-        </main>
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-x-6">
+        <Answers list={list} resets={resets} now={now} onOpen={panel.open} className="self-start" />
+        {(beside || broken.length > 0) && (
+          <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+            {!demo && <HealthNotice collectors={snapshot.collectors} now={now} onCheck={checks.checkOne} checking={checking} moreHref={HEALTH_HREF} />}
+            {beside && providers}
+            {beside && preview}
+          </div>
+        )}
+        <FeedsSection list={list} now={now} demo={demo} prefs={prefs} onPrefs={setPrefs} onOpen={panel.open} />
+        {!beside && providers}
+        {!beside && preview}
+      </div>
+
+      <Button variant="quiet" size="sm" className="hidden self-start md:inline-flex" onClick={() => setHelp(true)}>
+        Keyboard shortcuts <kbd className="t-num rounded-[4px] border border-edge px-1.5">?</kbd>
+      </Button>
+
+      <FeedDetail feedId={panel.feedId} list={shown} collectors={snapshot.collectors} checks={checks} now={now} demo={demo} onStep={step} onClose={panel.close} />
+      <Dialog open={panel.health && panel.feedId === null} onClose={panel.close} title="Providers" description="Where your numbers come from, problems first." size="lg">
+        <HealthList collectors={snapshot.collectors} now={now} onCheck={checks.checkOne} checking={checking} error={checks.error} />
+      </Dialog>
+      <HelpSheet open={help} onClose={() => setHelp(false)} enabled={prefs.keys} onEnabled={(keys) => setPrefs({ keys })} />
+    </AppShell>
+  );
+}
+
+function Loading() {
+  return (
+    <div aria-busy="true" aria-label="Loading the dashboard" className="flex flex-col gap-6">
+      <Skeleton className="h-10 w-2/3" />
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]">
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-80 w-full" />
       </div>
     </div>
-    </DisplayThemeProvider>
   );
 }

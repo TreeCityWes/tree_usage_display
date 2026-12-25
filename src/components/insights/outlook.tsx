@@ -171,7 +171,8 @@ const STATE_WORD: Record<OutlookState, string> = {
   unknown: "Unknown",
 };
 
-function pill(binding: WindowOutlook | null, level: OutlookLevel): { state: StatusState; word: string } {
+/** The state of a feed in one or two words, with its shape. */
+export function pill(binding: WindowOutlook | null, level: OutlookLevel): { state: StatusState; word: string } {
   if (!binding) return { state: "off", word: "Waiting" };
   if (binding.state === "too-early" && level !== "ok") return { state: LEVEL_STATUS[level], word: "High early" };
   if (binding.state === "unknown" || binding.state === "too-early") return { state: "stale", word: STATE_WORD[binding.state] };

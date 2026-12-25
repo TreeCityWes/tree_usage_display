@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { ageFeeds, ago, arrange, countdown, demoFeeds, entries, firstToRunOut, freshness, grouped, mainWindow, nextAnswer, tabTitle, windowText } from "@/components/dashboard/glance";
+import { DEFAULT_PREFS, parsePrefs } from "@/components/dashboard/prefs";
+import { toDevicePayload } from "@/lib/quotas";
+import { createDefaultStore } from "@/lib/seed";
+import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const NOW = Date.parse("2026-12-09T15:00:00Z");
+
+function win(key: WindowKey, code: string, pct: number, leftMs: number, more: Partial<WindowSnapshot> = {}): WindowSnapshot {
+  return { key, code, pct, used: pct, limit: 100, remaining: 100 - pct, resetAt: NOW + leftMs, metered: true, level: pct >= 90 ? "crit" : pct >= 70 ? "warn" : "ok", ...more };
+}
+function feed(id: string, windows: WindowSnapshot[], more: Partial<FeedSnapshot> = {}): FeedSnapshot {
+  const at = (key: WindowKey) => windows.find((w) => w.key === key) ?? { ...win(key, "H", 0, 0), metered: false };
+  const worst = Math.max(0, ...windows.filter((w) => !w.idle).map((w) => w.pct));
+  return {
+    id, label: id, short: id, unit: "%", color: "#ffffff", worstPct: worst, level: worst >= 90 ? "crit" : worst >= 70 ? "warn" : "ok", ghost: false, group: "sub",
+    configured: true, enabled: true, stale: false, checkedAt: NOW - MIN, source: "codex", windows: { hour: at("hour"), day: at("day"), week: at("week") }, ...more,
+  };
+}
+
+/** Half a week gone in each: `calm` lasts, `soon` and `sooner` run out, `out` is out. */
+const half = 3.5 * DAY;
+const calm = feed("calm", [win("week", "W", 30, half)]);
+const soon = feed("soon", [win("week", "W", 60, half, { fullAt: NOW + 20 * HOUR })]);
+const sooner = feed("sooner", [win("hour", "5H", 40, 2 * HOUR, { fullAt: NOW + HOUR })]);
+const out = feed("out", [win("week", "W", 100, DAY)]);
+const old = feed("old", [win("week", "W", 99, half)], { stale: true, checkedAt: NOW - DAY });
+const dim = feed("dim", [win("week", "W", 100, half)], { ghost: true });
+const ids = (list: { feed: FeedSnapshot }[]) => list.map((e) => e.feed.id);
+
+describe("dashboard words", () => {
+  it("counts down without rounding up", () => {
+    const plain = (ms: number) => countdown(ms).replaceAll(" ", " ");
+    expect([30_000, 12.9 * MIN, HOUR, 133 * MIN, 24 * HOUR, 97.9 * HOUR].map(plain)).toEqual(["under 1 min", "12 min", "1 h", "2 h 13 min", "1 d", "4 d 1 h"]);
+    expect(countdown(133 * MIN)).not.toContain(" ");
+  });
+
+  it("says how old a reading is and who sent it", () => {
+    expect([10_000, 3 * MIN, 5 * HOUR, 3 * DAY].map(ago)).toEqual(["just now", "3 min ago", "5 h ago", "3 d ago"]);
+    expect(freshness(calm, NOW)).toBe("Checked 1 min ago");
+    expect(freshness({ ...calm, from: "Miner" }, NOW)).toBe("Sent by Miner 1 min ago");
+    expect(freshness(old, NOW)).toBe("Last reading 24 h ago");
+    expect(freshness({ ...calm, checkedAt: undefined }, NOW)).toBe("No reading yet");
+    expect(freshness({ ...calm, source: undefined, checkedAt: undefined }, NOW)).toBe("Manual feed");
+  });
+
+  it("keeps the honest-dollar rule of the device", () => {
+    const balance = win("week", "BAL", 12, 0, { used: 1.2, remaining: 8.8 });
+    expect(windowText(calm, balance)).toBe("$8.80 left");
+    expect(windowText({ ...calm, unit: "usd" }, win("day", "D", 40, 0, { used: 140 }))).toBe("$140 spent");
+    expect(windowText(calm, win("day", "D", 40.4, 0))).toBe("40%");
+  });
+});
+
+describe("dashboard order", () => {
+  const list = entries([dim, calm, old, soon, sooner, out], NOW);
+
+  it("keeps the user's order but puts dimmed feeds last", () => {
+    expect(ids(arrange(list, "order", NOW))).toEqual(["calm", "old", "soon", "sooner", "out", "dim"]);
+  });
+  it("sorts by urgency: out, then the soonest to run out, unknown after the calm ones", () => {
+    expect(ids(arrange(list, "urgent", NOW))).toEqual(["out", "sooner", "soon", "calm", "old", "dim"]);
+  });
+  it("sorts by the soonest reset, feeds without one last", () => {
+    const none = feed("none", [win("week", "BAL", 10, 0)]);
+    expect(ids(arrange(entries([none, calm, out, sooner], NOW), "reset", NOW))).toEqual(["sooner", "out", "calm", "none"]);
+  });
+  it("only separates plans from paid feeds when there are both", () => {
+    const api = entries([{ ...calm, id: "api", group: "api" }], NOW);
+    expect(grouped(list, true)).toHaveLength(1);
+    expect(grouped([...api, ...list], true).map((g) => g.title)).toEqual(["Plans", "Paid by use"]);
+    expect(grouped([...api, ...list], false)).toHaveLength(1);
+  });
+  it("lists limits shortest first whatever slot they ride in", () => {
+    const [entry] = entries([feed("x", [win("hour", "M", 10, 9 * DAY), win("day", "D", 10, HOUR), win("week", "W", 10, DAY)])], NOW);
+    expect(entry.outlook.windows.map((w) => w.code)).toEqual(["D", "W", "M"]);
+  });
+});
+
+describe("dashboard answers", () => {
+  it("names the next feed to run out before one that is out already", () => {
+    expect(firstToRunOut(entries([out, soon, sooner], NOW))).toMatchObject({ state: "runs-out", entry: { feed: { id: "sooner" } } });
+    expect(firstToRunOut(entries([calm, out], NOW))).toMatchObject({ state: "used-up", entry: { feed: { id: "out" } } });
+    expect(firstToRunOut(entries([calm, dim, old], NOW))).toBeNull();
+  });
+  it("suggests a plan with room, else the one that is back first", () => {
+    expect(nextAnswer(entries([out, calm], NOW), NOW)).toMatchObject({ feedId: "calm", value: "70% left", tone: "ok" });
+    const later = feed("later", [win("week", "W", 100, 2 * DAY)]);
+    expect(nextAnswer(entries([later, out], NOW), NOW)).toMatchObject({ feedId: "out", value: `back in ${countdown(DAY)}` });
+    expect(nextAnswer(entries([old], NOW), NOW).feedId).toBeNull();
+  });
+  it("picks the fullest running window as the feed's number", () => {
+    expect(mainWindow(feed("x", [win("hour", "5H", 0, 0, { idle: true }), win("week", "W", 5, DAY)]))?.code).toBe("W");
+    expect(mainWindow(feed("x", []))).toBeNull();
+  });
+  it("puts the most urgent percent in the tab", () => {
+    expect(tabTitle(entries([calm, old, dim, soon], NOW), NOW, "live")).toBe("60% soon");
+    expect(tabTitle(entries([calm], NOW), NOW, "demo")).toBe("Demo: 30% calm");
+    expect(tabTitle(entries([old], NOW), NOW, "live")).toBe("No fresh readings");
+    expect(tabTitle(entries([calm], NOW), NOW, "down")).toBe("No connection");
+  });
+});
+
+describe("dashboard without a server, and in demo mode", () => {
+  it("marks readings held too long as stale, but never a manual feed", () => {
+    const manual = { ...calm, id: "manual", source: undefined };
+    expect(ageFeeds([calm, manual], NOW + 5 * MIN).map((f) => f.stale)).toEqual([false, false]);
+    expect(ageFeeds([calm, manual], NOW + 10 * MIN).map((f) => f.stale)).toEqual([true, false]);
+  });
+  it.each(["showreel", "full"] as const)("shows the %s demo's own numbers", (demoMode) => {
+    const store = { ...createDefaultStore(NOW), demo: true, demoMode, demoOrigin: NOW };
+    const device = toDevicePayload(store, NOW);
+    const feeds = demoFeeds(device, [], NOW);
+    expect(feeds.map((f) => Math.round(f.worstPct))).toEqual(device.f.map((f) => f.p));
+    for (const [i, f] of feeds.entries()) {
+      expect(Object.values(f.windows).filter((w) => w.metered).map((w) => w.code).sort()).toEqual(device.f[i].w.map((w) => w.k).sort());
+    }
+  });
+});
+
+describe("dashboard preferences", () => {
+  it("falls back member by member", () => {
+    expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs("{oops")).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs("[1]")).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs('{"sort":"urgent","density":"huge","preview":false,"keys":"no"}')).toEqual({ ...DEFAULT_PREFS, sort: "urgent", preview: false });
+  });
+});

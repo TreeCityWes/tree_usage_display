@@ -1,0 +1,180 @@
+"use client";
+
+import { useUiTheme } from "@/components/display-theme";
+import { FeedName, pill } from "@/components/insights/outlook";
+import { Card, Icon, Meter, Sparkline, StatusPill } from "@/components/ui";
+import type { WindowOutlook } from "@/lib/insights";
+import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { countdown, freshness, mainWindow, windowText, type Entry } from "./glance";
+import { PanelLink } from "./panel-link";
+import { feedHref } from "./use-panel";
+
+type FeedProps = { entry: Entry; now: number; demo: boolean; onOpen: (href: string) => void };
+
+const LEVEL_INK = { ok: "text-text", warn: "text-warn", crit: "text-crit" };
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** When the window starts over, or why there is no such time. */
+function resetText(w: WindowOutlook, now: number): string {
+  if (w.state === "idle") return "starts with your next use";
+  if (w.code === "BAL") return "never resets";
+  if (w.resetAt === null) return "reset not known";
+  return w.resetAt <= now ? "resetting" : `resets in ${countdown(w.resetAt - now)}`;
+}
+
+function WindowMeter({ feed, window, outlook, now, size }: { feed: FeedSnapshot; window: WindowSnapshot; outlook: WindowOutlook; now: number; size: "sm" | "md" }) {
+  return (
+    <Meter
+      size={size}
+      label={`${feed.label}, ${outlook.name}`}
+      value={window.pct}
+      valueText={window.idle ? "Not running" : `${Math.round(window.pct)} percent used, ${resetText(outlook, now)}${feed.stale ? ", old reading" : ""}`}
+      warnAt={feed.warnAt}
+      critAt={feed.critAt}
+      muted={feed.stale || feed.ghost || window.idle}
+      marker={outlook.elapsed === null ? undefined : outlook.elapsed * 100}
+    />
+  );
+}
+
+/** Name, state and the link that covers the whole card. */
+function Title({ entry: { feed }, onOpen, className }: Omit<FeedProps, "now" | "demo"> & { className?: string }) {
+  return (
+    <h3 className={cn("min-w-0 font-heading font-semibold", className)}>
+      <PanelLink href={feedHref(feed.id)} onOpen={onOpen} data-feed-link className="flex max-w-full rounded-sm after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus">
+        <FeedName color={feed.color} className="max-w-full">{feed.label}</FeedName>
+      </PanelLink>
+    </h3>
+  );
+}
+
+/** The feed's state in a word, with its shape. */
+export function FeedState({ entry: { feed, outlook } }: { entry: Entry }) {
+  if (feed.ghost) return <StatusPill state="off">Dimmed</StatusPill>;
+  if (feed.stale && outlook.binding) return <StatusPill state="stale">Old reading</StatusPill>;
+  const { state, word } = pill(outlook.binding, outlook.level);
+  return <StatusPill state={state}>{word}</StatusPill>;
+}
+
+export function FeedCard({ entry, now, demo, onOpen, lone }: FeedProps & { lone?: boolean }) {
+  const { ink } = useUiTheme();
+  const { feed, outlook } = entry;
+  const main = mainWindow(feed);
+  const quiet = feed.stale || feed.ghost || main?.idle;
+  const spark = main?.spark ?? [];
+  const drawn = spark.filter((v) => v !== null).length > 1;
+  return (
+    <Card as="li" className="@container relative flex flex-col transition-colors hover:border-edge">
+      <div className="flex items-start justify-between gap-3">
+        <Title entry={entry} onOpen={onOpen} className="text-lg leading-6" />
+        <FeedState entry={entry} />
+      </div>
+
+      {main === null ? (
+        <p className="mt-3 flex items-center gap-2 text-sm text-dim">
+          <Icon name="refresh" size={18} />
+          Waiting for the first reading.
+        </p>
+      ) : (
+        <div className={cn("mt-2", lone && "@2xl:grid @2xl:grid-cols-[2fr_3fr] @2xl:gap-x-10")}>
+          <div className="flex items-end gap-5">
+            <div className="shrink-0">
+              <p className={cn("t-num leading-none", lone ? "text-7xl" : "text-5xl", quiet ? "text-dim" : LEVEL_INK[main.level])}>
+                {main.idle ? "0" : Math.round(main.pct)}
+                <span className="text-[0.55em]">%</span>
+              </p>
+              <p className="mt-1 text-[0.8125rem] text-dim">of the {outlook.windows.find((w) => w.key === main.key)?.name} used</p>
+            </div>
+            {drawn && (
+              <div className="min-w-0 flex-1 pb-5">
+                <Sparkline values={spark} max={Math.max(100, ...spark.map((v) => v ?? 0))} height={lone ? 64 : 44} color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} label={`${feed.label}, last 24 hours, highest ${Math.round(Math.max(...spark.map((v) => v ?? 0)))}%`} />
+              </div>
+            )}
+          </div>
+          <ul className="mt-3 flex flex-col gap-2.5">
+            {outlook.windows.map((w) => {
+              const window = feed.windows[w.key];
+              return (
+                <li key={w.key}>
+                  <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[0.8125rem]">
+                    <span className="text-text">
+                      {capital(w.name)}
+                      {/* A single percent is the big number already. */}
+                      {(outlook.windows.length > 1 || feed.unit === "usd" || w.code === "BAL") && <span className="t-num ml-2 text-dim">{window.idle ? "idle" : windowText(feed, window)}</span>}
+                    </span>
+                    <span className="t-num text-dim">{resetText(w, now)}</span>
+                  </div>
+                  <WindowMeter feed={feed} window={window} outlook={w} now={now} size="sm" />
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {main !== null && <p className="mt-3 text-sm text-pretty text-text">{outlook.sentence}</p>}
+      <div className="mt-auto pt-2">
+        <p className={cn("flex items-center gap-1.5 text-[0.8125rem]", feed.stale ? "text-warn" : "text-dim")}>
+          {feed.stale && <Icon name="stale" size={14} />}
+          {demo ? "Made-up numbers" : freshness(feed, now)}
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+/** One line per feed, its limits in columns so they compare down the list. */
+export function FeedRow({ entry, now, onOpen, columns }: Omit<FeedProps, "demo"> & { columns: WindowKey[] }) {
+  const { ink } = useUiTheme();
+  const { feed, outlook } = entry;
+  const main = mainWindow(feed);
+  const quiet = feed.stale || feed.ghost || main?.idle;
+  const spark = main?.spark ?? [];
+  return (
+    <li className="relative grid items-center gap-x-5 gap-y-2 px-4 py-3 transition-colors first:rounded-t-md last:rounded-b-md hover:bg-hover @2xl:grid-cols-[minmax(0,11rem)_4rem_minmax(0,1fr)] @4xl:grid-cols-[minmax(0,13rem)_4.5rem_minmax(0,1fr)_7rem]">
+      <div className="flex min-w-0 items-center justify-between gap-x-3 gap-y-1 @2xl:flex-col @2xl:items-start">
+        <Title entry={entry} onOpen={onOpen} className="max-w-full text-base leading-5" />
+        <div className="flex items-center gap-3">
+          <FeedState entry={entry} />
+          <span className={cn("t-num text-2xl leading-none @2xl:hidden", quiet ? "text-dim" : LEVEL_INK[main?.level ?? "ok"])}>{main ? `${Math.round(main.pct)}%` : "–"}</span>
+        </div>
+      </div>
+      <p className={cn("t-num hidden text-right text-3xl leading-none @2xl:block", quiet ? "text-dim" : LEVEL_INK[main?.level ?? "ok"])}>{main ? `${Math.round(main.pct)}%` : "–"}</p>
+      {main === null ? (
+        <p className="text-sm text-dim">Waiting for the first reading.</p>
+      ) : (
+        <ul className="grid gap-x-5" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
+          {outlook.windows.map((w) => {
+            const window = feed.windows[w.key];
+            return (
+              <li key={w.key} style={{ gridColumn: columns.indexOf(w.key) + 1 }}>
+                <div className="t-num mb-1 flex justify-between gap-2 text-[0.8125rem] whitespace-nowrap">
+                  <span className="text-text">
+                    {w.code === "BAL" ? "Balance" : w.code} <span className="text-dim">{window.idle ? "idle" : windowText(feed, window)}</span>
+                  </span>
+                  {w.resetAt !== null && w.resetAt > now && (
+                    <span className="hidden truncate text-dim @xl:inline">
+                      <span className="sr-only">resets in </span>
+                      {countdown(w.resetAt - now)}
+                    </span>
+                  )}
+                </div>
+                <WindowMeter feed={feed} window={window} outlook={w} now={now} size="sm" />
+                {w.resetAt !== null && w.resetAt > now && (
+                  <p className="t-num text-[0.8125rem] whitespace-nowrap text-dim @xl:hidden">
+                    <span className="sr-only">resets in </span>
+                    {countdown(w.resetAt - now)}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="hidden @4xl:block">
+        {spark.filter((v) => v !== null).length > 1 && <Sparkline values={spark} max={100} height={30} color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} />}
+      </div>
+    </li>
+  );
+}
