@@ -168,6 +168,14 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("transit", "paper", "Paper Map", "F8F7F2 E9ECE8 C6CCCA 5C686D 14181C 0A58B0 00803A B85400 CF1026"),
   colorway("transit", "night", "Night Map", "0B1018 161E2A 324052 8FA0B4 F2F5F8 4DB4FF 57D68C FFB01F FF5A5A"),
   colorway("transit", "platform", "Platform Yellow", "FFD21A F4C300 B98F00 574400 16130A 0A35B0 0A6638 9C3D00 B3001B"),
+  colorway("almanac", "paper", "Ink on Paper", "F3EEE2 E9E2D2 BDB39E 6B6355 1D1A16 2F5D46 2B4A7A 935600 B3261E"),
+  colorway("almanac", "night", "Night Press", "12110F 1B1A17 45413A A39A8A F2EAD9 9CCFA8 E0C48A F0B54A FF7A66"),
+  colorway("almanac", "salmon", "Salmon Sheet", "F6DCC8 EFCFB8 C9A58E 735546 2A1712 1F5A52 7A2E4D 8F4E00 A8152B"),
+  colorway("arcade", "cabinet", "Cabinet", "07060F 14112B 3A2F74 8F86C9 F4F1FF 4CF07A FF6AD5 FFA726 FF3B5C"),
+  colorway("arcade", "handheld", "Handheld", "C6D09A B8C488 8B9C60 4C5E32 17240F 2F6B2A 2C5A66 7A4A00 9C1B12"),
+  colorway("arcade", "home", "Home Computer", "29286F 35349A 5C5BC4 B4B4F0 FFFFFF 8CF5A0 7FE3FF FFC24A FF9A9A"),
+  colorway("numerals", "blackout", "Blackout", "000000 0E0E10 2E2E34 9A9AA3 FFFFFF 5FE0A6 8AB8FF FFB000 FF5A4A"),
+  colorway("numerals", "daylight", "Daylight", "FAFAF7 ECECE6 C4C4BC 5E5E58 0B0B0B 0E7A4B 1D4ED8 9A5200 C81E1E"),
 ];
 
 /** The classic presets (the settings page's first row, and what the preset tests sweep). */

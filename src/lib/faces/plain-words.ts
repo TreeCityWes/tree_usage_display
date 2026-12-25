@@ -1,0 +1,134 @@
+/**
+ * A feed's reading in plain words, and how urgent it is. Pure functions shared
+ * by the Almanac, Arcade and Numerals faces, checked by tests/face-plain-words.test.ts.
+ */
+
+import { dialWindow, feedState, hasReset, isIdle } from "@/lib/tile-layout";
+import type { DeviceFeed, DeviceWindow } from "@/lib/types";
+
+export type Severity = "ok" | "warn" | "crit" | "full";
+
+/** Joins a figure to its unit so a line never breaks between them. */
+const joined = (text: string) => text.replace(/ /g, "\u00a0");
+
+/** The window a feed leads with: its fullest live one, else its first (idle), else none (waiting). */
+export function headlineWindow(feed: DeviceFeed): DeviceWindow | undefined {
+  return dialWindow(feed) ?? feed.w[0];
+}
+
+/** Every window but the headline one, in the feed's own order. */
+export function otherWindows(feed: DeviceFeed): DeviceWindow[] {
+  const head = headlineWindow(feed);
+  return feed.w.filter((w) => w !== head);
+}
+
+/** The value is no longer live: the link is lost, the collector went quiet, or the feed is only tracked. */
+export function isMuted(feed: DeviceFeed, offline: boolean): boolean {
+  return offline || feedState(feed) !== null;
+}
+
+/** The whole percent a screen prints: never negative, never NaN. */
+export function wholePct(p: number): number {
+  return Number.isFinite(p) ? Math.max(0, Math.round(p)) : 0;
+}
+
+/** A window's level, with "full" once the limit itself is reached. */
+export function severity(w: DeviceWindow): Severity {
+  if (isIdle(w)) return "ok";
+  return wholePct(w.p) >= 100 ? "full" : w.lv;
+}
+
+/** Severity in words, so it never rests on colour alone. Empty when nothing needs saying. */
+export const SEVERITY_WORDS: Record<Severity, string> = {
+  ok: "",
+  warn: "Getting close",
+  crit: "Nearly out",
+  full: "Used up",
+};
+
+/** Minutes as `25 min`, `3 h 20 min` or `4 d 1 h`; `brief` keeps one unit (`3 h`, `4 d`). */
+export function plainDuration(minutes: number, brief = false): string {
+  const m = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
+  if (m < 1) return "under a minute";
+  if (brief) {
+    if (m < 120) return `${m} min`;
+    return m < 36 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
+  }
+  if (m < 60) return `${m} min`;
+  const pair = (big: number, bigUnit: string, small: number, smallUnit: string) =>
+    small ? `${big} ${bigUnit} ${small} ${smallUnit}` : `${big} ${bigUnit}`;
+  if (m < 1440) return pair(Math.floor(m / 60), "h", m % 60, "min");
+  return pair(Math.floor(m / 1440), "d", Math.floor((m % 1440) / 60), "h");
+}
+
+const WINDOW_NAMES: Record<string, string> = {
+  H: "Hour",
+  "5H": "5 hours",
+  D: "Day",
+  W: "Week",
+  M: "Month",
+  BAL: "Balance",
+};
+
+/** A window's label as a word: `Week`, `5 hours`, `Balance`. */
+export function windowName(k: string): string {
+  return WINDOW_NAMES[k] ?? k;
+}
+
+const USED: Record<string, string> = {
+  H: "used this hour",
+  "5H": "used of the 5-hour limit",
+  D: "used today",
+  W: "used this week",
+  M: "used this month",
+  BAL: "of the balance used",
+};
+
+const usedText = (k: string) => USED[k] ?? `used of the ${k} limit`;
+
+export type SentenceOptions = { offline?: boolean; brief?: boolean };
+
+/**
+ * The sentence that follows a printed percent, in plain words:
+ * `62%` … `used this week, resets in 3 h`. No trailing full stop.
+ */
+export function windowSentence(feed: DeviceFeed, w: DeviceWindow | undefined, { offline = false, brief = false }: SentenceOptions = {}): string {
+  const state = feedState(feed);
+  if (state === "waiting" || !w) return "Waiting for the first reading";
+  if (isIdle(w)) return brief ? "Nothing used yet" : "Nothing used yet, starts with your next request";
+  const used = usedText(w.k);
+  if (offline) return `${used} when the link dropped`;
+  if (state === "stale") return feed.age === undefined ? `${used} at the last reading` : `${used}, read ${joined(plainDuration(feed.age, true))}\u00a0ago`;
+  const parts = [used];
+  if (w.d) parts.push(`${w.d} ${w.k === "BAL" ? "left" : "spent"}`);
+  if (hasReset(w) && w.k !== "BAL") parts.push(`${severity(w) === "full" ? "back" : "resets"} in\u00a0${joined(plainDuration(w.r, brief))}`);
+  return parts.join(", ");
+}
+
+/** The burn-rate projection in words: `FULL ~3:40PM` reads `At this pace, full around 3:40 pm`. */
+export function etaSentence(eta: string | undefined): string {
+  if (!eta) return "";
+  const m = /^FULL ~(\d{1,2}:\d{2})\s*(AM|PM)$/i.exec(eta.trim());
+  return m ? `At this pace, full around ${m[1]}\u00a0${m[2].toLowerCase()}` : eta;
+}
+
+const LEVEL_RANK = { ok: 1, warn: 2, crit: 3 } as const;
+
+/** Sort key, most urgent highest: live by level, then projected to fill, then percent; idle, stale, tracked and waiting after them. */
+function urgency(feed: DeviceFeed): number {
+  const state = feedState(feed);
+  const p = Math.min(998, wholePct(feed.p)) / 1000;
+  if (state === "waiting") return 0;
+  if (state === "tracked") return 1 + p;
+  if (state === "stale") return 2 + p;
+  if (feed.w.every(isIdle)) return 3;
+  return 10 * LEVEL_RANK[feed.lv] + (feed.eta ? 2 : 0) + p;
+}
+
+/** The roster, most urgent first; equals keep the server's order. */
+export function byUrgency(feeds: readonly DeviceFeed[]): DeviceFeed[] {
+  return feeds
+    .map((feed, i) => ({ feed, i, u: urgency(feed) }))
+    .sort((a, b) => b.u - a.u || a.i - b.i)
+    .map((e) => e.feed);
+}

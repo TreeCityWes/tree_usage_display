@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Atkinson_Hyperlegible_Next, Oxanium, Share_Tech_Mono } from "next/font/google";
+import { Archivo, Atkinson_Hyperlegible_Next, Old_Standard_TT, Oxanium, Share_Tech_Mono } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast";
 import { UI_THEME_BOOT } from "@/lib/ui-theme";
 import "./globals.css";
@@ -24,6 +24,25 @@ const body = Atkinson_Hyperlegible_Next({
   subsets: ["latin"],
 });
 
+/*
+ * Fonts of single display faces. Not preloaded: a browser fetches the file only
+ * when that face is on screen, so the others pay nothing. The files sit in
+ * .next/static with the rest, which the phone bundle copies whole.
+ */
+const almanac = Old_Standard_TT({
+  variable: "--font-almanac",
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  preload: false,
+});
+const numerals = Archivo({
+  variable: "--font-numerals",
+  subsets: ["latin"],
+  axes: ["wdth"],
+  preload: false,
+});
+
 export const metadata: Metadata = {
   title: "TreeCity.Dev Usage Monitor",
   description:
@@ -41,7 +60,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${display.variable} ${lcd.variable} ${body.variable} h-full antialiased`}
+      className={`${display.variable} ${lcd.variable} ${body.variable} ${almanac.variable} ${numerals.variable} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: UI_THEME_BOOT }} />

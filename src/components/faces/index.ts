@@ -11,6 +11,9 @@ import { MeridianFace } from "@/components/faces/meridian";
 import { TesseraFace } from "@/components/faces/tessera";
 import { OrreryFace } from "@/components/faces/orrery";
 import { TransitFace } from "@/components/faces/transit";
+import { AlmanacFace } from "@/components/faces/almanac";
+import { ArcadeFace } from "@/components/faces/arcade";
+import { NumeralsFace } from "@/components/faces/numerals";
 import type { FaceProps } from "@/components/faces/types";
 
 /**
@@ -30,6 +33,9 @@ export const FACE_COMPONENTS: Partial<Record<string, ComponentType<FaceProps>>> 
   "tessera": TesseraFace,
   "orrery": OrreryFace,
   "transit": TransitFace,
+  "almanac": AlmanacFace,
+  "arcade": ArcadeFace,
+  "numerals": NumeralsFace,
 };
 
 export type { FaceProps } from "@/components/faces/types";
