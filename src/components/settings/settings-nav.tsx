@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { phosphor } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 export type SettingsNavItem<Key extends string> = { key: Key; label: string };
 
@@ -30,13 +30,11 @@ export function SettingsNav<Key extends string>({
   return (
     <nav
       aria-label="Settings sections"
-      className="sticky top-0 z-10 -mx-4 min-w-0 md:top-6 md:mx-0 md:self-start"
-      style={{ background: phosphor.bg }}
+      className="sticky top-0 z-10 -mx-4 min-w-0 bg-bg md:top-6 md:mx-0 md:self-start"
     >
       <ul
         ref={strip}
-        className="relative flex gap-1 overflow-x-auto border-b px-4 [scrollbar-width:none] md:flex-col md:overflow-visible md:border-b-0 md:px-0"
-        style={{ borderColor: phosphor.line }}
+        className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] md:flex-col md:overflow-visible md:border-b-0 md:px-0"
       >
         {items.map(({ key, label }) => {
           const on = key === active;
@@ -50,12 +48,10 @@ export function SettingsNav<Key extends string>({
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   onPick(key);
                 }}
-                className="flex h-11 items-center border-b-2 px-3 text-[14px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--ring)] md:h-10 md:rounded-r-sm md:border-b-0 md:border-l-2"
-                style={{
-                  borderColor: on ? phosphor.glow : "transparent",
-                  background: on ? phosphor.panel : "transparent",
-                  color: on ? phosphor.glow : phosphor.text,
-                }}
+                className={cn(
+                  "flex h-11 items-center border-b-2 px-3 text-sm font-medium transition-colors focus-visible:-outline-offset-2 md:h-10 md:rounded-r-sm md:border-b-0 md:border-l-2",
+                  on ? "border-primary bg-panel text-text" : "border-transparent text-dim hover:bg-hover hover:text-text",
+                )}
               >
                 {label}
               </a>
