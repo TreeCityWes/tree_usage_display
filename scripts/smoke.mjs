@@ -49,8 +49,9 @@ try {
   const health = await json("/api/health");
   check("GET /api/health -> 200 JSON", health.status === 200 && typeof health.data?.ok === "boolean", `got ${health.status}`);
 
-  const history = await json("/api/history?days=1");
-  check("GET /api/history -> 200 JSON", history.status === 200 && Array.isArray(history.data?.feeds), `got ${history.status}`);
+  const history = await json("/api/history?days=1", { headers: authHeaders });
+  if (TOKEN) check("GET /api/history -> 200 JSON", history.status === 200 && Array.isArray(history.data?.feeds), `got ${history.status}`);
+  else check("GET /api/history is closed without signing in", history.status === 401 || history.status === 403, `got ${history.status}`);
 
   for (const page of ["/", "/display", "/insights", "/guide", "/overlay"]) {
     const res = await fetch(BASE + page);
