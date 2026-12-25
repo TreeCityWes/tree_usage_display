@@ -1,5 +1,8 @@
 import { emptyWindows } from "@/lib/quotas";
 import { isValidFaceKey } from "@/lib/faces";
+import { parseProgramme } from "@/lib/programme";
+import { parseSavedThemes } from "@/lib/saved-themes";
+import { parseAlertPrefs, parseClock } from "@/lib/settings";
 import { FEED_COLORS, isValidThemeKey } from "@/lib/theme";
 import type { FeedConfig, Store } from "@/lib/types";
 
@@ -175,7 +178,35 @@ export function createDefaultStore(now = Date.now()): Store {
   };
 }
 
-export function migrateStore(store: Store, now = Date.now()): Store {
+/** The value when it passes its own validator, undefined when it does not. */
+function sound<T>(value: T | undefined, parse: (raw: unknown) => unknown): T | undefined {
+  if (value === undefined) return undefined;
+  try {
+    parse(value);
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Optional settings a hand edit (or a newer server) left in a shape this one
+ * cannot use are dropped, so a bad palette cannot fail every request.
+ */
+function dropUnsoundSettings(store: Store): Store {
+  const savedThemes = sound(store.savedThemes, parseSavedThemes);
+  const next = {
+    savedThemes,
+    programme: sound(store.programme, (raw) => parseProgramme(raw, savedThemes)),
+    clock: sound(store.clock, parseClock),
+    alertPrefs: sound(store.alertPrefs, parseAlertPrefs),
+  };
+  const keys = Object.keys(next) as (keyof typeof next)[];
+  return keys.every((key) => next[key] === store[key]) ? store : { ...store, ...next };
+}
+
+export function migrateStore(loaded: Store, now = Date.now()): Store {
+  const store = dropUnsoundSettings(loaded);
   const legacyDemo =
     store.feeds.length > 0 && store.feeds.every((feed) => LEGACY_DEMO_IDS.has(feed.id) && !feed.source);
   if (legacyDemo) {
@@ -213,7 +244,7 @@ export function migrateStore(store: Store, now = Date.now()): Store {
   // Theme backfill: undefined stays undefined in the type (resolveTheme defaults it),
   // but a stored empty string or bogus key normalizes to the default preset.
   const theme =
-    typeof store.theme === "string" && isValidThemeKey(store.theme) ? store.theme : undefined;
+    typeof store.theme === "string" && isValidThemeKey(store.theme, store.savedThemes) ? store.theme : undefined;
   const needsTheme = theme !== store.theme;
   // Same for the face: a key this server does not know falls back to classic.
   const face = typeof store.face === "string" && isValidFaceKey(store.face) ? store.face : undefined;

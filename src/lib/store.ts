@@ -6,7 +6,8 @@ import type { Store } from "@/lib/types";
 
 const DEFAULT_DATA_DIR = path.join(process.cwd(), "data");
 
-function dataDir(): string {
+/** Where every data file lives: STORE_DIR, or `data/` beside the app. */
+export function dataDir(): string {
   return process.env.STORE_DIR || DEFAULT_DATA_DIR;
 }
 

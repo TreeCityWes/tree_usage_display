@@ -84,7 +84,7 @@ describe("/api/config", () => {
     const body = (await (await GET(get())).json()) as ConfigResponse;
     expect(body.title).toBe(DEFAULT_TITLE);
     expect(body.feeds.map((feed) => feed.id)).toContain("claude");
-    expect(body.feeds[0]).not.toHaveProperty("color");
+    expect(body.feeds[0]).toHaveProperty("color", "#36ff9a");
     expect(body.secrets.ZAI_API_KEY).toEqual({ set: false, hint: "", source: "none" });
   });
 

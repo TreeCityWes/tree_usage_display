@@ -13,29 +13,28 @@ import { DEFAULT_FEEDS } from "@/lib/seed";
 import { SECRET_FIELDS, secretStatuses } from "@/lib/secrets";
 import { configuredSources } from "@/lib/collectors/configured";
 import { DEFAULT_FACE_KEY, FACE_KEYS, findFace, isValidFaceKey } from "@/lib/faces";
+import { FEEDS_MAX, LABEL_MAX, POLL_MAX_MS, POLL_MIN_MS, put, SHORT_MAX, TITLE_MAX, UNIT_MAX } from "@/lib/backup";
+import { activeLook, dropMissingThemes, parseProgramme } from "@/lib/programme";
+import { HEX_COLOR_RE, parseSavedThemes } from "@/lib/saved-themes";
+import { SettingError } from "@/lib/setting-error";
+import {
+  alertPrefs,
+  DEFAULT_ALERT_PREFS,
+  DEFAULT_CLOCK,
+  nonDefault,
+  parseAlertPrefs,
+  parseClock,
+} from "@/lib/settings";
 import { customFeedColor, isValidThemeKey, THEME_KEYS } from "@/lib/theme";
-import type { FeedConfig, FeedGroup, QuietHours, Store, WindowKey } from "@/lib/types";
+import type { AlertPrefs, ClockPrefs, FeedConfig, FeedGroup, QuietHours, Store, WindowKey } from "@/lib/types";
 import { clamp } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const TITLE_MAX = 14;
-/** Labels render in the web UI only, but an unbounded string still bloats the store. */
-const LABEL_MAX = 48;
-/** The device roster paints up to 18 characters of `short`. */
-const SHORT_MAX = 18;
-/** The device roster paints up to 8 characters of `unit`. */
-const UNIT_MAX = 8;
-/** The device pages through 4 feeds a screen; past 32 the roster is unusable anyway. */
-const FEEDS_MAX = 32;
-
-const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-
 function parseThemePatch(body: { theme?: unknown; customBg?: unknown; customGlow?: unknown }) {
   const theme = body.theme === undefined ? undefined : String(body.theme);
-  if (theme !== undefined && !isValidThemeKey(theme)) return "invalid" as const;
   const pick = (raw: unknown) =>
-    raw === undefined ? undefined : typeof raw === "string" && HEX_RE.test(raw.trim()) ? raw.trim().toLowerCase() : ("invalid" as const);
+    raw === undefined ? undefined : typeof raw === "string" && HEX_COLOR_RE.test(raw.trim()) ? raw.trim().toLowerCase() : ("invalid" as const);
   const customBg = pick(body.customBg);
   const customGlow = pick(body.customGlow);
   if (customBg === "invalid" || customGlow === "invalid") return "invalid" as const;
@@ -52,7 +51,29 @@ type FeedPatch = {
   limits?: unknown;
   warnAt?: unknown;
   critAt?: unknown;
+  color?: unknown;
 };
+
+/** The feeds in the order `raw` lists their ids; throws SettingError unless it lists each exactly once. */
+function orderFeeds(feeds: FeedConfig[], raw: unknown): FeedConfig[] {
+  const byId = new Map(feeds.map((feed) => [feed.id, feed]));
+  const ordered = Array.isArray(raw) ? raw.flatMap((id) => byId.get(id) ?? []) : [];
+  if (!Array.isArray(raw) || raw.length !== feeds.length || new Set(ordered).size !== feeds.length) {
+    throw new SettingError(
+      "order must list every feed id exactly once. The feeds may have changed; reload and try again.",
+    );
+  }
+  return ordered;
+}
+
+/** Built-in feeds in their shipped order, then the user's own in the order they are in. */
+function defaultOrder(feeds: FeedConfig[]): FeedConfig[] {
+  const rank = (feed: FeedConfig) => {
+    const i = DEFAULT_FEEDS.findIndex((item) => item.source === feed.source);
+    return i < 0 ? DEFAULT_FEEDS.length : i;
+  };
+  return feeds.slice().sort((a, b) => rank(a) - rank(b));
+}
 
 function parseGroup(raw: unknown): FeedGroup | null {
   return raw === "api" || raw === "sub" ? raw : null;
@@ -65,6 +86,7 @@ function publicFeed(feed: FeedConfig) {
     label: feed.label,
     short: feed.short,
     unit: feed.unit,
+    color: feed.color,
     limits: feed.limits,
     ghost: feed.ghost ?? false,
     group: feed.group ?? "sub",
@@ -120,6 +142,14 @@ async function configPayload(store: Store) {
     themeKeys: THEME_KEYS,
     face: findFace(store.face).key,
     faceKeys: FACE_KEYS,
+    savedThemes: store.savedThemes ?? [],
+    programme: store.programme ?? { mode: "off" },
+    // What the screens show right now, by the server's clock (a browser may be in another time zone).
+    look: activeLook(store, Date.now()),
+    clock: { ...DEFAULT_CLOCK, ...store.clock },
+    alertPrefs: alertPrefs(store),
+    order: store.feeds.map((feed) => feed.id),
+    customOrder: store.customOrder === true,
     feeds: store.feeds.map(publicFeed),
     secretFields: SECRET_FIELDS,
     secrets: await secretStatuses(),
@@ -155,6 +185,11 @@ export async function PATCH(request: Request) {
     customBg?: unknown;
     customGlow?: unknown;
     face?: unknown;
+    savedThemes?: unknown;
+    programme?: unknown;
+    clock?: unknown;
+    alertPrefs?: unknown;
+    order?: unknown;
   } | null;
 
   if (!body) return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
@@ -168,7 +203,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         error:
-          "theme must be a preset key or \"custom\"; customBg/customGlow must be #rrggbb hex.",
+          "customBg and customGlow must be #rrggbb hex.",
       },
       { status: 400 },
     );
@@ -242,9 +277,17 @@ export async function PATCH(request: Request) {
       if (body.apiOnScreens === true) delete next.apiOnScreens;
       else if (body.apiOnScreens === false) next.apiOnScreens = false;
       if (typeof body.pollIntervalMs === "number" && Number.isFinite(body.pollIntervalMs)) {
-        next.pollIntervalMs = Math.round(clamp(body.pollIntervalMs, 5000, 10000));
+        next.pollIntervalMs = Math.round(clamp(body.pollIntervalMs, POLL_MIN_MS, POLL_MAX_MS));
       }
 
+      // Saved themes first: `theme` and `programme` may name one from this same request.
+      if (body.savedThemes !== undefined) {
+        const savedThemes = parseSavedThemes(body.savedThemes);
+        put(next, "savedThemes", savedThemes.length ? savedThemes : undefined);
+      }
+      if (themePatch.theme !== undefined && !isValidThemeKey(themePatch.theme, next.savedThemes)) {
+        throw new SettingError('theme must be a preset key, "custom", or a saved theme ("saved:<id>").');
+      }
       if (themePatch) {
         if (themePatch.theme !== undefined) {
           if (themePatch.theme === "phosphor" && body.customBg === undefined && body.customGlow === undefined) {
@@ -260,6 +303,20 @@ export async function PATCH(request: Request) {
       if (body.face === DEFAULT_FACE_KEY) delete next.face;
       else if (typeof body.face === "string") next.face = body.face;
 
+      if (body.programme !== undefined) {
+        const programme = parseProgramme(body.programme, next.savedThemes);
+        put(next, "programme", programme.mode === "off" ? undefined : programme);
+      }
+      // clock and alertPrefs merge what is sent into what is stored; null restores the defaults.
+      if (body.clock !== undefined) {
+        const clock = body.clock === null ? {} : { ...current.clock, ...parseClock(body.clock) };
+        put(next, "clock", nonDefault<ClockPrefs>(clock, DEFAULT_CLOCK));
+      }
+      if (body.alertPrefs !== undefined) {
+        const prefs = body.alertPrefs === null ? {} : { ...current.alertPrefs, ...parseAlertPrefs(body.alertPrefs) };
+        put(next, "alertPrefs", nonDefault<AlertPrefs>(prefs, DEFAULT_ALERT_PREFS));
+      }
+
       if (patches.length > 0) {
         const feeds = [...current.feeds];
         for (const patch of patches) {
@@ -269,6 +326,10 @@ export async function PATCH(request: Request) {
           const prev = feeds[idx];
           const thresholds = parseThresholds(patch, prev);
           if (thresholds === "invalid") throw new InvalidThresholds(id);
+          const color = typeof patch.color === "string" ? patch.color.trim() : patch.color;
+          if (color !== undefined && (typeof color !== "string" || !HEX_COLOR_RE.test(color))) {
+            throw new SettingError(`The colour for ${id} must be #rrggbb hex.`);
+          }
           const label = typeof patch.label === "string" ? patch.label.trim().slice(0, LABEL_MAX) : "";
           const short = typeof patch.short === "string" ? patch.short.trim() : "";
           const limits = parseLimits(patch.limits);
@@ -276,6 +337,7 @@ export async function PATCH(request: Request) {
             ...prev,
             label: label || prev.label,
             short: (short || prev.short).slice(0, SHORT_MAX).toUpperCase(),
+            color: color?.toLowerCase() ?? prev.color,
             limits: limits ?? prev.limits,
             ghost: typeof patch.ghost === "boolean" ? patch.ghost : prev.ghost,
             group: parseGroup(patch.group) ?? prev.group,
@@ -286,10 +348,20 @@ export async function PATCH(request: Request) {
         }
         next.feeds = feeds;
       }
+      // null goes back to the automatic order.
+      if (body.order === null) {
+        next.feeds = defaultOrder(next.feeds);
+        delete next.customOrder;
+      } else if (body.order !== undefined) {
+        next.feeds = orderFeeds(next.feeds, body.order);
+        next.customOrder = true;
+      }
 
-      return next;
+      // Deleting a saved theme that is in use falls back to the default one.
+      return dropMissingThemes(next);
     });
   } catch (err) {
+    if (err instanceof SettingError) return NextResponse.json({ error: err.message }, { status: 400 });
     if (err instanceof InvalidThresholds) {
       return NextResponse.json(
         { error: `Alert thresholds for ${err.message} must be 1-100 with warn below crit.` },

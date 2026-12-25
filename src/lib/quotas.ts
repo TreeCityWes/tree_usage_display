@@ -1,7 +1,9 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
-import { cydFace, DEFAULT_FACE_KEY, findFace } from "@/lib/faces";
+import { cydFace, DEFAULT_FACE_KEY } from "@/lib/faces";
+import { activeLook } from "@/lib/programme";
+import { clockCode } from "@/lib/settings";
 import { screenTheme, themeWireHex } from "@/lib/theme";
 import { WINDOW_KEYS, type AlertLevel, type DeviceFeed, type DevicePayload, type FeedConfig, type FeedSnapshot, type FeedSource, type FeedState, type QuietHours, type SnapshotPayload, type Store, type UsageSample, type WindowKey, type WindowSnapshot } from "@/lib/types";
 import { clamp } from "@/lib/utils";
@@ -191,7 +193,8 @@ export function appendSample(
   return [...kept, sample].slice(-SAMPLE_LIMIT);
 }
 
-function hhmmToMinutes(value: string): number | null {
+/** "HH:MM" as minutes since midnight, or null when malformed. */
+export function hhmmToMinutes(value: string): number | null {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
   if (!match) return null;
   return Number(match[1]) * 60 + Number(match[2]);
@@ -448,6 +451,7 @@ export function toDevicePayload(
     ? showreelFeeds(now, showreelOrigin(store, now), formatEta)
     : realRoster(store, now, configured);
 
+  const ck = clockCode(store.clock);
   return {
     i: store.pollIntervalMs,
     t: formatClock(now),
@@ -465,15 +469,20 @@ export function toDevicePayload(
     o: store.orientation === "landscape" ? 1 : 0,
     dim: isQuietHour(store.quiet, now) ? 1 : 0,
     demo: store.demo ? 1 : 0,
-    ...screenFields(store),
+    ...screenFields(store, now),
+    ...(ck ? { ck } : {}),
   };
 }
 
-/** The face and palettes: `th` for the face the CYD draws, `ph` only when the phone's differs. */
-function screenFields(store: Store): Pick<DevicePayload, "th" | "fc" | "ph"> {
-  const face = findFace(store.face).key;
-  const th = themeWireHex(screenTheme(store, cydFace(face)));
-  const ph = themeWireHex(screenTheme(store, face));
+/**
+ * The face and palettes in effect now (the programme's, when one runs): `th` for
+ * the face the CYD draws, `ph` only when the phone's differs.
+ */
+function screenFields(store: Store, now: number): Pick<DevicePayload, "th" | "fc" | "ph"> {
+  const { face, theme } = activeLook(store, now);
+  const look = { ...store, theme };
+  const th = themeWireHex(screenTheme(look, cydFace(face)));
+  const ph = themeWireHex(screenTheme(look, face));
   return {
     th,
     ...(face !== DEFAULT_FACE_KEY ? { fc: face } : {}),
@@ -545,16 +554,16 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
   // order to provider names; Codex plans that do expose 5H stay in the top tier.
   // Within a tier, config order holds (Array.prototype.sort is stable): feeds
   // never re-sort by usage, so a threshold crossing happens where the viewer is
-  // already looking.
+  // already looking. Once the user arranges the feeds (customOrder), their order
+  // replaces the tiers and the sibling stacking; pages and ghosts-last still hold.
   const longWindowOnly = (f: FeedSnapshot) =>
     !f.windows.hour.metered && !f.windows.day.metered && f.windows.week.metered;
+  const custom = store.customOrder === true;
   const rosterGroup = (f: FeedSnapshot) =>
     (f.group === "api" ? 8 : 0) +
-    (f.ghost ? 6 : f.unit === "usd" ? 4 : longWindowOnly(f) ? 2 : 0);
-  const sorted = stackSiblings(
-    feeds.slice().sort((a, b) => rosterGroup(a) - rosterGroup(b)),
-    (f) => configs.get(f.id)?.source,
-  );
+    (f.ghost ? 6 : custom ? 0 : f.unit === "usd" ? 4 : longWindowOnly(f) ? 2 : 0);
+  const ranked = feeds.slice().sort((a, b) => rosterGroup(a) - rosterGroup(b));
+  const sorted = custom ? ranked : stackSiblings(ranked, (f) => configs.get(f.id)?.source);
 
   return sorted.slice(0, DEVICE_FEEDS_MAX).map((f): DeviceFeed => {
     const usd = f.unit === "usd";

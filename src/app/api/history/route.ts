@@ -1,0 +1,39 @@
+import { NextResponse } from "next/server";
+import { readSessionGuard } from "@/lib/admin-auth";
+import { HISTORY_RETENTION_DAYS, readHistory } from "@/lib/history";
+import { readStore } from "@/lib/store";
+
+export const dynamic = "force-dynamic";
+
+/** Recorded usage: `?days=1..90` (default 7), `?feed=<id>` for one feed. The shape is HistoryPayload. */
+export async function GET(request: Request) {
+  const denied = readSessionGuard(request);
+  if (denied) return denied;
+
+  const params = new URL(request.url).searchParams;
+  const rawDays = params.get("days") ?? "7";
+  const days = Number(rawDays);
+  if (!/^\d{1,2}$/.test(rawDays) || days < 1 || days > HISTORY_RETENTION_DAYS) {
+    return NextResponse.json(
+      { error: `days must be a whole number from 1 to ${HISTORY_RETENTION_DAYS}.` },
+      { status: 400 },
+    );
+  }
+
+  const store = await readStore();
+  const feed = params.get("feed") ?? undefined;
+  if (feed !== undefined && !store.feeds.some((item) => item.id === feed)) {
+    return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
+  }
+
+  try {
+    return NextResponse.json(await readHistory(store, Date.now(), days, feed), {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "The usage history file could not be read. Check the permissions of the data folder." },
+      { status: 500 },
+    );
+  }
+}

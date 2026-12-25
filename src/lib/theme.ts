@@ -243,9 +243,16 @@ export function deriveCustomTheme(bgInput: string, glowInput: string): ThemeSpec
   };
 }
 
-/** Resolve the active display theme from persisted store settings. */
-export function resolveTheme(store: Pick<Store, "theme" | "customBg" | "customGlow">): ThemeSpec {
+/** A user palette is stored under `theme` as this prefix plus its id. */
+export const SAVED_THEME_PREFIX = "saved:";
+
+type ThemeSettings = Pick<Store, "theme" | "customBg" | "customGlow" | "savedThemes">;
+
+/** Resolve the active display theme from persisted store settings. An unknown or deleted key is the default. */
+export function resolveTheme(store: ThemeSettings): ThemeSpec {
   const key = store.theme ?? DEFAULT_THEME_KEY;
+  const saved = store.savedThemes?.find((t) => key === SAVED_THEME_PREFIX + t.id);
+  if (saved) return { key, name: saved.name, ...saved.roles };
   if (key !== "custom") {
     const preset = findThemePreset(key);
     if (preset) return preset;
@@ -262,7 +269,7 @@ export function resolveTheme(store: Pick<Store, "theme" | "customBg" | "customGl
  * derived from its background and accent. Its warn and crit are inks for the
  * light card, too dark for a dark screen, so the derived ones stand.
  */
-export function screenTheme(store: Pick<Store, "theme" | "customBg" | "customGlow">, face: string): ThemeSpec {
+export function screenTheme(store: ThemeSettings, face: string): ThemeSpec {
   const spec = resolveTheme(store);
   const own = COLORWAY_LIST.find((c) => c.key === spec.key);
   if (!own?.inkOnPanel || own.face === face) return spec;
@@ -289,8 +296,13 @@ export function themeFromWire(wire?: string): ThemeSpec {
   return spec;
 }
 
-export function isValidThemeKey(key: string): boolean {
-  return key === "custom" || THEME_KEYS.includes(key);
+/** `saved:<id>` keys are valid only for a theme in `savedThemes`. */
+export function isValidThemeKey(key: string, savedThemes?: Store["savedThemes"]): boolean {
+  return (
+    key === "custom" ||
+    THEME_KEYS.includes(key) ||
+    Boolean(savedThemes?.some((t) => key === SAVED_THEME_PREFIX + t.id))
+  );
 }
 
 /**

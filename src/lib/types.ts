@@ -98,6 +98,57 @@ export type CollectorRunLog = {
   okAt: Partial<Record<FeedSource, number>>;
 };
 
+/** The nine palette roles as #rrggbb (THEME_ROLES in src/lib/theme.ts is the wire order). */
+export type SavedThemeRoles = Record<
+  "bg" | "panel" | "line" | "dim" | "text" | "glow" | "accent" | "warn" | "crit",
+  string
+>;
+
+/** A palette the user built and named. Selected as theme key `saved:<id>`. */
+export type SavedTheme = {
+  id: string;
+  name: string;
+  roles: SavedThemeRoles;
+};
+
+/** One look: a face key plus any theme key (preset, colorway, "custom" or `saved:<id>`). */
+export type Look = { face: string; theme: string };
+
+/**
+ * Changes the face and theme by the clock. "schedule": each slot holds from its
+ * start (server local "HH:MM") until the next one, the last wrapping past
+ * midnight. "rotate": the items take turns, `everyMin` minutes each, counted on
+ * the server's local clock. Resolved by activeLook (src/lib/programme.ts).
+ */
+export type Programme =
+  | { mode: "off" }
+  | { mode: "schedule"; slots: (Look & { start: string })[] }
+  | { mode: "rotate"; everyMin: number; items: Look[] };
+
+/** How screens print the clock. Undefined members mean 24-hour, with seconds. */
+export type ClockPrefs = {
+  h12?: boolean;
+  hideSeconds?: boolean;
+};
+
+/** Which webhook messages go out. Defaults: DEFAULT_ALERT_PREFS (src/lib/settings.ts). */
+export type AlertPrefs = {
+  /** A feed reaches its warn threshold. Default off. */
+  onWarn?: boolean;
+  /** A feed reaches its critical threshold. Default on. */
+  onCrit?: boolean;
+  /** A critical feed is back under its warn threshold. Default on. */
+  onRecover?: boolean;
+  /** A window resets. Default off. */
+  onReset?: boolean;
+  /** A live feed stops reporting. Default off. */
+  onStale?: boolean;
+  /** Send nothing during the display's quiet hours (`Store.quiet`). Default off. */
+  quietHours?: boolean;
+  /** Repeat the message this often while a feed stays critical, in minutes (5-1440); 0 = never, the default. */
+  reminderMin?: number;
+};
+
 export type Store = {
   /** Header text the device and the web preview paint; user-editable from /config. */
   title: string;
@@ -127,7 +178,7 @@ export type Store = {
   /** Keyed by feed id. */
   alerts?: Record<string, FeedAlertState>;
   collectors?: CollectorRunLog;
-  /** Display theme: a preset key from THEME_KEYS, or "custom". Undefined = "phosphor" (older stores). */
+  /** Display theme: a preset key from THEME_KEYS, "custom", or `saved:<id>`. Undefined = "phosphor" (older stores). */
   theme?: string;
   /** Custom-mode background hex (#rrggbb). Only read when theme === "custom". */
   customBg?: string;
@@ -135,6 +186,19 @@ export type Store = {
   customGlow?: string;
   /** Display face: a key from FACE_KEYS (src/lib/faces.ts). Undefined = "classic". */
   face?: string;
+  /**
+   * True once the user arranged the feeds: the screens then follow the order of
+   * `feeds` within each page (ghosts still last). Undefined = the automatic order.
+   */
+  customOrder?: boolean;
+  /** The user's own palettes, at most SAVED_THEMES_MAX. Undefined = none. */
+  savedThemes?: SavedTheme[];
+  /** Clock-driven looks; overrides `face` and `theme` while on. Undefined = off. */
+  programme?: Programme;
+  /** Undefined = 24-hour with seconds. */
+  clock?: ClockPrefs;
+  /** Only the members the user changed from the defaults. */
+  alertPrefs?: AlertPrefs;
 };
 
 export type WindowSnapshot = {
@@ -154,6 +218,13 @@ export type WindowSnapshot = {
    * part of the worst value, the level, the ETA, alerts or the dial window.
    */
   idle?: boolean;
+  /**
+   * The last 24 hours for a sparkline: one entry per half hour, oldest first and
+   * at most 48, the last being the current half hour. Each is the highest percent
+   * recorded in it, or null when nothing was. Leading nulls are dropped. Omitted
+   * without history. Added by /api/snapshot, never by the device payload.
+   */
+  spark?: (number | null)[];
 };
 
 export type FeedSnapshot = {
@@ -280,6 +351,40 @@ export type DevicePayload = {
    * (an ink-on-panel colorway on its own face, which the CYD never draws).
    */
   ph?: string;
+  /**
+   * How to print the clock: "12" = 12-hour, "12s" = 12-hour without seconds,
+   * "24s" = 24-hour without seconds. Omitted = 24-hour with seconds. `t` is
+   * always "HH:MM:SS", which shipped firmware parses; a screen that knows this
+   * key reformats it. Older firmware ignores the key.
+   */
+  ck?: "12" | "12s" | "24s";
+};
+
+/** GET /api/history: one feed's recorded windows. */
+export type HistoryWindow = {
+  key: WindowKey;
+  /** Display label of the meter ("5H", "W", "M", "BAL"). */
+  code: string;
+  /** [epoch ms, percent of the limit], oldest first, at most 500; may exceed 100. */
+  points: [number, number][];
+  /** When the window reset, epoch ms, oldest first. */
+  resets: number[];
+};
+
+export type HistoryFeed = {
+  id: string;
+  label: string;
+  short: string;
+  color: string;
+  unit: string;
+  group: FeedGroup;
+  windows: HistoryWindow[];
+};
+
+export type HistoryPayload = {
+  from: number;
+  to: number;
+  feeds: HistoryFeed[];
 };
 
 export type CollectorProviderState = "ok" | "skipped" | "error";

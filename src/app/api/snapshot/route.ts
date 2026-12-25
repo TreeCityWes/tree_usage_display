@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readSessionGuard } from "@/lib/admin-auth";
 import { configuredSources } from "@/lib/collectors/configured";
 import { getCollectorStatus, maybeCollect } from "@/lib/collectors/run";
+import { withSparks } from "@/lib/history";
 import { toSnapshot } from "@/lib/quotas";
 import { readStore } from "@/lib/store";
 
@@ -33,8 +34,11 @@ export async function GET(request: Request) {
   if (first) await boundedFirstCollect();
   else void maybeCollect({ wait: false });
   const [store, configured] = await Promise.all([readStore(), configuredSources()]);
+  const now = Date.now();
+  const snapshot = toSnapshot(store, now, configured);
+  const feeds = await withSparks(snapshot.feeds, now);
   return NextResponse.json(
-    { ...toSnapshot(store, Date.now(), configured), collectors: getCollectorStatus() },
+    { ...snapshot, feeds, collectors: getCollectorStatus() },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

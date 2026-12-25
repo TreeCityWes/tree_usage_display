@@ -171,8 +171,8 @@ The admin surface works like a home router: one admin password, created in the b
 
 | Endpoint | Requires |
 | --- | --- |
-| Mutations (`/api/config` + `/secrets`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
-| `GET /api/snapshot`, `GET /api/collect` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
+| Mutations (`/api/config` + `/secrets` + `/backup`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
+| `GET /api/snapshot`, `GET /api/history`, `GET /api/collect` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
 | `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
 | `/api/firmware` (upload, status, cancel) and `/api/firmware/arm` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN`; arming also needs the board's OTA password |
 | `GET /api/firmware/image` | same as `/api/device` (the board downloads it); the image is not secret |

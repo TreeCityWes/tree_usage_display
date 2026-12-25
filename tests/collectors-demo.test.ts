@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,6 +139,24 @@ describe("collectors in demo mode", () => {
     for (const status of [finished, getCollectorStatus()]) {
       expect(status.lastAt).toBeNull();
       expect(status.providers.every((p) => p.detail === DEMO_PAUSED_DETAIL)).toBe(true);
+    }
+  });
+
+  it("records history for the feeds a collect read, and none in demo mode", async () => {
+    const claude = { status: { state: "ok" as const, detail: "claude ran" }, feedId: "claude",
+      windows: { hour: { used: 40, resetAt: Date.now() + 3_600_000, code: "5H" } } };
+    spies.collectClaude.mockImplementation(async () => claude);
+    try {
+      const { maybeCollect } = await import("@/lib/collectors/run");
+      await setDemo(true);
+      await maybeCollect({ force: true, wait: true });
+      expect(await readdir(storeDir)).not.toContain("history.jsonl");
+      await setDemo(false);
+      await maybeCollect({ force: true, wait: true });
+      const lines = (await readFile(path.join(storeDir, "history.jsonl"), "utf8")).trim().split("\n");
+      expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ f: "claude", w: "hour", c: "5H", p: 40 }]);
+    } finally {
+      spies.collectClaude.mockImplementation(async () => ({ status: { state: "ok" as const, detail: "claude ran" } }));
     }
   });
 });

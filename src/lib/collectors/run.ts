@@ -12,6 +12,7 @@ import { collectOpenAI } from "@/lib/collectors/openai";
 import { collectOpencode } from "@/lib/collectors/opencode";
 import type { AdapterResult } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
+import { recordHistory } from "@/lib/history";
 import { applyCollectorWindows, isEnabledFeed } from "@/lib/quotas";
 import { readStore, writeStore } from "@/lib/store";
 import type { CollectorProviderStatus, CollectorStatus, FeedSource, Store } from "@/lib/types";
@@ -127,6 +128,10 @@ async function collectAll(): Promise<CollectorStatus> {
     lastStatus = demoPausedStatus();
     return lastStatus;
   }
+
+  // The feeds just read, plus manual ones, so their history shows the rollover to zero too.
+  const read = new Set<string>(patches.map((patch) => patch.feedId));
+  await recordHistory(written, now, (feed) => !feed.source || feed.source === "manual" || read.has(feed.source));
 
   // Never let a webhook (or a store hiccup) turn a finished collect into a failed request.
   try {

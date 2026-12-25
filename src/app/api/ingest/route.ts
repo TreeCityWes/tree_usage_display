@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { notifyAlerts } from "@/lib/alerts";
+import { recordHistory } from "@/lib/history";
 import { ingestUsage, emptyWindows } from "@/lib/quotas";
 import { writeStore } from "@/lib/store";
 import { adminGuard } from "@/lib/admin-auth";
@@ -53,6 +54,8 @@ export async function POST(request: Request) {
   if (!found) {
     return NextResponse.json({ error: "Unknown feed." }, { status: 404 });
   }
+
+  await recordHistory(store, Date.now(), (feed) => feed.id === feedId);
 
   // Manual feeds only ever move here, so this is their one chance to alert —
   // waiting for the next collect cycle could mean never. Best-effort on purpose.
