@@ -264,6 +264,7 @@ describe("/api/config/backup", () => {
       [edit((f) => { f.feeds[3].limits.day = 0; }), /feeds\[3\]\.limits\.day/],
       [edit((f) => { f.feeds[3].warnAt = 95; }), /feeds\[3\]: warnAt/],
       [edit((f) => { f.feeds[3].id = "__proto__"; }), /feeds\[3\]\.id/],
+      [edit((f) => { f.feeds[3].id = "constructor"; }), /feeds\[3\]\.id/],
       [edit((f) => { (f.feeds[3] as Record<string, unknown>).source = "myspace"; }), /feeds\[3\]\.source/],
       [edit((f) => { f.feeds = Array.from({ length: 33 }, (_, i) => ({ ...f.feeds[0], id: `m${i}`, source: "manual" })); }), /more than 32/],
       [edit((f) => { f.feeds = Array.from({ length: 32 }, (_, i) => ({ ...f.feeds[0], id: `m${i}`, source: "manual" })); }), /limit is 32/],

@@ -378,6 +378,10 @@ describe("uniqueId", () => {
     expect(uniqueId("alpha", ["alpha", "alpha-2"])).toBe("alpha-3");
     expect(uniqueId("alpha", ["alpha", "alpha-2", "alpha-3", "other"])).toBe("alpha-4");
   });
+
+  it("never hands out a name every object already has", () => {
+    expect(uniqueId(slugify("Constructor"), [])).toBe("constructor-2");
+  });
 });
 
 describe("toDevicePayload", () => {

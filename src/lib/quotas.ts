@@ -656,8 +656,16 @@ export function slugify(label: string) {
   );
 }
 
+/**
+ * Feed ids key plain objects (state, alerts, form drafts), where a feed called "constructor" would
+ * find Object's own member instead of nothing.
+ */
+export function isReservedId(id: string): boolean {
+  return id in Object.prototype;
+}
+
 export function uniqueId(base: string, existing: string[]) {
-  if (!existing.includes(base)) return base;
+  if (!existing.includes(base) && !isReservedId(base)) return base;
   let i = 2;
   while (existing.includes(`${base}-${i}`)) i += 1;
   return `${base}-${i}`;

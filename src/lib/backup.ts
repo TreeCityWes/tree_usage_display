@@ -1,6 +1,6 @@
 import { findFace, isValidFaceKey } from "@/lib/faces";
 import { dropMissingThemes, parseProgramme } from "@/lib/programme";
-import { emptyWindows, feedThresholds, isEnabledFeed, isLiveFeed, isValidHhMm, uniqueId } from "@/lib/quotas";
+import { emptyWindows, feedThresholds, isEnabledFeed, isLiveFeed, isReservedId, isValidHhMm, uniqueId } from "@/lib/quotas";
 import { HEX_COLOR_RE, parseSavedThemes } from "@/lib/saved-themes";
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { onlyKeys, SettingError } from "@/lib/setting-error";
@@ -172,6 +172,7 @@ function parseFeed(raw: unknown, index: number): BackupFeed {
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) {
     throw new SettingError(`${where}.id must be 1 to 64 letters, digits, dots or dashes.`);
   }
+  if (isReservedId(id)) throw new SettingError(`${where}.id cannot be "${id}". Choose another id.`);
   if (source !== "manual" && !DEFAULT_FEEDS.some((item) => item.source === source)) {
     throw new SettingError(`${where}.source is not a provider this server knows.`);
   }
