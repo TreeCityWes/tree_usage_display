@@ -9,7 +9,7 @@ export function SaveStatus() {
   const { busy, error, note, setError } = useConfig();
   const text = error ?? (busy ? "Saving" : note);
   return (
-    <div className="md:mt-3 md:min-h-12">
+    <div className="lg:mt-3 lg:min-h-12">
       <div role="status" className="sr-only">
         {error ? "" : text}
       </div>
@@ -20,8 +20,8 @@ export function SaveStatus() {
         <div
           aria-hidden={error ? undefined : true}
           className={cn(
-            "flex items-start gap-2 px-3 text-sm max-md:absolute max-md:top-full max-md:right-4 max-md:mt-2 max-md:rounded-md max-md:border max-md:bg-raised max-md:shadow-float",
-            error ? "rounded-md py-1 text-crit max-md:left-4 max-md:border-crit md:border md:border-crit/50 md:bg-soft-crit" : "py-2 text-text max-md:border-edge",
+            "flex items-start gap-2 px-3 text-sm max-lg:absolute max-lg:top-full max-lg:right-4 max-lg:mt-2 max-lg:rounded-md max-lg:border max-lg:bg-raised max-lg:shadow-float",
+            error ? "rounded-md py-1 text-crit max-lg:left-4 max-lg:border-crit lg:border lg:border-crit/50 lg:bg-soft-crit" : "py-2 text-text max-lg:border-edge",
           )}
         >
           <Icon name={error ? "crit" : busy ? "refresh" : "check"} size={18} className={cn(error ? "mt-2.5" : "mt-px", busy && !error && "ui-spin", !busy && !error && "text-ok")} />

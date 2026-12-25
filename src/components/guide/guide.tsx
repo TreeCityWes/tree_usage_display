@@ -99,8 +99,8 @@ function Contents() {
     if (list && link) list.scrollLeft = link.offsetLeft - (list.clientWidth - link.offsetWidth) / 2;
   }, [current]);
   return (
-    <nav aria-label="Guide sections" className="sticky top-0 z-10 -mx-4 bg-bg sm:-mx-6 md:top-6 md:mx-0 md:max-h-[calc(100dvh-3rem)] md:self-start md:overflow-y-auto">
-      <ul ref={strip} className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:px-6 md:flex-col md:gap-0 md:overflow-visible md:border-b-0 md:border-l md:px-0">
+    <nav aria-label="Guide sections" className="sticky top-0 z-10 -mx-4 bg-bg sm:-mx-6 lg:top-6 lg:mx-0 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto">
+      <ul ref={strip} className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:px-6 lg:flex-col lg:gap-0 lg:overflow-visible lg:border-b-0 lg:border-l lg:px-0">
         {SECTIONS.map(({ id, label }) => {
           const on = id === current;
           return (
@@ -109,8 +109,8 @@ function Contents() {
                 href={`#${id}`}
                 aria-current={on ? "location" : undefined}
                 className={cn(
-                  "flex min-h-11 items-center border-b-2 px-3 text-sm -outline-offset-2 md:-ml-px md:min-h-10 md:border-b-0 md:border-l-2 md:px-4",
-                  on ? "border-accent font-semibold text-text" : "border-transparent text-dim hover:text-text",
+                  "flex min-h-11 items-center border-b-2 px-3 text-sm -outline-offset-2 lg:-ml-px lg:min-h-10 lg:border-b-0 lg:border-l-2 lg:px-4",
+                  on ? "border-primary font-semibold text-text" : "border-transparent text-dim hover:text-text",
                 )}
               >
                 {label}
@@ -139,7 +139,7 @@ function Search() {
     <div
       ref={box}
       role="search"
-      className="relative w-[min(22rem,calc(100vw-2rem))]"
+      className="relative w-[calc(100vw-2rem)] sm:w-[22rem]"
       onKeyDown={(event) => event.key === "Escape" && setQuery("")}
       onBlur={(event) => !box.current?.contains(event.relatedTarget) && setQuery("")}
     >
@@ -149,7 +149,7 @@ function Search() {
           if (hits[0]) go(hits[0].id);
         }}
       >
-        <Input label="Search the guide" hideLabel type="search" placeholder="Search, such as stale or LINK LOST" value={query} onValueChange={setQuery} autoComplete="off" aria-controls={asked ? listId : undefined} />
+        <Input icon="search" label="Search the guide" hideLabel type="search" placeholder="Search, such as stale or LINK LOST" value={query} onValueChange={setQuery} autoComplete="off" aria-controls={asked ? listId : undefined} />
       </form>
       <p role="status" className="sr-only">{asked ? `${hits.length} ${hits.length === 1 ? "result" : "results"}` : ""}</p>
       {asked && (
@@ -180,7 +180,7 @@ function Search() {
 function Contained() {
   useAnchors();
   return (
-    <div className="grid grid-cols-1 gap-6 md:grid-cols-[10.5rem_minmax(0,1fr)] md:gap-8 lg:gap-10">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[10.5rem_minmax(0,1fr)] lg:gap-10">
       <Contents />
       <div className="flex min-w-0 flex-col gap-14">
         <ReadAFeed />

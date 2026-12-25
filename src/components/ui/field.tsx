@@ -2,7 +2,7 @@
 
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { InfoTip } from "./popover";
 
 export type FieldProps = {
@@ -60,16 +60,19 @@ export type InputProps = Omit<ComponentProps<"input">, "size"> &
     mono?: boolean;
     /** A unit shown inside the right edge, such as "%". */
     suffix?: ReactNode;
+    /** Shown inside the left edge, for search fields. */
+    icon?: IconName;
   };
 
-export function Input({ label, hint, error, info, hideLabel, fieldClassName, id, onValueChange, onChange, mono, suffix, className, ...rest }: InputProps) {
+export function Input({ label, hint, error, info, hideLabel, fieldClassName, id, onValueChange, onChange, mono, suffix, icon, className, ...rest }: InputProps) {
   return (
     <Field {...{ label, hint, error, info, hideLabel, fieldClassName, id }}>
       {(control) => (
         <div className="relative">
+          {icon && <Icon name={icon} size={18} className="pointer-events-none absolute top-[11px] left-3 text-dim" />}
           <input
             {...control}
-            className={cn(CONTROL, mono && "t-num", suffix && "pr-12", className)}
+            className={cn(CONTROL, mono && "t-num", icon && "pl-10", suffix && "pr-12", className)}
             onChange={(event) => {
               onChange?.(event);
               onValueChange?.(event.target.value);
@@ -84,7 +87,7 @@ export function Input({ label, hint, error, info, hideLabel, fieldClassName, id,
 }
 
 /** Set `autoComplete` to "current-password" or "new-password"; use "off" for API keys. */
-export function PasswordInput({ label, hint, error, info, hideLabel, fieldClassName, id, onValueChange, onChange, className, disabled, ...rest }: Omit<InputProps, "type" | "suffix" | "mono">) {
+export function PasswordInput({ label, hint, error, info, hideLabel, fieldClassName, id, onValueChange, onChange, className, disabled, ...rest }: Omit<InputProps, "type" | "suffix" | "mono" | "icon">) {
   const [shown, setShown] = useState(false);
   return (
     <Field {...{ label, hint, error, info, hideLabel, fieldClassName, id }}>

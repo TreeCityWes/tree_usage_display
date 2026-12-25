@@ -40,13 +40,13 @@ export function SettingsNav<Key extends string>({
   }, [active]);
 
   return (
-    <div className="contents md:sticky md:top-4 md:flex md:max-h-[calc(100dvh-2rem)] md:flex-col md:self-start">
+    <div className="contents lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-2rem)] lg:flex-col lg:self-start">
       {/* Outside the part that scrolls, so its results can reach over the page. */}
-      <div className="md:relative md:z-30 md:mb-3">{search}</div>
-      <nav aria-label="Settings sections" className="sticky top-0 z-20 -mx-4 min-w-0 bg-bg sm:-mx-6 md:static md:mx-0 md:min-h-0 md:overflow-y-auto">
+      <div className="lg:relative lg:z-30 lg:mb-3">{search}</div>
+      <nav aria-label="Settings sections" className="sticky top-0 z-20 -mx-4 min-w-0 bg-bg sm:-mx-6 lg:static lg:mx-0 lg:min-h-0 lg:overflow-y-auto">
         <ul
           ref={strip}
-          className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:px-6 md:flex-col md:gap-0.5 md:overflow-visible md:border-b-0 md:px-0"
+          className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:px-6 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:border-b-0 lg:px-0"
         >
           {items.map(({ key, label, icon }) => {
             const on = key === active;
@@ -62,17 +62,17 @@ export function SettingsNav<Key extends string>({
                     onPick(key);
                   }}
                   className={cn(
-                    "relative flex h-11 items-center gap-2 px-3 text-sm focus-visible:-outline-offset-2 md:h-auto md:gap-3 md:rounded-md md:py-2",
-                    on ? "text-text md:bg-panel" : "text-dim hover:text-text md:hover:bg-hover",
+                    "relative flex h-11 items-center gap-2 px-3 text-sm focus-visible:-outline-offset-2 lg:h-auto lg:gap-3 lg:rounded-md lg:py-2",
+                    on ? "text-text lg:bg-panel" : "text-dim hover:text-text lg:hover:bg-hover",
                   )}
                 >
-                  <Icon name={icon} className={cn("max-md:hidden", on && "text-glow")} />
-                  <span className="min-w-0 md:flex-1">
-                    <span className={cn("block font-semibold", !on && "md:text-text")}>{label}</span>
-                    {summary && <span className="block truncate text-[0.8125rem] leading-snug text-dim max-md:hidden">{summary.text}</span>}
+                  <Icon name={icon} className={cn("max-lg:hidden", on && "text-glow")} />
+                  <span className="min-w-0 lg:flex-1">
+                    <span className={cn("block font-semibold", !on && "lg:text-text")}>{label}</span>
+                    {summary && <span className="block truncate text-[0.8125rem] leading-snug text-dim max-lg:hidden">{summary.text}</span>}
                   </span>
                   {summary?.attention && <StatusIcon state="warn" label={summary.text} size={16} />}
-                  {on && <span aria-hidden="true" className="absolute inset-x-3 bottom-0 h-0.5 bg-primary md:inset-x-auto md:inset-y-2 md:left-0 md:h-auto md:w-0.5" />}
+                  {on && <span aria-hidden="true" className="absolute inset-x-3 bottom-0 h-0.5 bg-primary lg:inset-x-auto lg:inset-y-2 lg:left-0 lg:h-auto lg:w-0.5" />}
                 </a>
               </li>
             );

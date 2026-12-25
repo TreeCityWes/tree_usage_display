@@ -156,7 +156,7 @@ export function SettingsSearch<Key extends string>({ onGo }: { onGo: (section: K
         className="h-10 w-full rounded-sm border border-edge bg-well pr-3 pl-10 text-base text-text placeholder:text-dim focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-offset-0 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
       />
       {shown && (
-        <div className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-md border border-edge bg-raised p-1 shadow-float md:right-auto md:w-80">
+        <div className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-md border border-edge bg-raised p-1 shadow-float lg:right-auto lg:w-80">
           <ul id={`${id}-list`} role="listbox" aria-label="Matching settings">
             {results.map((found, i) => (
               <li
