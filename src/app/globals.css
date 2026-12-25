@@ -86,6 +86,7 @@
   --ui-soft-warn: #2c2f2c;
   --ui-soft-crit: #2c2130;
   --ui-soft-accent: #123046;
+  --ui-soft-dim: #79a3c0;
   --ui-ink-text: #bce2ff;
   --ui-ink-dim: #6691af;
   --ui-ink-glow: #36ff9a;
@@ -118,6 +119,10 @@
   :focus-visible {
     outline: 2px solid var(--ui-focus);
     outline-offset: 2px;
+  }
+  /* Quiet text on a level tint needs a little more ink than on the page. */
+  [class*="bg-soft-"] {
+    --ui-ink-dim: var(--ui-soft-dim);
   }
   ::selection {
     background: var(--ui-primary);

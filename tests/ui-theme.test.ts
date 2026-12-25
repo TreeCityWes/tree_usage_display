@@ -23,6 +23,10 @@ describe("uiTheme", () => {
     expect(contrastRatio(t["ink-accent"], t["soft-accent"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(t["ink-warn"], t["soft-warn"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(t["ink-crit"], t["soft-crit"])).toBeGreaterThanOrEqual(4.5);
+    for (const tint of ["soft-ok", "soft-warn", "soft-crit", "soft-accent"] as const) {
+      expect(contrastRatio(t["ink-text"], t[tint]), tint).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t["soft-dim"], t[tint]), tint).toBeGreaterThanOrEqual(4.5);
+    }
     expect(contrastRatio(t["on-primary"], t.primary)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(t["on-crit"], t.crit)).toBeGreaterThanOrEqual(4.5);
   });

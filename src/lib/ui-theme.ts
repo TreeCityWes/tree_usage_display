@@ -28,6 +28,8 @@ export const UI_TOKENS = [
   "soft-warn",
   "soft-crit",
   "soft-accent",
+  // Quiet text on those tints; globals.css puts it in ink-dim's place there.
+  "soft-dim",
   // Roles as text, at least 4.5:1 on every surface above.
   "ink-text",
   "ink-dim",
@@ -163,6 +165,7 @@ export function uiTheme(roles: Roles): UiTheme {
       "soft-warn": softWarn,
       "soft-crit": softCrit,
       "soft-accent": softAccent,
+      "soft-dim": inkOn(roles.dim, [...base, softOk, softWarn, softCrit, softAccent], text),
       "ink-text": text,
       "ink-dim": inkOn(roles.dim, base, text),
       "ink-glow": inkOn(roles.glow, [...base, softOk], text),
