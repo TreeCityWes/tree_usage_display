@@ -260,7 +260,7 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
 
   char s[32], t[24];
   const CydGlyphFont& nf = c.nameBig ? CYD_FONT_M : CYD_FONT_S;
-  const int nameW = c.cell.w - 3;
+  const int nameW = c.cell.w - 2;
   const bool big = c.nameBig && cydKitWidth(nf, f.name) <= nameW;
   const CydGlyphFont& name = big ? nf : CYD_FONT_S;
   cydKitFit(name, f.name, nameW, s, sizeof(s));

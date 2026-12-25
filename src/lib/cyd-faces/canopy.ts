@@ -250,7 +250,7 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
     tree(d, c, canopySpecies(f.name), w ? idiv(clampPct(w.pct), 5) : 0, muted ? INK.line : INK.dim, w ? kitLevelInk(w.lv, muted) : quiet);
   }
 
-  const nameW = c.cell.w - 3;
+  const nameW = c.cell.w - 2;
   const cap = c.nameBig ? M.cap : S.cap;
   const name = c.nameBig && kitWidth(M, f.name) <= nameW ? M : S;
   kitText(d, name, kitFit(name, f.name, nameW), c.cell.x + 2, c.nameY + idiv(cap - name.cap, 2), text);
