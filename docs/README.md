@@ -13,6 +13,7 @@ New here? Start with the [quick start](../README.md#quick-start), then open the 
 | [reporters.md](reporters.md) | Antigravity on another computer |
 | [security.md](security.md) | Passwords, tokens and remote access |
 | [backup.md](backup.md) | Saving and restoring settings and data |
+| [upgrading.md](upgrading.md) | Installing a new version, and going back |
 | [api.md](api.md) | Every HTTP endpoint |
 | [troubleshooting.md](troubleshooting.md) | Problems, by what you see |
 

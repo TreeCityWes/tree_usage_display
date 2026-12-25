@@ -240,7 +240,7 @@ when it finishes. The browser preview uses the same elapsed-time behavior.
 
 From the repository root, run `npm run lint`, `npm run typecheck`, and `npm test`. On a fresh checkout, run `npx next typegen` before typechecking. Compile the firmware with `python -m platformio run -d firmware -e cyd`. Version 0.7.0 with all eight faces takes 62% of the 1.9 MB app slot and 21% of the RAM.
 
-The logic in `include/*.h` has host tests that need no board. CI runs the ones listed in `.github/workflows/ci.yml` with these flags:
+The logic in `include/*.h` has host tests that need no board. CI runs them all, like this:
 
 ```bash
 for t in firmware/tests/*_test.cpp; do

@@ -1,0 +1,34 @@
+# Changelog
+
+Newest first. [docs/upgrading.md](docs/upgrading.md) explains how to upgrade, and how to go back.
+
+## 2026-12-24: a new interface, and firmware 0.7.0
+
+A store from before this version shows the same feeds, order, face and palette on every display. Everything new is off or hidden until you choose it.
+
+### Added
+
+- **Seven faces**: Orrery, Transit, Almanac, Arcade, Numerals, Canopy and Departures, each with its own palettes. That makes 18 on the phone. The CYD draws eight of them: the last three are new there.
+- **Your own look**: a palette editor that checks contrast, up to 24 saved palettes, a preview before you apply, and a programme that changes the look at set times or in turns.
+- **Insights** (`/insights`): what to use next, what runs out first, how fast you are going, when limits reset, your week, and the history as CSV. Readings are now kept for 90 days.
+- **Antigravity from another computer**: a small script reports from the PC where `agy` is signed in. A paused reading says why, and can be started again.
+- **Providers**: Ollama Cloud, ElevenLabs, GitHub Copilot, OpenRouter and DeepSeek. They are built from the providers' documentation and not yet checked with real accounts.
+- **Provider health**: when a provider stops answering, the dashboard says why, since when, and how to fix it. `/api/health` does the same for uptime monitors.
+- **Alerts** to Telegram, Google Chat and up to three webhooks. Optional: warnings, resets, silent feeds, reminders and quiet hours. There is a real test, a log, and notifications in the browser.
+- **A phone's own look**: each phone can choose its face, palette, plans and rotation, on the phone or in its address.
+- **Stream overlays** for OBS, with a studio to build them. The older overlay file still works.
+- **A guide** (`/guide`) that explains every number, and a page of documentation for each subject.
+- **Settings**: search, dragging feeds into order, feed colours, a 12-hour clock, and backup and restore without keys.
+- **Account**: change the password, sign out everywhere, and choose whether to stay signed in.
+
+### Changed
+
+- Sign-in, dashboard and settings are redrawn, follow the palette of the displays, and work with a keyboard and on a phone.
+- Alerts found at the same time are sent as one message, in new words. Generic webhooks still get `text`.
+- A failing provider is asked less and less often, up to every 30 minutes, and at once after a new key or sign-in.
+- **Firmware 0.7.0**: taps to open a feed and go back, the reason when the connection is lost, a 12-hour clock, limits on slow requests, and a watchdog. Firmware 0.6.0 keeps working with this server.
+
+### Fixed
+
+- The Docker image answered every API request with an error, because one of Next.js's files was missing from it.
+- Built firmware in `public/firmware/` could be downloaded by anyone on the network. It can contain a Wi-Fi password.

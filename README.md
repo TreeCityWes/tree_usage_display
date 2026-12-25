@@ -57,6 +57,7 @@ To look around without any account, switch on **demo mode** in Settings, Display
 - [Reporters](docs/reporters.md): reading Antigravity on another computer
 - [Security and remote access](docs/security.md)
 - [Backup and restore](docs/backup.md)
+- [Upgrading and rolling back](docs/upgrading.md), and the [changelog](CHANGELOG.md)
 - [API reference](docs/api.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Firmware](firmware/README.md): building, flashing, pins and controls
