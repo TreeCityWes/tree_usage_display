@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { themeFromWire, themeWireHex, THEME_PRESETS, THEME_ROLES } from "@/lib/theme";
-import { checkedLabel, meterColumn } from "@/lib/display";
+import { checkedLabel, displayScale, meterColumn } from "@/lib/display";
 import { toDevicePayload, toSnapshot } from "@/lib/quotas";
 import { createDefaultStore } from "@/lib/seed";
 import type { DeviceWindow } from "@/lib/types";
@@ -39,7 +39,7 @@ describe("display protocol", () => {
 
 describe("phone display", () => {
   it("drifts ±8 px on a 3×3 walk, one step every 2 min, and visits every offset", async () => {
-    const { burnInOffset, BURN_IN_SHIFT_PX, BURN_IN_STEP_MS } = await import("@/lib/display");
+    const { burnInOffset, displayScale, BURN_IN_SHIFT_PX, BURN_IN_STEP_MS } = await import("@/lib/display");
     expect(BURN_IN_SHIFT_PX).toBe(8);
     expect(BURN_IN_STEP_MS).toBe(120_000);
     const seen = new Set<string>();
@@ -52,5 +52,20 @@ describe("phone display", () => {
     expect(seen.size).toBe(9);
     // Steady within one step.
     expect(burnInOffset(5)).toEqual(burnInOffset(BURN_IN_STEP_MS - 1));
+  });
+});
+
+describe("displayScale", () => {
+  it("leaves phones alone, either way up", () => {
+    for (const [w, h] of [[390, 844], [844, 390], [932, 430], [360, 640], [0, 0]]) expect(displayScale(w, h)).toBe(1);
+  });
+  it("enlarges bigger screens, but never leaves a face less room than a phone has", () => {
+    for (const [w, h] of [[1024, 768], [768, 1024], [1280, 800], [1920, 1080]]) {
+      const k = displayScale(w, h);
+      expect(k).toBeGreaterThan(1.3);
+      expect(Math.max(w, h) / k).toBeGreaterThanOrEqual(719.9);
+      expect(Math.min(w, h) / k).toBeGreaterThanOrEqual(439.9);
+    }
+    expect(displayScale(3840, 2160)).toBe(3);
   });
 });

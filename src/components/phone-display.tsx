@@ -18,7 +18,7 @@ import { useStageGestures } from "@/components/phone/use-stage-gestures";
 import { useWakeLock } from "@/components/phone/use-wake-lock";
 import type { MotionOptions } from "@/components/use-motion";
 import { clockFace } from "@/lib/clock";
-import { BURN_IN_STEP_MS, burnInOffset } from "@/lib/display";
+import { BURN_IN_STEP_MS, burnInOffset, displayScale } from "@/lib/display";
 import { SELF_TEST_HOLD_MS, TWEEN_MS, tweenCommitAt } from "@/lib/motion";
 import { chromeState, countAlerts, hhmm, linkLabel } from "@/lib/phone-chrome";
 import { pageList, resolveLook, selectFeeds, stepPage } from "@/lib/phone-look";
@@ -156,6 +156,9 @@ export function PhoneDisplay() {
   const reduced = useReducedMotion();
   const viewport = useViewport();
   const landscape = viewport.w > viewport.h;
+  // On a tablet or bigger everything is laid out as on a phone and enlarged.
+  const scale = displayScale(viewport.w, viewport.h);
+  const view = useMemo(() => (viewport.w > 0 ? { w: viewport.w / scale, h: viewport.h / scale } : undefined), [viewport.w, viewport.h, scale]);
   const fontEpoch = useFontsLoaded();
   const wake = useWakeLock();
   const learned = useLocal(LEARNED_KEY) === "1";
@@ -356,7 +359,7 @@ export function PhoneDisplay() {
         onClick={onTap}
       >
         <div
-          className="absolute flex flex-col"
+          className="absolute"
           style={{
             inset: INSET,
             transform: `translate(${drift.x}px, ${drift.y}px)`,
@@ -364,6 +367,7 @@ export function PhoneDisplay() {
             transition: reduced || !driftSettled ? "none" : "transform 4s ease-in-out",
           }}
         >
+          <div className="relative flex origin-top-left flex-col" style={{ width: `${100 / scale}%`, height: `${100 / scale}%`, transform: scale > 1 ? `scale(${scale})` : undefined }}>
           {!bare && (
             <PhoneHeader
               spec={ground}
@@ -372,7 +376,7 @@ export function PhoneDisplay() {
               time={payload?.t}
               clock={payload?.ck}
               landscape={landscape}
-              vw={viewport.w}
+              vw={view?.w ?? 0}
               hairline={hairline}
             />
           )}
@@ -415,7 +419,7 @@ export function PhoneDisplay() {
                       face={face}
                       focus={focus}
                       onFocus={onFocus}
-                      viewport={viewport.w > 0 ? viewport : undefined}
+                      viewport={view}
                       feeds={roster}
                       spec={spec}
                       width={box.w}
@@ -452,6 +456,7 @@ export function PhoneDisplay() {
           <p className="sr-only" aria-live="polite">
             {focus === null ? "" : `${roster.find((f) => f.id === focus)?.n} on its own`}
           </p>
+          </div>
         </div>
 
         {night && (

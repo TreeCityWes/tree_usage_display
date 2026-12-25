@@ -403,7 +403,9 @@ export function OrreryFace({ feeds: polled, spec, width, height, offline, ambien
   const shown = only ?? selected;
   const onDial = (event: MouseEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const i = ringAt(dial, event.clientX - box.left, event.clientY - box.top);
+    // The display may be enlarged, so the pointer is measured in the dial's own pixels.
+    const k = event.currentTarget.offsetWidth / box.width || 1;
+    const i = ringAt(dial, (event.clientX - box.left) * k, (event.clientY - box.top) * k);
     if (i >= 0 && feeds[i]) open(feeds[i].id);
   };
   const rows = Math.ceil(n / key.cols);

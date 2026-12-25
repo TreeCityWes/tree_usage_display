@@ -23,6 +23,18 @@ export function resetDuration(minutes: number) {
   return `${minutes}M`;
 }
 
+/** The least room a face keeps when it is enlarged, CSS px: a phone's screen, long side and short side. */
+const PHONE_SCREEN = { long: 720, short: 440 };
+
+/**
+ * How much /display is enlarged. Its faces are drawn for a phone; on a tablet or a wall screen, which is read from
+ * further away, the same picture grows instead of the same small print getting more space around it.
+ */
+export function displayScale(width: number, height: number) {
+  const fits = Math.min(Math.max(width, height) / PHONE_SCREEN.long, Math.min(width, height) / PHONE_SCREEN.short);
+  return Math.min(3, Math.max(1, fits));
+}
+
 /** How far the phone display drifts to spread OLED wear (CSS px, each axis). */
 export const BURN_IN_SHIFT_PX = 8;
 /** How often it drifts to the next position. */
