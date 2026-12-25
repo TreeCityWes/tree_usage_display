@@ -189,7 +189,7 @@ export function canopyCell(box: Box, lines: number, detail: boolean): CanopyCell
     tree: { cx, w: rx * 1.72, h: treeH },
     arc: { cx, rx, ry, sun },
     number: { x: beside ? pad : cx, y: base, w: numW, size: num },
-    title: beside ? { x: pad, y: top + titleSize * 0.9, w: w - pad * 2, size: titleSize } : { x: cx, y: base + 5 + titleSize * 0.9, w: w - 3, size: titleSize },
+    title: beside ? { x: pad, y: top + titleSize * 0.9, w: w - pad * 2, size: titleSize } : { x: cx, y: base + 5 + titleSize * 0.9, w: w - 6, size: titleSize },
     text: beside
       ? { x: tx, y: top + titleH + lift + size * 0.86, w: Math.max(20, w - tx - 1), size, pitch, lines: count }
       : { x: cx, y: base + 5 + titleSize * 1.1 + pitch, w: w - 3, size, pitch, lines: count },
@@ -301,7 +301,7 @@ export function rosterLines(feed: DeviceFeed, w: number, size: number): { first:
   const others = rest.map((o) => ({ code: o.k, value: isIdle(o) ? IDLE_WORD : pctText(o.p), level: isIdle(o) ? ("quiet" as const) : o.lv }));
   while (others.length > 1 && estW(others.map((o) => `${o.code} ${o.value}`).join("  "), size, 0.56) > w) others.pop();
   const state = stateWord(feed);
-  if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(",")[0]], w, size), level: "quiet" }, others };
+  if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(/[, ]/)[0]], w, size), level: "quiet" }, others };
   if (isIdle(win)) return { first: { text: firstFit([`${win.k}, not running`, win.k], w, size), level: "quiet" }, others };
   if (feed.eta) return { first: { text: firstFit([...etaText(feed.eta).map((t) => `${win.k} · ${t}`), etaText(feed.eta).at(-1) ?? ""], w, size), level: "note" }, others };
   if (win.k !== "BAL" && hasReset(win)) {
