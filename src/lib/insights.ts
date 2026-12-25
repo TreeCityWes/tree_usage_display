@@ -18,6 +18,9 @@ const DAY = 24 * HOUR;
 
 /** Below this share of the window, an average says nothing yet. */
 export const TOO_EARLY = 0.05;
+/** Up to this share it is only a rough guess, and with under ROUGH_PCT used it is still nothing: 8% in the first minutes is no trend. */
+export const ROUGH = 0.15;
+const ROUGH_PCT = 20;
 /** A projection this high is close enough to the limit to say so. */
 export const TIGHT_PCT = 90;
 /** With less than this left in any window, a plan is nearly out. */
@@ -257,7 +260,7 @@ export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: n
   const length = start === null || resetAt === null ? null : resetAt - start;
   const elapsed = start === null || length === null ? null : Math.min(1, Math.max(0, (now - start) / length));
   const known = { pct, elapsed, pace: elapsed === null ? null : pct - elapsed * 100, resetAt };
-  const enough = elapsed !== null && elapsed >= TOO_EARLY;
+  const enough = elapsed !== null && elapsed >= (pct < ROUGH_PCT ? ROUGH : TOO_EARLY);
   const average = enough ? pct / elapsed : null;
 
   if (recent !== null) {
@@ -278,9 +281,10 @@ export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: n
   if (elapsed === null || start === null) {
     return unknown("the length of this window is not known", { ...known, level: floor === "ok" ? "unknown" : floor });
   }
-  if (average === null) return { ...base, ...known, state: "too-early", level: floor };
+  // Much used in no time is worth a look, even without a projection.
+  if (average === null) return { ...base, ...known, state: "too-early", level: window.level === "ok" ? "ok" : "warn" };
 
-  const confidence: Confidence = elapsed < 0.15 ? "low" : elapsed < 0.4 ? "medium" : "high";
+  const confidence: Confidence = elapsed < ROUGH ? "low" : elapsed < 0.4 ? "medium" : "high";
   const shared = { ...base, ...known, confidence, projected: average, basis: "average" as const };
   if (average > 100) {
     const runsOutAt = start + (now - start) * (100 / pct);
@@ -314,8 +318,9 @@ function byLimit(a: WindowOutlook, b: WindowOutlook): number {
   // Used up twice: the later reset is when it works again.
   if (a.state === "used-up") return (b.resetAt ?? Infinity) - (a.resetAt ?? Infinity) || 0;
   if (a.state === "runs-out") {
-    // The screens show the soonest recent estimate, so that one leads.
-    if (a.basis !== b.basis) return a.basis === "recent" ? -1 : 1;
+    // The screens show the soonest recent estimate, so that one leads. Rough guesses come last.
+    const trust = (w: WindowOutlook) => (w.basis === "recent" ? 0 : w.confidence === "low" ? 2 : 1);
+    if (trust(a) !== trust(b)) return trust(a) - trust(b);
     return (a.runsOutAt ?? 0) - (b.runsOutAt ?? 0);
   }
   return (b.projected ?? b.pct ?? 0) - (a.projected ?? a.pct ?? 0);
@@ -338,7 +343,9 @@ function sentenceFor(feed: FeedSnapshot, w: WindowOutlook, now: number): string 
       if (w.pct === 0) return `Nothing of the ${w.name} is used yet, and it resets ${reset}.`;
       return `At this pace the ${w.name} ${(w.projected ?? 0) >= TIGHT_PCT ? "only just lasts" : "lasts"}, with about ${pctWords(w.projected ?? 0)} used when it resets ${reset}.`;
     case "too-early":
-      return `The ${w.name} started over recently, so it is too early to judge the pace.`;
+      return (w.pct ?? 0) >= 10
+        ? `${pctWords(w.pct ?? 0)} of the ${w.name} is used already, and it has only just started over.`
+        : `The ${w.name} has only just started over, so it is too early to judge the pace.`;
     case "balance":
       return w.runsOutAt === null
         ? `${pctWords(100 - (w.pct ?? 0))} of the balance is left, and a balance never resets.`
@@ -470,8 +477,10 @@ export function summary(feeds: FeedSnapshot[], now: number): Summary {
   /** Whether these can be called safe: too early to judge is not. */
   const safe = (some: typeof known) => some.every(({ outlook }) => outlook.windows.every((w) => w.state === "lasts" || w.state === "idle"));
   // A balance running down has a time too.
-  const soon = known
-    .filter(({ outlook }) => outlook.binding?.state !== "used-up" && outlook.binding?.runsOutAt != null)
+  const running = known.filter(({ outlook }) => outlook.binding?.state !== "used-up" && outlook.binding?.runsOutAt != null);
+  const rough = running.filter(({ outlook }) => outlook.binding?.basis === "average" && outlook.binding.confidence === "low");
+  const soon = running
+    .filter((r) => !rough.includes(r))
     .sort((a, b) => (a.outlook.binding?.runsOutAt ?? 0) - (b.outlook.binding?.runsOutAt ?? 0));
   const level = known.reduce<OutlookLevel>((l, { outlook }) => worse(l, outlook.level), "ok");
 
@@ -484,17 +493,21 @@ export function summary(feeds: FeedSnapshot[], now: number): Summary {
       ? `${next.feed.label} is used up${back && ` until it resets ${back}`}`
       : `${capital(FEW[out.length] ?? String(out.length))} feeds are used up${back && `, and ${next.feed.label} is back first, ${back}`}`;
     const tail = soon.length === 0 ? "" : soon.length === 1 ? `, and ${soon[0].feed.label} is on course to run out` : `, and ${FEW[soon.length] ?? soon.length} more are on course to run out`;
-    return { level, sentence: `${lead}${tail || unknownNote}.` };
+    return { level, sentence: `${lead}${tail}.` };
   }
   if (soon.length > 0) {
     const first = soon[0];
     const when = aroundWords(first.outlook.binding!.runsOutAt!, now);
     const lead = soon.length === 1
       ? `${first.feed.label} is on course to run out ${when}`
-      : `${capital(FEW[soon.length] ?? String(soon.length))} feeds are on course to run out before they reset, ${first.feed.label} first, ${when}`;
+      : `${capital(FEW[soon.length] ?? String(soon.length))} feeds are on course to run out before they reset: ${first.feed.label} first, ${when}`;
     const rest = known.filter((r) => !soon.includes(r));
-    const tail = soon.length === 1 && rest.length > 0 && !silent && safe(rest) ? "; everything else lasts" : unknownNote;
+    const tail = soon.length === 1 && rest.length > 0 && !silent && safe(rest) ? "; everything else lasts" : "";
     return { level, sentence: `${lead}${tail}.` };
+  }
+  if (rough.length > 0) {
+    const who = rough.length === 1 ? rough[0].feed.label : `${capital(FEW[rough.length] ?? String(rough.length))} feeds`;
+    return { level, sentence: `${who} may run out early, but it is too soon to be sure.` };
   }
   const tight = known.filter(({ outlook }) => outlook.level === "warn" || outlook.level === "crit");
   if (tight.length > 0) {

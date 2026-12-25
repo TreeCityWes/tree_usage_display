@@ -1,0 +1,138 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "@/components/site-nav";
+import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton, StatusIcon, type IconName } from "@/components/ui";
+import { bestToUse, summary, upcomingResets, whenWords } from "@/lib/insights";
+import { HistorySection, type RangeDays } from "./history-section";
+import { LEVEL_STATUS, PaceList, ResetTimeline, UseNext } from "./outlook";
+import { useHistory, useSnapshot } from "./use-insights";
+
+const LEVEL_WORD = { ok: "On track", warn: "Needs an eye", crit: "Needs attention", unknown: "Not known" };
+
+export function Insights() {
+  const { snapshot, down } = useSnapshot();
+  const [range, setRange] = useState<RangeDays>("7");
+  const past = useHistory(Number(range));
+
+  const status = (
+    <ConnectionStatus state={down ? "down" : snapshot ? "live" : "connecting"} detail={down && snapshot ? "Showing the last readings" : undefined} />
+  );
+  if (!snapshot) {
+    return (
+      <AppShell active="insights" heading="Insights" status={status}>
+        {down ? (
+          <Card>
+            <EmptyState icon="unlink" title="The server did not answer" action={<Button icon="refresh" onClick={() => window.location.reload()}>Try again</Button>}>
+              Check that the usage monitor is running. This page keeps trying on its own.
+            </EmptyState>
+          </Card>
+        ) : (
+          <Loading />
+        )}
+      </AppShell>
+    );
+  }
+
+  const { now } = snapshot;
+  const roster = snapshot.feeds.filter((f) => f.enabled && f.configured && !f.ghost);
+  const wire = snapshot.device.th;
+  const title = snapshot.device.hdr;
+  if (roster.length === 0) {
+    return (
+      <AppShell active="insights" heading="Insights" title={title} wire={wire} status={status}>
+        <Card>
+          <EmptyState icon="gauge" title="Connect a feed first" action={<ButtonLink href="/config" icon="sliders" variant="primary">Open settings</ButtonLink>}>
+            Insights are worked out from your readings. Once a feed is connected, this page tells you whether each limit will last and which plan to use next.
+          </EmptyState>
+        </Card>
+      </AppShell>
+    );
+  }
+
+  const headline = summary(snapshot.feeds, now);
+  const list = bestToUse(snapshot.feeds, now);
+  const resets = upcomingResets(snapshot.feeds, now);
+  const next = resets[0];
+  const recorded = past.history?.feeds.length ?? 0;
+
+  return (
+    <AppShell
+      active="insights"
+      title={title}
+      wire={wire}
+      status={status}
+      heading={
+        <span className="flex max-w-4xl items-start gap-3">
+          <StatusIcon state={LEVEL_STATUS[headline.level]} label={LEVEL_WORD[headline.level]} size={30} className="mt-0.5 shrink-0" />
+          <span>{headline.sentence}</span>
+        </span>
+      }
+      intro={next && `Next to reset: ${next.label}, ${next.name}, ${whenWords(next.at, now)}.`}
+    >
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <UseNext list={list} feeds={snapshot.feeds} />
+        <ResetTimeline resets={resets} now={now} />
+      </div>
+      <PaceList feeds={roster} now={now} />
+
+      {past.history && recorded > 0 ? (
+        <HistorySection
+          history={past.history}
+          days={past.days}
+          range={range}
+          onRangeChange={setRange}
+          loading={past.loading}
+          error={past.error}
+          onRetry={past.retry}
+          feeds={snapshot.feeds}
+          now={now}
+        />
+      ) : past.history ? (
+        <NewInstall />
+      ) : past.error ? (
+        <Card>
+          <EmptyState icon="warn" title="The history could not be loaded" action={<Button icon="refresh" onClick={past.retry}>Try again</Button>}>{past.error}</EmptyState>
+        </Card>
+      ) : (
+        <Card aria-busy="true"><Skeleton className="h-64 w-full" /></Card>
+      )}
+    </AppShell>
+  );
+}
+
+const COMING: { icon: IconName; when: string; what: string }[] = [
+  { icon: "chart", when: "Within the hour", what: "A chart of each limit, with a reading every ten minutes." },
+  { icon: "gauge", when: "After the first day", what: "Which hours of the week you use the most. Two weeks make it dependable." },
+  { icon: "refresh", when: "After a full period", what: "How high you usually get, how often you hit the limit, and how much goes unused. For a weekly limit that takes until its second reset." },
+];
+
+function NewInstall() {
+  return (
+    <Card>
+      <h2 className="font-heading text-lg font-semibold text-text">Your history starts now</h2>
+      <p className="mt-0.5 text-sm text-dim">Nothing is recorded yet. Leave the server running and this fills in by itself.</p>
+      <ol className="mt-5 grid gap-5 sm:grid-cols-3">
+        {COMING.map(({ icon, when, what }) => (
+          <li key={when} className="border-t-2 border-line pt-3">
+            <p className="flex items-center gap-2 text-base font-medium text-text"><Icon name={icon} size={18} className="text-accent" />{when}</p>
+            <p className="mt-1 text-sm text-pretty text-dim">{what}</p>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+function Loading() {
+  return (
+    <div aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-5">
+      <Skeleton className="h-8 w-2/3" />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Skeleton className="h-72 w-full" />
+        <Skeleton className="h-72 w-full" />
+      </div>
+      <Skeleton className="h-64 w-full" />
+    </div>
+  );
+}

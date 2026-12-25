@@ -385,7 +385,7 @@ export type HistoryWindow = {
   key: WindowKey;
   /** Display label of the meter ("5H", "W", "M", "BAL"). */
   code: string;
-  /** [epoch ms, percent of the limit], oldest first, at most 500; may exceed 100. */
+  /** [epoch ms, percent of the limit], oldest first, at most 500 unless asked for in full; may exceed 100. */
   points: [number, number][];
   /** When the window reset, epoch ms, oldest first. */
   resets: number[];

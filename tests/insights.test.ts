@@ -129,6 +129,9 @@ describe("windowOutlook", () => {
 
   it("does not judge a window that has just reset", () => {
     expect(look(win("week", "W", 3, 7 * DAY - 3 * HOUR))).toMatchObject({ state: "too-early", level: "ok", projected: null, confidence: "none" });
+    // 8% six minutes into an hour is one request, not a pace.
+    expect(look(win("hour", "H", 8, 54 * 60_000)).state).toBe("too-early");
+    expect(look(win("hour", "H", 8, 50 * 60_000)).state).toBe("lasts");
     // A month of 31 days never counts as more than whole.
     expect(look({ ...win("week", "M", 1, 0), resetAt: NOW + 31 * DAY })).toMatchObject({ state: "too-early", elapsed: 0 });
   });
@@ -233,7 +236,9 @@ describe("feedOutlook", () => {
     expect(say([win("week", "W", 30, 3.5 * DAY)])).toBe("At this pace the weekly limit lasts, with about 60% used when it resets Saturday at 10 PM.");
     expect(say([win("week", "W", 48, 3.5 * DAY)])).toContain("only just lasts, with about 96% used");
     expect(say([win("week", "W", 0, 3.5 * DAY)])).toBe("Nothing of the weekly limit is used yet, and it resets Saturday at 10 PM.");
-    expect(say([win("week", "W", 1, 6.9 * DAY)])).toContain("too early");
+    expect(say([win("week", "W", 1, 6.9 * DAY)])).toBe("The weekly limit has only just started over, so it is too early to judge the pace.");
+    expect(say([win("week", "W", 71, 6.9 * DAY)])).toBe("71% of the weekly limit is used already, and it has only just started over.");
+    expect(look(win("week", "W", 71, 6.9 * DAY)).level).toBe("warn");
     expect(say([win("week", "BAL", 40, 0)])).toBe("60% of the balance is left, and a balance never resets.");
     expect(say([win("hour", "5H", 0, 0, { idle: true })])).toBe("The 5-hour limit is not running and starts with your next use.");
     expect(say([win("week", "W", 10, DAY)], { stale: true, checkedAt: NOW - 3 * HOUR })).toBe("The last reading came today at 7 AM, so the pace is unknown.");
@@ -306,7 +311,7 @@ describe("summary", () => {
     expect(say(fine, hot, out)).toBe("Kimi is used up until it resets Friday at 3 PM, and Claude is on course to run out.");
     expect(say(fine, fine)).toBe("You are fine: every limit lasts until it resets.");
     expect(say(fine, quiet)).toBe("You are fine: every limit lasts until it resets, and Grok cannot be judged.");
-    expect(say(hot, feed("Z", [win("week", "W", 80, 3 * DAY)]))).toBe("Two feeds are on course to run out before they reset, Claude first, around 11:40 AM.");
+    expect(say(hot, feed("Z", [win("week", "W", 80, 3 * DAY)]))).toBe("Two feeds are on course to run out before they reset: Claude first, around 11:40 AM.");
     expect(say(quiet)).toContain("Nothing has reported recently");
     expect(say({ ...fine, configured: false }, { ...hot, ghost: true })).toBe("No feeds are connected yet.");
   });
@@ -315,6 +320,16 @@ describe("summary", () => {
     const young = feed("New", [win("week", "W", 1, 6.9 * DAY)]);
     expect(say(fine, young)).toBe("Nothing is on course to run out.");
     expect(say(hot, young)).toBe("Claude is on course to run out around 11:40 AM.");
+  });
+
+  it("does not lead with a rough guess", () => {
+    // Six minutes into an hour with 37% used.
+    const early = feed("Cursor", [win("hour", "H", 37, 54 * 60_000)]);
+    expect(feedOutlook(early, NOW).binding).toMatchObject({ state: "runs-out", confidence: "low", level: "warn" });
+    expect(say(fine, early)).toBe("Cursor may run out early, but it is too soon to be sure.");
+    expect(say(hot, early)).toBe("Claude is on course to run out around 11:40 AM.");
+    // The firm estimate speaks for the feed even when the rough one is sooner.
+    expect(feedOutlook(feed("x", [win("hour", "H", 37, 54 * 60_000), win("week", "W", 80, 3 * DAY)]), NOW).binding?.code).toBe("W");
   });
 
   it("carries the worst level", () => {

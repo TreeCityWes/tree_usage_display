@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { readSessionGuard } from "@/lib/admin-auth";
-import { HISTORY_RETENTION_DAYS, readHistory } from "@/lib/history";
+import { HISTORY_RETENTION_DAYS, HISTORY_SERIES_POINTS, readHistory } from "@/lib/history";
 import { readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-/** Recorded usage: `?days=1..90` (default 7), `?feed=<id>` for one feed. The shape is HistoryPayload. */
+/** Recorded usage: `?days=1..90` (default 7), `?feed=<id>` for one feed, `?detail=full` for every point. The shape is HistoryPayload. */
 export async function GET(request: Request) {
   const denied = readSessionGuard(request);
   if (denied) return denied;
@@ -27,7 +27,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    return NextResponse.json(await readHistory(store, Date.now(), days, feed), {
+    const max = params.get("detail") === "full" ? Infinity : HISTORY_SERIES_POINTS;
+    return NextResponse.json(await readHistory(store, Date.now(), days, feed, max), {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {

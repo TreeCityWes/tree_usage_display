@@ -331,9 +331,16 @@ function windowPoints(series: Cache["series"], feedId: string, key: WindowKey, f
 /**
  * The payload of GET /api/history. Lists the enabled feeds that have points in
  * range, in the user's order; `feedId` picks one feed, on or off, with or
- * without points. Throws when the file cannot be read.
+ * without points. A window has at most `max` points; Infinity gives every
+ * recorded one, which sums and cycle counts need. Throws when the file cannot be read.
  */
-export async function readHistory(store: Store, now: number, days: number, feedId?: string): Promise<HistoryPayload> {
+export async function readHistory(
+  store: Store,
+  now: number,
+  days: number,
+  feedId?: string,
+  max = HISTORY_SERIES_POINTS,
+): Promise<HistoryPayload> {
   const { series } = await enqueue(load);
   const from = now - days * DAY;
   const feeds = store.feeds
@@ -351,7 +358,7 @@ export async function readHistory(store: Store, now: number, days: number, feedI
         return [{
           key,
           code,
-          points: downsample(points.map((p): [number, number] => [p.t, p.p])),
+          points: downsample(points.map((p): [number, number] => [p.t, p.p]), max),
           resets: points.flatMap((p) => (p.x !== undefined && p.x >= from ? [p.x] : [])),
         }];
       }),
