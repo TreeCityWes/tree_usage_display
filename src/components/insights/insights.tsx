@@ -34,7 +34,7 @@ export function Insights() {
     );
   }
 
-  const { now } = snapshot;
+  const { now, demo } = snapshot;
   const roster = snapshot.feeds.filter((f) => f.enabled && f.configured && !f.ghost);
   const wire = snapshot.device.th;
   const title = snapshot.device.hdr;
@@ -70,6 +70,12 @@ export function Insights() {
       }
       intro={next && `Next to reset: ${next.label}, ${next.name}, ${whenWords(next.at, now)}.`}
     >
+      {demo && (
+        <p className="flex items-start gap-2 rounded-md border border-warn/60 bg-soft-warn px-4 py-3 text-sm text-text">
+          <Icon name="play" size={18} className="mt-px text-warn" />
+          Demo mode is on. This page still shows your own readings, which are paused until you leave it on the dashboard.
+        </p>
+      )}
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <UseNext list={list} feeds={snapshot.feeds} />
         <ResetTimeline resets={resets} now={now} />

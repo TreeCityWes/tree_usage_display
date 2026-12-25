@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { Button, Card, CardHeader, Disclosure, EmptyState, InfoTip, Segmented, useToast } from "@/components/ui";
-import { feedOutlook, limitName, whenWords, aroundWords, windowStart, type OutlookLevel } from "@/lib/insights";
+import { feedOutlook, limitName, runOutKind, whenWords, aroundWords, windowStart, type OutlookLevel } from "@/lib/insights";
 import type { FeedSnapshot, HistoryFeed, HistoryPayload, HistoryWindow } from "@/lib/types";
 import type { ChartPoint } from "@/lib/ui-chart";
 import { cn } from "@/lib/utils";
@@ -97,7 +97,7 @@ export function HistorySection({ history, days, range, onRangeChange, loading, e
     if (outlook && outlook.pct !== null && outlook.projected !== null && outlook.resetAt !== null && lines[i].mode === "readings") {
       const out = outlook.runsOutAt;
       forecast = [{ t: until, v: outlook.pct }, out === null ? { t: outlook.resetAt, v: outlook.projected } : { t: out, v: 100 }];
-      forecastEnd = out === null ? `about ${Math.round(outlook.projected)}% at the reset` : `runs out ${aroundWords(out, now)}`;
+      forecastEnd = out === null ? `about ${Math.round(outlook.projected)}% at the reset` : `${runOutKind(outlook) === "rough" ? "may run out" : "runs out"} ${aroundWords(out, now)}`;
     }
     const last = window.points[window.points.length - 1];
     const latest = `${Math.round(last[1])}% ${until - last[0] < 0.5 * HOUR ? "now" : "at the last reading"}`;
