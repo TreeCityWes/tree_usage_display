@@ -27,7 +27,7 @@ describe("faces", () => {
   it("lists classic first, with unique keys", () => {
     expect(FACE_KEYS[0]).toBe(DEFAULT_FACE_KEY);
     expect(new Set(FACE_KEYS).size).toBe(FACE_KEYS.length);
-    expect(FACE_KEYS).toHaveLength(16);
+    expect(FACE_KEYS).toHaveLength(18);
   });
 
   it("marks classic and the four cheap faces as CYD faces", () => {
