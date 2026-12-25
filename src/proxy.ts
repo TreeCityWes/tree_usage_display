@@ -114,6 +114,19 @@ function forbidden(error: string): Response {
   return NextResponse.json({ error }, { status: 403 });
 }
 
+/**
+ * `npm run firmware:bundle` writes to public/firmware, which Next serves after a restart. An image built with
+ * secrets.h holds the Wi-Fi password, and nothing fetches it from there: a board uses /api/firmware/image.
+ */
+function isBuiltFirmware(request: Request): boolean {
+  const { pathname } = new URL(request.url);
+  try {
+    return /^\/+firmware(\/|$)/i.test(decodeURIComponent(pathname));
+  } catch {
+    return false; // Not a path Next can map to a file either.
+  }
+}
+
 /** The decision alone, on a plain Request, so tests can exercise it directly. */
 export function perimeterCheck(request: Request): Response | null {
   const host = request.headers.get("host");
@@ -122,6 +135,7 @@ export function perimeterCheck(request: Request): Response | null {
       "Host not allowed. Reach this server by IP, localhost, a *.ts.net name, or add the name to ALLOWED_HOSTS.",
     );
   }
+  if (isBuiltFirmware(request)) return NextResponse.json({ error: "Not found." }, { status: 404 });
   if (MUTATING.has(request.method) && request.url.includes("/api/")) {
     const pathname = new URL(request.url).pathname;
     if (pathname.startsWith("/api/")) {

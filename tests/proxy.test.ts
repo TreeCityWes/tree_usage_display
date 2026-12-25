@@ -130,6 +130,15 @@ describe("proxy perimeter", () => {
       ).toBeNull();
     });
 
+    it("keeps built firmware, which can hold the Wi-Fi password, off the web", () => {
+      const get = (path: string) => perimeterCheck(req({ url: `http://localhost${path}`, headers: { host: "localhost" } }))?.status;
+      for (const path of ["/firmware/usage-monitor-app.bin", "/%66irmware/firmware.factory.bin", "//firmware/x", "/firmware%2Fx"]) {
+        expect(get(path), path).toBe(404);
+      }
+      expect(get("/api/firmware/image")).toBeUndefined();
+      expect(get("/firmware-notes")).toBeUndefined();
+    });
+
     it("blocks a cross-origin browser write and allows the same-origin one", () => {
       const cross = perimeterCheck(
         new Request("http://localhost:43127/api/config", {
