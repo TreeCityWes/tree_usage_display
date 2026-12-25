@@ -97,7 +97,7 @@ export function canopyCell(box: CydRect, n: number, i: number): CanopyCydCell {
     const numY = y + Math.max(0, idiv(up - numH - 3 - lines * PITCH, 2));
     return {
       cell, size, cx: x + 1 + idiv(size, 2), ground: y + up, numKind, numX, numY, numW, numH,
-      nameY: y + up + 6, nameBig, lineX: numX, lineY: numY + numH + 4, lineW: numW, lines,
+      nameY: y + up + 6, nameBig, lineX: numX, lineY: numY + numH + 3, lineW: numW, lines,
     };
   }
   const nameBig = w >= 150;
@@ -250,10 +250,10 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
     tree(d, c, canopySpecies(f.name), w ? idiv(clampPct(w.pct), 5) : 0, muted ? INK.line : INK.dim, w ? kitLevelInk(w.lv, muted) : quiet);
   }
 
-  const nameW = c.cell.w - 6;
+  const nameW = c.cell.w - 3;
   const cap = c.nameBig ? M.cap : S.cap;
   const name = c.nameBig && kitWidth(M, f.name) <= nameW ? M : S;
-  kitText(d, name, kitFit(name, f.name, nameW), c.cell.x + 3, c.nameY + idiv(cap - name.cap, 2), text);
+  kitText(d, name, kitFit(name, f.name, nameW), c.cell.x + 2, c.nameY + idiv(cap - name.cap, 2), text);
 
   let end = c.numX;
   if (w) end = number(d, c, w.pct, muted ? 0 : w.lv, muted ? quiet : w.lv ? kitLevelInk(w.lv, false) : text, kitLevelInk(w.lv, muted));

@@ -23,7 +23,7 @@ Some things worth knowing:
 
 ## Faces, palettes and programmes
 
-A **face** is the way a display draws your feeds. A **palette** is the nine colours it uses. The phone draws every face. The CYD draws Classic, Signal Plan, Drawer Meters, Filament Bay and Flood, and shows Classic for the others.
+A **face** is the way a display draws your feeds. A **palette** is the nine colours it uses. The phone draws every face. The CYD draws Classic, Signal Plan, Drawer Meters, Filament Bay, Flood, Numerals, Canopy and Departures, and shows Classic for the others. A CYD with firmware from before Numerals, Canopy and Departures shows Classic for those three until you update it.
 
 The server can also change the look by the clock: at set times, or by taking turns. It can keep up to 24 palettes of your own. The [API](api.md#settings) describes both, as `programme` and `savedThemes`.
 

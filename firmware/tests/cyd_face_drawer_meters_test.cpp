@@ -1,5 +1,5 @@
 // Host test for the Drawer Meters CYD face (firmware/include/cyd_face_drawer_meters.h). Run from the repo root:
-//   zig c++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include -Ifirmware/tests \
+//   zig c++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include -Ifirmware/tests
 //     firmware/tests/cyd_face_drawer_meters_test.cpp -o t.exe && t.exe
 // It draws every scenario (n = 0..8, portrait and landscape, every feed state, two inks, link up and lost) on
 // the recording device and checks it with faceCheck, that every primitive (text included) sits inside its own

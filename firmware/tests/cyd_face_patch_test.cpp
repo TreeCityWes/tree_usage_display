@@ -78,6 +78,20 @@ int main() {
           if (got.px != want.px) printf("face %d %s: %s patched to %s differs from a full render\n", face, land ? "land" : "port", a.name.c_str(), b.name.c_str()), bad++;
           pairs++;
         }
+  // A tap in the middle of a feed's cell opens that feed, on Numerals' stage the staged one.
+  for (int land = 0; land < 2; land++)
+    for (int m = 2; m <= 8; m++) {
+      const CydRect box = cydFaceBox(land ? 320 : 240, land ? 240 : 320);
+      const CydNumeralsPlan p = cydNumeralsPlan(box, m);
+      bad += cydFaceHit(CYD_FACE_NUMERALS, box, m, p.stage.x + p.stage.w / 2, p.stage.y + 60, m - 1) != m - 1;
+      for (int i = 0; i < m; i++) {
+        const CydRect c[3] = {cydCanopyCell(box, m, i).cell, cydBoardRow(box, m, i).row, cydNumeralsItem(p, i)};
+        for (int k = 0; k < 3; k++) {
+          const int hit = cydFaceHit(faces[k], box, m, c[k].x + c[k].w / 2, c[k].y + c[k].h / 2, 0);
+          if (hit != i) printf("face %d n=%d %s: a tap on feed %d opens %d\n", faces[k], m, land ? "land" : "port", i, hit), bad++;
+        }
+      }
+    }
   // Anything a patch cannot fix renders in full; the footer is a rect of its own.
   CydFaceFeed f[8];
   const int n = sceneFeeds(s, sceneNamed(s, "eight"), f);

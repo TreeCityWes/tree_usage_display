@@ -30,13 +30,16 @@ describe("faces", () => {
     expect(FACE_KEYS).toHaveLength(18);
   });
 
-  it("marks classic and the four cheap faces as CYD faces", () => {
+  it("marks the faces the CYD firmware draws", () => {
     expect(FACE_LIST.filter((f) => f.cyd).map((f) => f.key)).toEqual([
       "classic",
       "signal-plan",
       "drawer-meters",
       "filament-bay",
       "flood",
+      "numerals",
+      "canopy",
+      "departures",
     ]);
   });
 
@@ -47,6 +50,7 @@ describe("faces", () => {
     expect(isValidFaceKey("Halo")).toBe(false);
     expect(cydFace("halo")).toBe("classic");
     expect(cydFace("flood")).toBe("flood");
+    expect(cydFace("canopy")).toBe("canopy");
     expect(cydFace("nope")).toBe("classic");
   });
 });

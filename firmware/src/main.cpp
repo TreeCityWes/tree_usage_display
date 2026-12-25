@@ -9,7 +9,7 @@
 #include "cyd_raster.h"  // §4 the dial's arc and wedge raster (TFT_eSPI 2.5.43 port), in panel coordinates
 #include "cyd_touch.h"   // where a tap lands and what it opens, host-tested
 #include "cyd_link.h"    // a lost link in words, retry pace, Wi-Fi watch, frame hash, host-tested
-#include "cyd_face.h"    // display faces: the roster page as Signal Plan, Drawer Meters, Filament Bay or Flood
+#include "cyd_face.h"    // display faces: the roster page as Signal Plan, Flood, Canopy, Departures and so on
 #include "cyd_face_patch.h"
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
@@ -3676,7 +3676,7 @@ void handleTouch(uint32_t now) {
   noteManualFlip(now);
 #if TOUCH_ZONES
   const int hit = screen >= pageCount ? -1
-                  : faceOn()          ? cydFaceHit(g_face, cydFaceBox(scrW, scrH), feedCount, at.x, at.y)
+                  : faceOn()          ? cydFaceHit(g_face, cydFaceBox(scrW, scrH), feedCount, at.x, at.y, faceShown.stage)
                                       : cydTouchRow(at.y, scrH, feedCount);
   const int next = cydTouchScreen(screen, feedCount, at.y, scrH, hit);
   if (next == screen) dismissOtaFail();

@@ -15,6 +15,8 @@ The factory image from `npm run firmware:bundle`, `npm run flash` and the browse
 
 **Code ported from TFT_eSPI.** `firmware/include/cyd_raster.h` is this project's own file, but it contains code copied and adapted from TFT_eSPI 2.5.43 (`TFT_eSPI.cpp` and `TFT_eSPI.h`): the dial's raster routines `drawSmoothArc`, `drawArc`, `drawWedgeLine` and `drawWideLine`, with their helpers `alphaBlend` / `fastBlend`, `sqrt_fraction` and `wedgeLineDistance`. They were moved to panel coordinates so that a strip render and a full render give the same pixels. That code stays under Bodmer's FreeBSD licence (Copyright (c) 2023 Bodmer). The file carries the copyright notice, the two conditions and the disclaimer in full, so they travel with the source; this section is the notice for binary images. The port is checked against the exact 2.5.43 pin, so the pin and the port must change together.
 
+**Glyphs from Archivo.** `firmware/include/cyd_glyphs.h` and `src/lib/cyd-faces/glyphs.ts` hold letters and figures rasterised from the [Archivo](https://github.com/Omnibus-Type/Archivo) typeface by `firmware/tools/make_cyd_glyphs.py`. The Canopy, Departures and Numerals faces draw with them on the CYD and in its preview. Copyright 2020 The Archivo Project Authors. That data is under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/), not the MIT licence.
+
 The Arduino core is LGPL-2.1. Because this project's full source and build setup are public, you can rebuild the image with a changed core: run `npm run firmware:bundle` after editing it.
 
 ## Web app (server, dashboard, phone display)

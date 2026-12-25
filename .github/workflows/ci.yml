@@ -38,4 +38,12 @@ jobs:
           /tmp/cyd-touch-test
           g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_link_test.cpp -o /tmp/cyd-link-test
           /tmp/cyd-link-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_canopy_test.cpp -o /tmp/cyd-face-canopy-test -lm
+          /tmp/cyd-face-canopy-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_departures_test.cpp -o /tmp/cyd-face-departures-test -lm
+          /tmp/cyd-face-departures-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_numerals_test.cpp -o /tmp/cyd-face-numerals-test -lm
+          /tmp/cyd-face-numerals-test
+          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_patch_test.cpp -o /tmp/cyd-face-patch-test -lm
+          /tmp/cyd-face-patch-test
       - run: npm run build

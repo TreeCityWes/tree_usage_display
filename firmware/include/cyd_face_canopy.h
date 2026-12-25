@@ -96,7 +96,7 @@ static inline CydCanopyCell cydCanopyCell(const CydRect& box, int n, int i) {
     o.numY = (int16_t)(y + cydKitMax(0, (ground - o.numH - 3 - o.lines * CYD_CANOPY_PITCH) / 2));
     o.lineX = o.numX;
     o.lineW = o.numW;
-    o.lineY = (int16_t)(o.numY + o.numH + 4);
+    o.lineY = (int16_t)(o.numY + o.numH + 3);
     return o;
   }
   o.numKind = h < 110 ? 0 : w >= 150 ? 2 : 1;
@@ -260,11 +260,11 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
 
   char s[32], t[24];
   const CydGlyphFont& nf = c.nameBig ? CYD_FONT_M : CYD_FONT_S;
-  const int nameW = c.cell.w - 6;
+  const int nameW = c.cell.w - 3;
   const bool big = c.nameBig && cydKitWidth(nf, f.name) <= nameW;
   const CydGlyphFont& name = big ? nf : CYD_FONT_S;
   cydKitFit(name, f.name, nameW, s, sizeof(s));
-  cydKitText(dev, name, s, c.cell.x + 3, c.nameY + (nf.cap - name.cap) / 2, text);
+  cydKitText(dev, name, s, c.cell.x + 2, c.nameY + (nf.cap - name.cap) / 2, text);
 
   int end = c.numX;
   if (w) end = cydCanopyNumber(dev, c, w->pct, muted ? 0 : w->lv, muted ? quiet : w->lv ? cydFaceLevelInk(ink, w->lv, false) : text,

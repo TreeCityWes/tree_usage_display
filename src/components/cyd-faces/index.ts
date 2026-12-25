@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { CanopyCydFace, DeparturesCydFace, NumeralsCydFace } from "@/components/cyd-faces/scene";
 import { DrawerMetersCydFace } from "@/components/cyd-faces/drawer-meters";
 import { FilamentBayCydFace } from "@/components/cyd-faces/filament-bay";
 import { FloodCydFace } from "@/components/cyd-faces/flood";
@@ -14,4 +15,7 @@ export const CYD_FACE_PREVIEWS: Partial<Record<string, ComponentType<CydFacePrev
   "drawer-meters": DrawerMetersCydFace,
   "filament-bay": FilamentBayCydFace,
   "flood": FloodCydFace,
+  "canopy": CanopyCydFace,
+  "departures": DeparturesCydFace,
+  "numerals": NumeralsCydFace,
 };

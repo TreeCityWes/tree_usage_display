@@ -9,6 +9,8 @@
  */
 import { advanceClock, clockFace, type ClockFormat } from "@/lib/clock";
 import { cydFaceBox, cydFaceHit, panelSize } from "@/lib/cyd-face";
+import { kitFeed } from "@/lib/cyd-faces/kit";
+import { numeralsStage } from "@/lib/cyd-faces/numerals";
 import { cydFace } from "@/lib/faces";
 import {
   CONTENT_BOTTOM_INSET,
@@ -68,10 +70,12 @@ export function cydTouchScreen(screen: number, feeds: number, y: number, scrH: n
 export function screenAtTap(payload: DevicePayload | null, screen: number, x: number, y: number): number {
   const landscape = payload?.o === 1;
   const { h } = panelSize(landscape);
-  const feeds = screenFeeds(payload).length;
+  const shown = screenFeeds(payload);
+  const feeds = shown.length;
   const face = cydFace(payload?.fc);
+  const stage = face === "numerals" ? numeralsStage(shown.map(kitFeed)) : -1;
   const hit =
-    screen > 0 ? -1 : face === "classic" ? cydTouchRow(y, h, feeds) : cydFaceHit(face, cydFaceBox(landscape), feeds, x, y);
+    screen > 0 ? -1 : face === "classic" ? cydTouchRow(y, h, feeds) : cydFaceHit(face, cydFaceBox(landscape), feeds, x, y, stage);
   return cydTouchScreen(screen, feeds, y, h, hit);
 }
 

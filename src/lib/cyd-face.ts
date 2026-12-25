@@ -95,13 +95,24 @@ export type CydFacePreviewProps = {
 };
 
 /**
- * cydFaceHit: the feed under a tap at panel pixel (x, y), or -1. Every face so far lays its feeds out with
- * cydFaceGrid; one that does not adds a case here and in firmware/include/cyd_face.h.
+ * cydFaceHit: the feed under a tap at panel pixel (x, y), or -1. A face not laid out by cydFaceGrid has a case
+ * here and in firmware/include/cyd_face.h. `stage`: the plan Numerals shows large, which its stage opens.
  */
-export function cydFaceHit(_face: string, box: CydRect, feeds: number, x: number, y: number): number {
+export function cydFaceHit(face: string, box: CydRect, feeds: number, x: number, y: number, stage = -1): number {
   const n = Math.min(8, feeds);
   if (n <= 0) return -1;
-  const { cols, rows } = cydFaceGrid(box, n, 0);
+  const land = box.w > box.h;
+  let { cols, rows } = cydFaceGrid(box, n, 0);
+  if (face === "canopy" && n === 3) [cols, rows] = land ? [3, 1] : [1, 3];
+  if (face === "departures") [cols, rows] = [1, n];
+  if (face === "numerals") {
+    rows = n > 4 ? 2 : 1;
+    cols = Math.ceil(n / rows);
+    const h = rows * (land ? (rows === 2 ? 28 : 40) : 42);
+    const top = box.y + box.h - h;
+    if (y < top) return stage;
+    box = { x: box.x, y: top, w: cols * Math.trunc(box.w / cols), h };
+  }
   const cell = (v: number, from: number, size: number, count: number) =>
     Math.min(count - 1, Math.max(0, Math.trunc(((v - from) * count) / size)));
   const i = cell(y, box.y, box.h, rows) * cols + cell(x, box.x, box.w, cols);

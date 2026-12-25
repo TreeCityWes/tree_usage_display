@@ -145,11 +145,17 @@ void cydFaceDraw(uint8_t face, D& dev, const CydRect& box, const CydFaceFeed* f,
   }
 }
 
-// The feed under a tap at panel pixel (x, y), or -1. Every face so far lays its feeds out with cydFaceGrid; a face
-// that does not adds a case here, and to cydFaceHit in src/lib/cyd-face.ts.
-static inline int cydFaceHit(uint8_t face, const CydRect& box, int n, int x, int y) {
-  (void)face;
+// The feed under a tap at panel pixel (x, y), or -1. A face not laid out by cydFaceGrid has a case here, and in
+// cydFaceHit in src/lib/cyd-face.ts. stage: the plan Numerals shows large (cydNumeralsStage), which its stage opens.
+static inline int cydFaceHit(uint8_t face, const CydRect& box, int n, int x, int y, int stage = -1) {
   if (n > 8) n = 8;
-  const CydFaceGrid g = cydFaceGrid(box, n, 0);
+  CydFaceGrid g = cydFaceGrid(box, n, 0);
+  if (face == CYD_FACE_CANOPY) g = cydCanopyGrid(box, n);
+  if (face == CYD_FACE_DEPARTURES) g.cols = 1, g.rows = (int16_t)n;
+  if (face == CYD_FACE_NUMERALS && n > 0) {
+    const CydNumeralsPlan p = cydNumeralsPlan(box, n);
+    if (y < p.strip.y) return stage;
+    return cydTouchCell(x, y, p.strip.x, p.strip.y, p.cols * p.cellW, p.strip.h, p.cols, p.rows, n);
+  }
   return cydTouchCell(x, y, box.x, box.y, box.w, box.h, g.cols, g.rows, n);
 }

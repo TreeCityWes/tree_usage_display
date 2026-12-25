@@ -35,9 +35,9 @@ export const FACE_LIST: readonly FaceSpec[] = [
   { key: "transit", name: "Transit", pitch: "A metro map: each plan is a line, its train at today's usage.", cyd: false },
   { key: "almanac", name: "Almanac", pitch: "A printed page: large figures, hairlines and plain sentences.", cyd: false },
   { key: "arcade", name: "Arcade", pitch: "Every plan is a player with an energy bar that runs down.", cyd: false },
-  { key: "numerals", name: "Numerals", pitch: "One plan at a time, as large as the screen allows.", cyd: false },
-  { key: "canopy", name: "Canopy", pitch: "Every plan is a tree; its leaves are the allowance left.", cyd: false },
-  { key: "departures", name: "Departures", pitch: "A split-flap station board: how full, how long, last call.", cyd: false },
+  { key: "numerals", name: "Numerals", pitch: "One plan at a time, as large as the screen allows.", cyd: true },
+  { key: "canopy", name: "Canopy", pitch: "Every plan is a tree; its leaves are the allowance left.", cyd: true },
+  { key: "departures", name: "Departures", pitch: "A split-flap station board: how full, how long, last call.", cyd: true },
 ] as const;
 
 export const FACE_KEYS: readonly string[] = FACE_LIST.map((face) => face.key);
