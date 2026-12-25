@@ -39,6 +39,8 @@ export type FeedMarks = {
   /** Last level event logged while no destination was set up. */
   notedAt?: number;
   stale?: true;
+  /** It has been critical and not back to normal since, so an all-clear is due however slowly it eases. */
+  crit?: true;
   windows: Partial<Record<WindowKey, WindowMark>>;
 };
 

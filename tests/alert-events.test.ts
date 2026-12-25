@@ -133,8 +133,17 @@ describe("alert runs", () => {
       ]);
     });
 
-    it("as it always has, sends no recovery to a feed that eases down through the warning band", async () => {
-      for (const pct of [92, 80, 12]) await at(pct);
+    it("sends the recovery once a feed is normal again, also when it eases down through the warning band", async () => {
+      for (const pct of [92, 80, 75]) await at(pct);
+      expect(sent).toHaveLength(1);
+      restart();
+      for (const pct of [74, 12, 30, 75, 12]) await at(pct);
+      expect(texts().map((t) => t.split(" of its")[0])).toEqual(["Claude at 92%", "Claude recovered, now 12%"]);
+    });
+
+    it("owes no recovery to a feed that never got past the warning band", async () => {
+      await prefs({ onWarn: true });
+      for (const pct of [75, 80, 12]) await at(pct);
       expect(sent).toHaveLength(1);
     });
 

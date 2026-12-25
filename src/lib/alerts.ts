@@ -107,11 +107,14 @@ type LevelStep = { kind?: Exclude<AlertKind, "stale" | "reset"> };
 
 /**
  * What a level change calls for. The hourly limit holds back repeat criticals
- * and warnings; a recovery is the all-clear and always goes out.
+ * and warnings; a recovery is the all-clear and always goes out, once, when the
+ * feed is normal again. Easing into the warning band is not that yet.
  */
 function levelStep(
   feed: FeedSnapshot,
   prevLevel: FeedAlertState["level"],
+  /** Critical at some point since it was last normal. */
+  wasCrit: boolean,
   prefs: Required<AlertPrefs>,
   now: number,
   lastAt: number | undefined,
@@ -119,7 +122,7 @@ function levelStep(
   quiet: boolean,
 ): LevelStep {
   const within = (at: number | undefined, ms: number) => at !== undefined && now - at < ms;
-  if (feed.level === "ok") return prevLevel === "crit" && prefs.onRecover ? { kind: "recover" } : {};
+  if (feed.level === "ok") return wasCrit && prefs.onRecover ? { kind: "recover" } : {};
   if (feed.level === "crit" && prefs.onCrit) {
     if (prevLevel !== "crit") return within(lastAt, ALERT_COOLDOWN_MS) ? {} : { kind: "crit" };
     const due = prefs.reminderMin > 0 && !within(lastAt, prefs.reminderMin * 60_000 - REMINDER_SLACK_MS);
@@ -228,8 +231,11 @@ export function alertTransitions(
       if (prev) alerts[feed.id] = prev;
     } else {
       const lastAt = remote ? prev?.notifiedAt : mark.notedAt;
-      const { kind } = levelStep(feed, prev?.level ?? "ok", prefs, now, lastAt, mark.warnedAt, quiet);
+      const wasCrit = prev?.level === "crit" || (prev?.level === "warn" && mark.crit === true);
+      const { kind } = levelStep(feed, prev?.level ?? "ok", wasCrit, prefs, now, lastAt, mark.warnedAt, quiet);
       if (kind) found.push(windowEvent(kind, config, state, feed, now));
+      if (feed.level === "crit" || (feed.level === "warn" && wasCrit)) mark.crit = true;
+      else delete mark.crit;
       if (kind === "warn") mark.warnedAt = now;
       else if (kind && !remote) mark.notedAt = now;
       const notifiedAt = kind && kind !== "warn" && remote ? now : prev?.notifiedAt;
