@@ -51,7 +51,8 @@ function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     if (!el) return;
-    const update = () => setW(el.getBoundingClientRect().width);
+    // The layout width: a scaled-down preview must fit its title as the full-size screen does.
+    const update = () => setW(el.offsetWidth);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);

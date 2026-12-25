@@ -1,5 +1,14 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { AlertPrefs, ClockPrefs, CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
+import type {
+  AlertPrefs,
+  ClockPrefs,
+  CollectorProviderStatus,
+  CollectorStatus,
+  Look,
+  Programme,
+  SavedTheme,
+  WindowKey,
+} from "@/lib/types";
 
 export type ConfigFeed = {
   id: string;
@@ -51,6 +60,10 @@ export type ConfigPayload = {
   themeKeys: string[];
   /** Older servers omit it: classic. */
   face?: string;
+  savedThemes?: SavedTheme[];
+  programme?: Programme;
+  /** What the screens show now, by the server's clock. */
+  look?: Look;
   feeds: ConfigFeed[];
   secretFields: SecretField[];
   secrets: Record<string, SecretStatus>;
@@ -80,6 +93,8 @@ export type ConfigPatch = {
   customBg?: string;
   customGlow?: string;
   face?: string;
+  /** Replaces the whole list. */
+  savedThemes?: SavedTheme[];
   /** Merged into what is stored: send only the members that changed. */
   alertPrefs?: AlertPrefs;
 };

@@ -1,249 +1,152 @@
 "use client";
 
-import { cydFace, FACE_LIST, findFace } from "@/lib/faces";
-import { faceColorways, phosphor, screenTheme, THEME_PRESETS, type ThemeSpec } from "@/lib/theme";
-import { panelStyle, wellStyle } from "./controls";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { FaceGallery } from "@/components/appearance/face-gallery";
+import { PaletteBrowser, usesTheme } from "@/components/appearance/palette-browser";
+import { LookActions, StageControls, StageInfo, StagePicture, type StageView } from "@/components/appearance/stage";
+import { ThemeEditor } from "@/components/appearance/theme-editor";
+import { useInView } from "@/components/appearance/use-in-view";
+import { useLook } from "@/components/appearance/use-look";
+import { useReadings } from "@/components/appearance/use-readings";
+import { ButtonLink, Icon, Skeleton, Tabs } from "@/components/ui";
+import { findFace } from "@/lib/faces";
+import { cn } from "@/lib/utils";
 import { useConfig } from "./use-config";
 
-/** How the screens look: face, palette, custom colours, and a small preview. */
-export function AppearanceSection() {
-  const { busy, customBg, customGlow, faceKey, onCustomColor, onFace, onTheme, themeKey, title } =
-    useConfig();
+/*
+ * On a phone only the picture stays in view while the choices scroll; side by
+ * side, the whole stage does. Never on a screen too short to leave them room.
+ */
+const PICTURE_STAYS = "top-11 z-[5] [@media(min-height:640px)]:sticky @3xl:static!";
+const STAGE_STAYS = { landscape: "@3xl:[@media(min-height:640px)]:sticky", other: "@3xl:[@media(min-height:900px)]:sticky" };
 
-  const themeStore = { theme: themeKey, customBg, customGlow };
-  /** The palette the mini swatch renders with — updates live while picking. */
-  const activeTheme: ThemeSpec = screenTheme(themeStore, faceKey);
-  /** What the CYD paints: the face it draws (classic when its firmware lacks this one) decides the palette. */
-  const cydTheme: ThemeSpec = screenTheme(themeStore, cydFace(faceKey));
-  const faceSpec = findFace(faceKey);
-  const ownColorways = faceColorways(faceKey);
+const REDUCED = "(prefers-reduced-motion: reduce)";
+function onReduced(cb: () => void) {
+  const mq = window.matchMedia(REDUCED);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+}
+
+/** How the screens look. A pick is previewed on the stage and reaches the screens when it is applied. */
+export function AppearanceSection() {
+  const { config } = useConfig();
+  const look = useLook();
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const shown = useInView(root);
+  const [sample, setSample] = useState(false);
+  const readings = useReadings(shown, sample);
+  const [view, setView] = useState<StageView>("landscape");
+  const [tab, setTab] = useState("face");
+  const tabs = useRef<HTMLDivElement>(null);
+  const reduced = useSyncExternalStore(onReduced, () => window.matchMedia(REDUCED).matches, () => false);
+
+  /** How much of the top the stage covers, so a card focused by keyboard is scrolled clear of it. */
+  const stage = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el || !root) return;
+      const observer = new ResizeObserver(() => root.style.setProperty("--stage-h", `${el.offsetHeight + 100}px`));
+      observer.observe(el);
+      return () => observer.disconnect();
+    },
+    [root],
+  );
+
+  const programme = config?.programme;
+  /** A schedule decides the look, so what is applied here waits behind it. Demo mode ignores the schedule. */
+  const held = programme !== undefined && programme.mode !== "off" && !config?.demo;
+  const showing = findFace(readings.payload?.fc ?? config?.look?.face);
+
+  const openEditor = () => {
+    // Work in progress is picked up again; otherwise the editor opens what is being previewed.
+    if (look.session?.dirty) {
+      if (!look.editing) look.choose({ face: look.look.face, theme: "editing" });
+    } else look.startFrom(look.look.theme);
+    setTab("editor");
+  };
+  /** From the palette list the editor opens above the fold, with focus on its tab. */
+  const editFromList = () => {
+    openEditor();
+    requestAnimationFrame(() => {
+      tabs.current?.scrollIntoView({ block: "start" });
+      tabs.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    });
+  };
+  const live = (theme: string) => (held ? usesTheme(programme, theme) : look.stored.theme === theme);
 
   return (
-    <section className="rounded-sm p-4" style={panelStyle}>
-      <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
-        APPEARANCE
-      </h2>
-      <div className="mt-3 rounded-sm p-3" style={wellStyle}>
-        <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-          DISPLAY FACE
-        </span>
-        <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
-          The look of both screens. The phone draws every face; the CYD draws the ones marked CYD and
-          shows Classic for the rest. Picking a face also picks its first colorway.
-        </p>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Display face">
-          {FACE_LIST.map((face) => {
-            const active = faceKey === face.key;
-            return (
-              <button
-                key={face.key}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                onClick={() => void onFace(face.key)}
-                className="rounded-sm px-2 py-2 text-left transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
-                style={{
-                  background: active ? `${phosphor.glow}18` : "transparent",
-                  border: `1px solid ${active ? phosphor.glow : phosphor.line}`,
-                }}
-              >
-                <span className="flex items-center justify-between gap-2 text-[11px] tracking-[0.12em]" style={{ color: active ? phosphor.glow : phosphor.text }}>
-                  {face.name.toUpperCase()}
-                  <span className="text-[9px] tracking-[0.1em]" style={{ color: phosphor.dim }}>
-                    {face.cyd ? "PHONE + CYD" : "PHONE"}
-                  </span>
-                </span>
-                <span className="mt-1 block text-[10px] leading-snug" style={{ color: phosphor.dim }}>
-                  {face.pitch}
-                </span>
-              </button>
-            );
-          })}
+    <section ref={setRoot} aria-label="Appearance" className="@container flex flex-col gap-5 font-sans text-text">
+      {held && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-accent/40 bg-soft-accent px-4 py-3">
+          <Icon name="stale" className="text-accent" />
+          <p className="min-w-0 flex-1 basis-64 text-sm text-text">
+            <strong className="font-semibold">{programme.mode === "schedule" ? "A look schedule is on." : "Looks are taking turns."}</strong> It decides what your screens show, now {showing.name}. What you save here is used when
+            you turn it off.
+          </p>
+          <ButtonLink href="#display" size="sm">
+            {programme.mode === "schedule" ? "Open the schedule" : "Open the rotation"}
+          </ButtonLink>
         </div>
-      </div>
+      )}
 
-      <div className="mt-3 rounded-sm p-3" style={wellStyle}>
-        <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-          DISPLAY THEME
-        </span>
-        <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
-          Palette for the device LCD and the web preview. The device repaints on its next poll.
-        </p>
-        {ownColorways.length > 0 && (
-          <>
-            <span className="mt-2 block text-[10px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-              {faceSpec.name.toUpperCase()} COLORWAYS
-            </span>
-            <div className="mt-1 flex gap-2" role="radiogroup" aria-label={`${faceSpec.name} colorways`}>
-              {ownColorways.map((preset) => {
-                const active = themeKey === preset.key;
-                return (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    disabled={busy}
-                    title={preset.name}
-                    onClick={() => void onTheme(preset.key)}
-                    className="flex-1 rounded-sm px-2 py-2 text-[11px] tracking-[0.12em] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
-                    style={{
-                      background: preset.bg,
-                      border: `1px solid ${active ? preset.glow : phosphor.line}`,
-                      color: preset.inkOnPanel ? preset.panel : preset.text,
-                      boxShadow: active ? `inset 0 0 0 1px ${preset.glow}` : "none",
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="mb-1 block h-3 w-full rounded-sm"
-                      style={{
-                        background: `linear-gradient(90deg, ${preset.panel} 25%, ${preset.glow} 25%, ${preset.glow} 50%, ${preset.accent} 50%, ${preset.accent} 75%, ${preset.crit} 75%)`,
-                      }}
-                    />
-                    {preset.name.toUpperCase()}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="mt-3 block text-[10px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-              CLASSIC PALETTES
-            </span>
-          </>
-        )}
-        <div
-          className="mt-2 flex flex-wrap gap-2"
-          role="radiogroup"
-          aria-label="Display theme"
-        >
-          {THEME_PRESETS.map((preset) => {
-            const active = themeKey === preset.key;
-            return (
-              <button
-                key={preset.key}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                title={preset.name}
-                onClick={() => void onTheme(preset.key)}
-                className="flex-1 rounded-sm px-2 py-2 text-[11px] tracking-[0.12em] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
-                style={{
-                  background: active ? `${preset.glow}22` : preset.bg,
-                  border: `1px solid ${active ? preset.glow : phosphor.line}`,
-                  color: active ? preset.glow : preset.dim,
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="mb-1 block h-3 w-full rounded-sm"
-                  style={{
-                    background: `linear-gradient(90deg, ${preset.bg} 33%, ${preset.glow} 33%, ${preset.glow} 66%, ${preset.accent} 66%)`,
-                  }}
-                />
-                {preset.name.toUpperCase()}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={themeKey === "custom"}
-            disabled={busy}
-            onClick={() => void onTheme("custom")}
-            className="flex-1 rounded-sm px-2 py-2 text-[11px] tracking-[0.12em] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:opacity-40"
-            style={{
-              background: themeKey === "custom" ? `${activeTheme.glow}22` : "transparent",
-              border: `1px solid ${themeKey === "custom" ? activeTheme.glow : phosphor.line}`,
-              color: themeKey === "custom" ? activeTheme.glow : phosphor.dim,
-            }}
+      {!look.ready ? (
+        <div aria-busy="true" className="flex flex-col gap-4">
+          <Skeleton className="h-60 w-full" />
+          <Skeleton className="h-8 w-1/3" />
+          <Skeleton className="h-40 w-full" />
+        </div>
+      ) : (
+        <>
+          <div
+            className={cn(
+              view === "landscape" ? STAGE_STAYS.landscape : STAGE_STAYS.other,
+              "contents @3xl:top-0 @3xl:z-10 @3xl:grid @3xl:grid-cols-[minmax(0,1fr)_15rem] @3xl:grid-rows-[auto_1fr] @3xl:items-start @3xl:gap-5 @3xl:bg-bg @3xl:py-3",
+            )}
           >
-            <span
-              aria-hidden="true"
-              className="mb-1 block h-3 w-full rounded-sm"
-              style={{
-                background: `linear-gradient(90deg, ${activeTheme.bg} 33%, ${activeTheme.glow} 33%, ${activeTheme.glow} 66%, ${activeTheme.accent} 66%)`,
-              }}
-            />
-            CUSTOM
-          </button>
-        </div>
-
-        {themeKey === "custom" && (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="flex items-center justify-between gap-3 rounded-sm p-2" style={{ background: phosphor.panel, border: `1px solid ${phosphor.line}` }}>
-              <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-                BACKGROUND
-              </span>
-              <input
-                type="color"
-                value={customBg}
-                disabled={busy}
-                onChange={(event) => void onCustomColor("bg", event.target.value)}
-                className="h-8 w-14 cursor-pointer rounded-sm"
-                aria-label="Custom background color"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-sm p-2" style={{ background: phosphor.panel, border: `1px solid ${phosphor.line}` }}>
-              <span className="text-[11px] tracking-[0.16em]" style={{ color: phosphor.dim }}>
-                GLOW / ACCENT
-              </span>
-              <input
-                type="color"
-                value={customGlow}
-                disabled={busy}
-                onChange={(event) => void onCustomColor("glow", event.target.value)}
-                className="h-8 w-14 cursor-pointer rounded-sm"
-                aria-label="Custom glow color"
-              />
-            </label>
-            <p className="text-[11px] sm:col-span-2" style={{ color: phosphor.dim }}>
-              Panel, line, text, and dim shades derive from these two. Warn/crit stay amber/red.
-            </p>
-          </div>
-        )}
-
-        <div
-          className="mt-3 rounded-sm p-3"
-          style={{
-            background: cydTheme.bg,
-            border: `1px solid ${cydTheme.line}`,
-            fontFamily: "var(--font-lcd)",
-          }}
-          aria-hidden="true"
-        >
-          <div className="flex items-center justify-between text-[10px]" style={{ color: cydTheme.glow }}>
-            <span>{(title || "USAGE MONITOR").toUpperCase()}</span>
-            <span style={{ color: cydTheme.text }}>18:52:08</span>
-          </div>
-          <div className="mt-2 flex flex-col gap-1.5">
-            {[
-              { n: "CLAUDE", p: 82, lv: cydTheme.crit },
-              { n: "Z.AI", p: 23, lv: cydTheme.glow },
-              { n: "CURSOR", p: 47, lv: cydTheme.warn },
-            ].map((row) => (
-              <div key={row.n} className="flex items-center gap-2">
-                <span className="w-16 text-[9px]" style={{ color: cydTheme.text }}>
-                  {row.n}
-                </span>
-                <div
-                  className="h-2 flex-1 rounded-sm"
-                  style={{ background: cydTheme.panel }}
-                >
-                  <div
-                    className="h-2 rounded-sm"
-                    style={{ width: `${row.p}%`, background: row.lv }}
-                  />
-                </div>
-                <span className="w-8 text-right text-[9px]" style={{ color: cydTheme.dim }}>
-                  {row.p}%
-                </span>
+            <div ref={stage} className={cn("-mx-1 bg-bg px-1 py-2 @3xl:m-0 @3xl:p-0", view === "landscape" && PICTURE_STAYS)}>
+              <StagePicture {...{ look, readings, view, reduced }} />
+            </div>
+            <div className="flex flex-col gap-4 @3xl:row-span-2">
+              <StageInfo look={look} held={held} />
+              <div className="hidden flex-wrap gap-2 @3xl:flex">
+                <LookActions look={look} held={held} />
               </div>
-            ))}
+            </div>
+            <StageControls {...{ view, onView: setView, readings, sample, onSample: setSample }} />
           </div>
-        </div>
-      </div>
+
+          <div ref={tabs} className="scroll-mt-(--stage-h,1rem)">
+          <Tabs
+            label="Change the look"
+            value={tab}
+            onValueChange={(id) => (id === "editor" ? openEditor() : setTab(id))}
+            items={[
+              { id: "face", label: "Faces", icon: "screen", content: <FaceGallery look={look} feeds={readings.feeds} /> },
+              { id: "palette", label: "Palettes", icon: "swatch", content: <PaletteBrowser look={look} programme={programme} held={held} onEdit={editFromList} /> },
+              { id: "editor", label: "Your own", icon: "edit", content: <ThemeEditor look={look} live={live} /> },
+            ]}
+          />
+          </div>
+
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-dim">
+            Looking for the colour of one feed? That is set per feed.
+            <a href="#feeds" className="inline-flex min-h-10 items-center gap-1 font-medium text-accent underline underline-offset-4">
+              Open feeds
+            </a>
+          </p>
+
+          {(look.pending || look.before) && (
+            <div className="sticky bottom-[calc(var(--tabbar-h,0px)+env(safe-area-inset-bottom)+0.5rem)] z-[6] flex flex-wrap items-center justify-end gap-2 rounded-md border border-edge bg-raised p-2 shadow-float @3xl:hidden">
+              {look.pending && (
+                <p className="min-w-0 flex-1 truncate pl-2 text-sm font-medium text-text">
+                  {look.editing ? "" : `${findFace(look.look.face).name}, `}
+                  {look.themeName(look.look.theme)}
+                </p>
+              )}
+              <LookActions look={look} held={held} />
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }
