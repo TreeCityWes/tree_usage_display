@@ -75,7 +75,8 @@ function NowAndNext({ programme, position, now }: { programme: Programme; positi
             <LookLive look={next} live={live} />
             <div className="min-w-0">
               <p className="text-[0.8125rem] text-dim">
-                Next at <span className="t-num text-sm text-text">{timeLabel(now + position.minutes, h12)}</span>, in {spanWords(position.minutes)}
+                Next at <span className="t-num text-sm text-text">{timeLabel(now + position.minutes, h12)}</span>
+                <span className="max-sm:hidden">, in {spanWords(position.minutes)}</span>
               </p>
               {name(next)}
             </div>
