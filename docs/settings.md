@@ -5,7 +5,7 @@ Open Settings at `/config`. Each section has its own address, so you can link to
 | Section | What is there |
 | --- | --- |
 | `/config#appearance` | The palette and the face the displays use |
-| `/config#feeds` | Feeds: names, keys, budgets, warning and critical marks, ghosting, and where Antigravity is read |
+| `/config#feeds` | Your feeds: their order, names, colours, budgets, marks and keys. Adding a provider or a feed of your own, and where Antigravity is read |
 | `/config#alerts` | Where alerts go and which ones are sent. See [alerts.md](alerts.md) |
 | `/config#display` | Title, orientation, quiet hours, demo mode, and whether API feeds appear on the screens |
 | `/config#device` | Firmware updates for the CYD. See [cyd.md](cyd.md#updating-the-firmware) |
@@ -16,7 +16,8 @@ Some things worth knowing:
 - **Warning and critical marks** are 70% and 90% for each feed until you change them. `ALERT n` on a display counts the feeds that are over a mark right now. It is not a list of unread messages.
 - **Orientation** is portrait (240×320) or landscape (320×240). The CYD turns at its next reading, with no new firmware.
 - **Quiet hours** follow the server's clock. If the end is earlier than the start, they run past midnight.
-- **Ghost** keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
+- **Ghost** ("Show it dimmed" in a feed's settings) keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
+- **Order**: drag a feed by its handle, or focus the handle and press the up and down arrow keys. Until you do, the server sorts them. "Use the automatic order" goes back to that.
 - **Demo mode** shows made-up numbers on every display. Collecting and alerts pause until you switch it off. The showreel runs four dollar feeds for 64 seconds and repeats. "Full roster" shows your own feeds with made-up values, to check a layout.
 - The feed list is saved as a whole. If you edit it in two browser tabs at once, the last save wins.
 

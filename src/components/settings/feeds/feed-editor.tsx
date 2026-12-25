@@ -80,16 +80,16 @@ function Budget({ feed }: { feed: ConfigFeed }) {
     );
   }
   if (feed.unit !== "usd") return null;
-  const spend = feed.source === "openai" || feed.source === "anthropic";
+  const spend = ["openai", "anthropic", "copilot"].includes(feed.source);
   return (
     <div className="grid max-w-md gap-3 sm:grid-cols-2">
-      {spend && <LimitInput feed={feed} slot="day" label="Budget per day" />}
+      {feed.source === "anthropic" && <LimitInput feed={feed} slot="day" label="Budget per day" />}
       <LimitInput
         feed={feed}
         slot="week"
-        label={spend || feed.source === "copilot" ? "Budget per month" : "Full balance"}
+        label={spend ? "Budget per month" : "Full balance"}
         info={
-          spend || feed.source === "copilot"
+          spend
             ? "The bar is full at this amount. It is only a mark for the bar: nothing is blocked when you pass it."
             : "The bar is empty while this much is left, and full when nothing is. Set it to what you usually top up to."
         }

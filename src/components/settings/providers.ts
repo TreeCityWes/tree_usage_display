@@ -53,7 +53,7 @@ export const SOURCE_PROVIDER: Record<string, string> = {
 /** "How this works" per collector, shown with each feed. */
 export const PROVIDER_NOTES: Record<string, string> = {
   openai:
-    "Asks OpenAI's published costs API what your organization spent today and this month. This is API spend, not a ChatGPT plan.",
+    "Asks OpenAI's published costs API what your organization has spent this month. This is API spend, not a ChatGPT plan.",
   anthropic:
     "Asks Anthropic's published cost report what your organization spent today and this month. This is API spend, not a Claude plan.",
   claude:
@@ -333,8 +333,8 @@ export const PROVIDER_GUIDES: readonly ProviderGuide[] = [
     name: "OpenAI API",
     group: "spend",
     sources: ["openai"],
-    brief: "Dollars spent today and this month",
-    shows: "What your OpenAI organization spent today and this month, against a budget you set. For a ChatGPT plan, add Codex instead.",
+    brief: "Dollars spent this month",
+    shows: "What your OpenAI organization has spent this month, against a budget you set. For a ChatGPT plan, add Codex instead.",
     search: "gpt chatgpt cost billing",
     access: "key",
     fields: [{ key: "OPENAI_ADMIN_KEY", label: "Admin key", placeholder: "sk-admin-…" }],
