@@ -163,13 +163,29 @@ export function projectFullAt(
   return fullAt;
 }
 
-/** "FULL ~3:40PM" — 12-hour local server time, no leading zero, 13 chars at most. */
-export function formatEta(at: number): string {
+const ETA_DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const ETA_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+/** Up to here a bare time cannot be mistaken for another day's. */
+const ETA_TIME_ONLY_MS = 12 * 60 * 60_000;
+/** Up to here a weekday name is still unique after rounding to the hour. */
+const ETA_WEEKDAY_MS = 6 * 24 * 60 * 60_000;
+
+/**
+ * When a window fills, in local server time, 14 chars at most (the payload allows 16):
+ * "FULL ~3:40PM" today or within 12 hours, "FULL ~TUE 5PM" within six days (to the
+ * nearest hour), then "FULL ~JAN 12".
+ */
+export function formatEta(at: number, now = at): string {
   const d = new Date(at);
-  const hours = d.getHours();
-  const h12 = hours % 12 === 0 ? 12 : hours % 12;
-  const minutes = d.getMinutes().toString().padStart(2, "0");
-  return `FULL ~${h12}:${minutes}${hours < 12 ? "AM" : "PM"}`;
+  const clock = (hours: number, minutes: string) =>
+    `${hours % 12 === 0 ? 12 : hours % 12}${minutes}${hours < 12 ? "AM" : "PM"}`;
+  if (at - now < ETA_TIME_ONLY_MS || d.toDateString() === new Date(now).toDateString()) {
+    return `FULL ~${clock(d.getHours(), `:${d.getMinutes().toString().padStart(2, "0")}`)}`;
+  }
+  // Round first, so 11:40PM on Monday reads TUE 12AM, not MON 12AM.
+  const r = new Date(at + 30 * 60_000);
+  if (at - now < ETA_WEEKDAY_MS) return `FULL ~${ETA_DAYS[r.getDay()]} ${clock(r.getHours(), "")}`;
+  return `FULL ~${ETA_MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
 /** Keep the absolute time and window. The first to fill can differ from the highest percent. */
@@ -297,7 +313,7 @@ export function feedSnapshot(
     configured,
     enabled: isEnabledFeed(feed),
     stale,
-    ...(projection ? { projection, eta: formatEta(projection.at) } : {}),
+    ...(projection ? { projection, eta: formatEta(projection.at, now) } : {}),
   };
 }
 

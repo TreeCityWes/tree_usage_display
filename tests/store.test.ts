@@ -88,6 +88,36 @@ describe("store", () => {
     expect(await readFile(path.join(storeDir, backups[0]), "utf8")).toBe(bogus);
   });
 
+  it("fails instead of resetting to defaults when store.json exists but cannot be read, then recovers", async () => {
+    const file = path.join(storeDir, "store.json");
+    const { writeStore } = await importStore();
+    await writeStore((store: Store) => ({ ...store, title: "MINE" }));
+    const saved = await readFile(file, "utf8");
+
+    // A fresh server process whose reads of store.json fail.
+    vi.resetModules();
+    let failing = true;
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const real = await importOriginal<typeof import("node:fs/promises")>();
+      const flaky = (async (...args: Parameters<typeof real.readFile>) => {
+        if (failing) throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+        return real.readFile(...args);
+      }) as typeof real.readFile;
+      return { ...real, default: { ...real, readFile: flaky }, readFile: flaky };
+    });
+    try {
+      const restarted = await importStore();
+      await expect(restarted.readStore()).rejects.toThrow("resource busy");
+      await expect(restarted.writeStore((store) => store)).rejects.toThrow("resource busy");
+      expect(await readFile(file, "utf8")).toBe(saved);
+
+      failing = false;
+      expect((await restarted.readStore()).title).toBe("MINE");
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
+  });
+
   it("does not write a backup on the normal first boot (no file yet)", async () => {
     const { readStore } = await importStore();
     await readStore();

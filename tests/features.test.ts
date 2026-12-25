@@ -107,6 +107,32 @@ describe("burn-rate ETA", () => {
     expect(formatEta(new Date(2026, 0, 15, 9, 7).getTime()).length).toBeLessThanOrEqual(16);
   });
 
+  it("names the day once a bare time could be read as today", () => {
+    const now = new Date(2026, 0, 15, 14, 0).getTime(); // a Thursday
+    const eta = (...at: [number, number, number, number, number]) => formatEta(new Date(...at).getTime(), now);
+    expect(eta(2026, 0, 15, 23, 50)).toBe("FULL ~11:50PM"); // today
+    expect(eta(2026, 0, 16, 1, 30)).toBe("FULL ~1:30AM"); // tonight, under 12 hours away
+    expect(eta(2026, 0, 16, 17, 10)).toBe("FULL ~FRI 5PM");
+    expect(eta(2026, 0, 19, 23, 40)).toBe("FULL ~TUE 12AM"); // Monday 11:40PM rounds into Tuesday
+    expect(eta(2026, 0, 21, 13, 0)).toBe("FULL ~WED 1PM");
+    expect(eta(2026, 0, 22, 14, 0)).toBe("FULL ~JAN 22"); // a week out: THU would read as today
+    // Early morning to late evening is over 12 hours, but it is still today.
+    const early = new Date(2026, 0, 15, 6, 0).getTime();
+    expect(formatEta(new Date(2026, 0, 15, 21, 5).getTime(), early)).toBe("FULL ~9:05PM");
+  });
+
+  it("puts the day in the payload for a weekly window", () => {
+    const DAY = 24 * 60 * MINUTE;
+    // 1% an hour with 50 left: full in 50 hours, before the reset five days out.
+    const state = makeState(50, {
+      windows: { ...makeState(50).windows, hour: { used: 50, startedAt: T0, resetAt: T0 + 5 * DAY } },
+      samples: { hour: samples([[120, 48], [0, 50]]) },
+    });
+    const eta = toDevicePayload(makeStore({ feeds: [makeFeed()], state: { "feed-a": state } }), T0).f[0].eta!;
+    expect(eta).toBe(formatEta(T0 + 50 * 60 * MINUTE, T0));
+    expect(eta).toMatch(/^FULL ~(SUN|MON|TUE|WED|THU|FRI|SAT) \d{1,2}[AP]M$/);
+  });
+
   it("stays silent on flat, falling, thin, or short history", () => {
     const reset = T0 + 30 * MINUTE;
     expect(projectFullAt(samples([[20, 40], [0, 40]]), 100, reset, T0)).toBeNull();

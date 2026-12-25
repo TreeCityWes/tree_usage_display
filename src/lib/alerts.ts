@@ -86,7 +86,8 @@ export type PendingAlert = { feedId: string; message: string };
 /**
  * Records each feed's level and returns the messages this run should send. The
  * hourly cooldown throttles repeat crit alerts only — a recovery is the all-clear
- * and always goes out on the transition. With no webhook configured the levels are
+ * and always goes out on the transition. A crit held back by the cooldown is not
+ * recorded, so if the feed is still crit when the hour is up it is sent then. With no webhook configured the levels are
  * still tracked, but the cooldown is left alone so adding a URL later does not
  * start out throttled. Unconfigured collector feeds are skipped the same way as
  * ghosts — they must not fire webhooks on stale seeded zeros.
@@ -126,6 +127,9 @@ export function alertTransitions(
     if (canSend && (recovered || (entered && !cooling))) {
       pending.push({ feedId: feed.id, message: alertMessage(feed, entered ? "crit" : "recovered") });
       alerts[feed.id] = { level: feed.level, notifiedAt: now };
+    } else if (canSend && entered && prev) {
+      // Cooling. Recording `crit` here would hide the transition from every later run and lose the alert.
+      alerts[feed.id] = prev;
     } else {
       alerts[feed.id] = { level: feed.level, ...(notifiedAt !== undefined ? { notifiedAt } : {}) };
     }
