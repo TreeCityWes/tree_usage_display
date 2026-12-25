@@ -136,8 +136,8 @@ export function SetupGuide() {
             <dd>The password is wrong, or the network is 5 GHz only. The setup page opens again with your server details kept.</dd>
           </div>
           <div>
-            <dt>The screen says “LINK DOWN”</dt>
-            <dd>It is on the Wi-Fi but cannot reach this server. Check the host and port, and that the server&apos;s firewall lets your home network in.</dd>
+            <dt>The screen says “LINK LOST” or stays on “STARTING”</dt>
+            <dd>It is on the Wi-Fi but cannot reach this server. Tap the bottom strip of the screen to read the cause. Check the host and port, and that the server&apos;s firewall lets your home network in.</dd>
           </div>
           <div>
             <dt>You want to start over</dt>

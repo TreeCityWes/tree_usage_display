@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { DisplayThemeProvider } from "@/components/display-theme";
 import { ButtonLink, Card, CardHeader, Input, Segmented, Slider, Switch } from "@/components/ui";
-import { advanceClock } from "@/lib/clock";
+import { advanceClock, clockFace } from "@/lib/clock";
 import { fromHhMm, minutesOfDay, timeLabel, toHhMm } from "@/lib/day-clock";
 import type { ClockPrefs } from "@/lib/types";
 import { ChoiceCards } from "./controls";
@@ -20,11 +20,15 @@ function HeaderPreview({ title, clock }: { title: string; clock: Required<ClockP
   const { info } = useServer();
   const now = useServerNow(1000);
   const time = now === null || !info ? "--:--:--" : advanceClock("00:00:00", (((now + info.offsetMin * 60_000) % 86_400_000) + 86_400_000) % 86_400_000);
+  const { text, suffix } = clockFace(time, clock.h12 ? (clock.hideSeconds ? "12s" : "12") : clock.hideSeconds ? "24s" : undefined);
   return (
     <DisplayThemeProvider theme={theme} className="overflow-hidden rounded-md border border-edge bg-bg text-text">
       <div aria-hidden="true" className="flex items-baseline justify-between gap-4 border-b border-line px-4 pt-4 pb-3 font-mono">
         <span className="min-w-0 truncate text-xl tracking-wide text-glow">{title.toUpperCase()}</span>
-        <span className="t-num shrink-0 text-xl text-text">{clockText(time, clock)}</span>
+        <span className="t-num shrink-0 text-xl text-text">
+          {text}
+          {suffix && <span className="ml-1 text-sm">{suffix}</span>}
+        </span>
       </div>
       <div aria-hidden="true" className="flex flex-col gap-2 px-4 pt-3 pb-4">
         {[72, 41].map((pct) => (
@@ -35,12 +39,6 @@ function HeaderPreview({ title, clock }: { title: string; clock: Required<ClockP
       </div>
     </DisplayThemeProvider>
   );
-}
-
-function clockText(time: string, { h12, hideSeconds }: Required<ClockPrefs>): string {
-  const [h, m, s] = time.split(":");
-  const hour = h12 && h !== "--" ? String(Number(h) % 12 || 12) : h;
-  return [hour, m, ...(hideSeconds ? [] : [s])].join(":") + (h12 && h !== "--" ? (Number(h) < 12 ? " AM" : " PM") : "");
 }
 
 function HeaderCard() {

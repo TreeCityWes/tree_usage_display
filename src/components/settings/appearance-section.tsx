@@ -82,7 +82,7 @@ export function AppearanceSection() {
             <strong className="font-semibold">{programme.mode === "schedule" ? "A look schedule is on." : "Looks are taking turns."}</strong> It decides what your screens show, now {showing.name}. What you save here is used when
             you turn it off.
           </p>
-          <ButtonLink href="#display" size="sm">
+          <ButtonLink href="#schedule" size="sm">
             {programme.mode === "schedule" ? "Open the schedule" : "Open the rotation"}
           </ButtonLink>
         </div>
