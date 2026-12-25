@@ -40,7 +40,7 @@ import type { DeviceFeed } from "@/lib/types";
  * Kiosk details for a phone that sits on a charger all day:
  *   - Screen Wake Lock keeps the display on (needs a secure context, which
  *     http://localhost on the phone itself is).
- *   - The layer drifts ±8 px on a 3×3 walk every two minutes so a static
+ *   - The layer drifts ±4 px on a 3×3 walk every two minutes so a static
  *     outline doesn't burn into an OLED panel.
  *   - Quiet hours (payload.dim) leave only a dim clock and the most urgent plan.
  *

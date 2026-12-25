@@ -30,16 +30,27 @@ export function floodSurface(tank: CydRect, pct: number): number {
   return tank.y + tank.h - (p ? Math.max(2, idiv(tank.h * p, 100)) : 0);
 }
 
-function number(d: CydScene, c: FloodCydCell, pct: number, lv: number, top: number, bottom: number, ink: number): void {
-  if (bottom <= top) return;
+type Filler = Pick<CydScene, "fill">;
+
+/** CydGrown: every rectangle grown by `g` on all sides, inside `clip`. */
+const grown = (d: CydScene, g: number, clip: CydRect): Filler => ({
+  fill(x, y, w, h, ink) {
+    const x0 = Math.max(x - g, clip.x);
+    const x1 = Math.min(x + w + g, clip.x + clip.w);
+    const y0 = Math.max(y - g, clip.y);
+    const y1 = Math.min(y + h + g, clip.y + clip.h);
+    if (x1 > x0 && y1 > y0) d.fill(x0, y0, x1 - x0, y1 - y0, ink);
+  },
+});
+
+function number(d: Filler, c: FloodCydCell, pct: number, lv: number, ink: number): void {
   const digits = String(kitPct(pct));
   const gap = 3;
   const room = c.tank.w - 12 - 14 - digits.length * gap;
-  const rows = { x: c.tank.x, y: top, w: c.tank.w, h: bottom - top };
   let x = c.tank.x + 5;
   if (c.numH === L.cap) {
     for (const ch of digits) {
-      kitGlyph(d, L, ch, x, c.numY, rows, ink);
+      kitGlyph(d, L, ch, x, c.numY, c.tank, ink);
       x += glyphAdv(L, ch);
     }
     x += 1;
@@ -48,14 +59,14 @@ function number(d: CydScene, c: FloodCydCell, pct: number, lv: number, top: numb
     const all = Math.min(room, idiv(nat * c.numH, XN.cap));
     for (const ch of digits) {
       const w = idiv(kitInkW(XN, ch) * all, nat);
-      kitFigure(d, XN, ch, x, c.numY, w, c.numH, ink, top, bottom);
+      kitFigure(d, XN, ch, x, c.numY, w, c.numH, ink);
       x += w + gap;
     }
   }
-  kitGlyph(d, S, "%", x, c.numY, rows, ink);
+  kitGlyph(d, S, "%", x, c.numY, c.tank, ink);
   for (let i = 0, y = c.numY + c.numH - 11; lv && i < 11; i += 1, y += 1) {
     const half = lv >= 2 ? (i <= 5 ? i : 10 - i) : idiv(i, 2);
-    if (y >= top && y < bottom) d.fill(x + 5 - half, y, 2 * half + 1, 1, ink);
+    d.fill(x + 5 - half, y, 2 * half + 1, 1, ink);
   }
 }
 
@@ -79,8 +90,8 @@ function drawFeed(d: CydScene, c: FloodCydCell, f: KitFeed): void {
       d.fill(t.x + t.w - 7, y, 7, 2, y >= surface ? INK.bg : muted ? INK.dim : k ? INK.crit : INK.warn);
     });
     const lv = muted ? 0 : w.lv;
-    number(d, c, w.pct, lv, t.y, surface, muted ? INK.dim : text);
-    number(d, c, w.pct, lv, surface, foot, INK.bg);
+    if (surface < c.numY + c.numH + 2) number(grown(d, 2, t), c, w.pct, lv, INK.bg);
+    number(d, c, w.pct, lv, muted ? INK.dim : text);
   } else {
     kitText(d, M, f.w.length ? "IDLE" : "--", t.x + 5, t.y + idiv(t.h - M.cap, 2), INK.dim);
   }

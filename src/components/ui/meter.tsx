@@ -15,6 +15,8 @@ export type MeterProps = {
   /** Tick marks and level thresholds, percent. */
   warnAt?: number;
   critAt?: number;
+  /** The level to fill it in, when more than the value decides (a forecast). The ticks still show the thresholds. */
+  level?: MeterLevel;
   /** Spoken value; "62 percent used" by default. */
   valueText?: string;
   /** Old reading, or nothing running: drawn dim, without a level colour. */
@@ -29,9 +31,9 @@ const LEVEL_FILL: Record<MeterLevel, string> = { ok: "bg-ok", warn: "bg-warn", c
 const LEVEL_TEXT: Record<MeterLevel, string> = { ok: "", warn: ", high", crit: ", critical" };
 
 /** A bar with a tick at each threshold, so the level reads from position as well as colour. */
-export function Meter({ label, value, warnAt = 70, critAt = 90, valueText, muted, size = "md", marker, className }: MeterProps) {
+export function Meter({ label, value, warnAt = 70, critAt = 90, level: given, valueText, muted, size = "md", marker, className }: MeterProps) {
   const pct = clamp(Number.isFinite(value) ? value : 0, 0, 100);
-  const level = meterLevel(value, warnAt, critAt);
+  const level = given ?? meterLevel(value, warnAt, critAt);
   const height = { sm: "h-1.5", md: "h-2.5", lg: "h-4" }[size];
   const tick = (at: number, colour: string) => (
     <span key={colour} aria-hidden="true" className={cn("absolute -bottom-1.5 h-1.5 w-0.5 -translate-x-1/2", colour)} style={{ left: `${clamp(at, 0, 100)}%` }} />

@@ -342,7 +342,7 @@ export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, 
   const quietSelected = selected ? offline || feedState(selected) !== null : false;
   return (
     <div style={root}>
-      <style>{`@keyframes filament-bay-lamp{0%,49%{opacity:1}50%,100%{opacity:0}}.filament-bay-can{outline:none}.filament-bay-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
+      <style>{`@keyframes filament-bay-lamp{0%,49%{opacity:1}50%,100%{opacity:0.4}}.filament-bay-can{outline:none}.filament-bay-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
       {feeds.length === 0 && (
         <div style={{ position: "absolute", inset: 8, background: spec.panel, border: `1px solid ${spec.line}`, color: dimOn(spec, spec.panel), display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, letterSpacing: "0.12em" }}>
           EMPTY

@@ -152,6 +152,14 @@ describe("callouts", () => {
     const idle = { ...before, f: before.f.map((f) => (f.id === "claude" ? { ...f, w: [{ k: "5H", u: 0, l: 100, p: 0, lv: "ok" as const, i: 1 as const }, f.w[1]] } : f)) };
     expect(callouts(before, idle)).toMatchObject([{ kind: "reset" }]);
   });
+
+  it("says nothing of a threshold when only the forecast turned", () => {
+    const at = (lv: "ok" | "crit") => {
+      const item = { ...base.f[0], w: [{ k: "5H", u: 40, l: 100, p: 40, r: 60, lv }] };
+      return { ...base, f: [item] };
+    };
+    expect(callouts(at("ok"), at("crit"))).toEqual([]);
+  });
 });
 
 describe("reading the numbers from OBS", () => {

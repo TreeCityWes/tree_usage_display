@@ -266,36 +266,26 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
   cydKitFit(name, f.name, nameW, s, sizeof(s));
   cydKitText(dev, name, s, c.cell.x + 2, c.nameY + (nf.cap - name.cap) / 2, text);
 
+  // On one row with it the run-out's words stand in for the level mark, whose room they need.
+  const bool runs = w && *cydFaceEta(f);
   int end = c.numX;
-  if (w) end = cydCanopyNumber(dev, c, w->pct, muted ? 0 : w->lv, muted ? quiet : w->lv ? cydFaceLevelInk(ink, w->lv, false) : text,
+  if (w) end = cydCanopyNumber(dev, c, w->pct, muted || (runs && !c.lines) ? 0 : w->lv, muted ? quiet : w->lv ? cydFaceLevelInk(ink, w->lv, false) : text,
                                cydFaceLevelInk(ink, w->lv, muted));
   else cydKitText(dev, CYD_FONT_M, f.nW ? "IDLE" : "--", c.numX, c.numY + (c.numH - 17) / 2, quiet);
 
   // A short cell under its tree has no lines: the state or the reset goes on the number's row, if it fits whole.
   const char* state = cydStateWord(f.state);
   cydKitNext(f, w, t, sizeof(t));
-  const bool runs = w && *cydFaceEta(f);
   if (!c.lines) {
     const int room = c.numX + c.numW - end - 2;
     if (runs) {
-      // Beside the number, else beside the name, else only how long is left, else just the word.
-      auto width = [](const char* q) { return cydKitWidth(CYD_FONT_S, q); };
-      const int over = nameW - cydKitWidth(name, s) - 8;
-      const uint16_t etaInk = cydFaceEtaInk(ink, f);
-      char eta[24];
-      int right = c.numX + c.numW, y = c.numY + (c.numH - 17) / 2 + 6;
-      cydEtaFit(eta, sizeof(eta), f.eta, room, width);
-      if (!*eta) {
-        cydEtaFit(eta, sizeof(eta), f.eta, over, width);
-        if (*eta) right = c.cell.x + c.cell.w - 1, y = c.nameY + nf.cap - 11;
-      }
-      if (!*eta) {
-        cydKitOut(f, t, sizeof(t));
-        if (*t) snprintf(eta, sizeof(eta), "OUT %.8s", t);
-        if (!*eta || width(eta) > room) snprintf(eta, sizeof(eta), "OUT");
-        if (width(eta) > room) return;
-      }
-      cydKitText(dev, CYD_FONT_S, eta, right - width(eta), y, etaInk);
+      // How long is left is the one form that fits beside every number, so a page never mixes it with clock times.
+      char eta[16];
+      cydKitOut(f, t, sizeof(t));
+      snprintf(eta, sizeof(eta), *t ? "OUT %.8s" : "OUT", t);
+      if (cydKitWidth(CYD_FONT_S, eta) > room) snprintf(eta, sizeof(eta), "OUT");
+      const int ew = cydKitWidth(CYD_FONT_S, eta);
+      if (ew <= room) cydKitText(dev, CYD_FONT_S, eta, c.numX + c.numW - ew, c.numY + (c.numH - 17) / 2 + 6, cydFaceEtaInk(ink, f));
       return;
     }
     const char* note = *state ? state : t;

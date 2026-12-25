@@ -59,7 +59,10 @@ export function Dashboard() {
   const list = useMemo(() => entries(feeds, now), [feeds, now]);
   /** In the order on screen, for stepping through the details. */
   const shown = grouped(arrange(list, prefs.sort, now), prefs.group).flatMap((g) => g.list);
-  const previewOpen = prefs.preview ?? beside;
+  /** Nothing to judge by: the headline says so, and asking "use next" and "runs out first" as well would only repeat it. */
+  const blind = list.length > 0 && list.every(({ outlook }) => !outlook.binding || outlook.binding.state === "unknown");
+  // With nothing fresh to show, the fixes come first and the little screen folds away.
+  const previewOpen = prefs.preview ?? (beside && !blind);
 
   const title = snapshot ? tabTitle(list, now, down ? "down" : demo ? "demo" : "live") : null;
   useEffect(() => {
@@ -94,8 +97,6 @@ export function Dashboard() {
     { enabled: prefs.keys && snapshot !== null, inDialog: panel.feedId !== null ? ["j", "k"] : [] },
   );
 
-  /** Nothing to judge by: the headline says so, and asking "use next" and "runs out first" as well would only repeat it. */
-  const blind = list.length > 0 && list.every(({ outlook }) => !outlook.binding || outlook.binding.state === "unknown");
   const lastAt = snapshot?.collectors?.lastAt;
   const link = (
     <ConnectionStatus

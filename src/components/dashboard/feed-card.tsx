@@ -1,9 +1,9 @@
 "use client";
 
 import { useUiTheme } from "@/components/display-theme";
-import { FeedName, pill } from "@/components/insights/outlook";
+import { FeedName, outWord, pill } from "@/components/insights/outlook";
 import { Card, Icon, Meter, Sparkline, StatusPill } from "@/components/ui";
-import { runOutKind, type WindowOutlook } from "@/lib/insights";
+import { runOutKind, windowTone, type WindowOutlook } from "@/lib/insights";
 import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { countdown, freshnessNote, mainWindow, windowText, type Entry } from "./glance";
@@ -32,6 +32,7 @@ function WindowMeter({ feed, window, outlook, now, size }: { feed: FeedSnapshot;
       valueText={window.idle ? "Not running" : `${Math.round(window.pct)} percent used, ${resetText(outlook, now)}${feed.stale ? ", old reading" : ""}`}
       warnAt={feed.warnAt}
       critAt={feed.critAt}
+      level={windowTone(window, outlook)}
       muted={feed.stale || feed.ghost || window.idle}
       marker={outlook.elapsed === null ? undefined : outlook.elapsed * 100}
     />
@@ -57,6 +58,14 @@ export function FeedState({ entry: { feed, outlook }, now }: { entry: Entry; now
   return <StatusPill state={state}>{word}</StatusPill>;
 }
 
+/** The colour of a feed's big number: its bar's. */
+function numberInk({ feed, outlook }: Entry): string {
+  const main = mainWindow(feed);
+  if (!main || feed.stale || feed.ghost || main.idle) return "text-dim";
+  const w = outlook.windows.find((o) => o.key === main.key);
+  return LEVEL_INK[w ? windowTone(main, w) : main.level];
+}
+
 /** `className` places it in the grid. A card that spans columns lays its number and its limits side by side. */
 export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { lone?: boolean; className?: string }) {
   const { ink } = useUiTheme();
@@ -67,7 +76,8 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
   const drawn = spark.filter((v) => v !== null).length > 1;
   // An old reading's sentence already says when it was taken.
   const note = feed.stale && outlook.binding ? null : freshnessNote(feed, now);
-  const early = !quiet && outlook.windows.length > 1 && outlook.binding && runOutKind(outlook.binding) === "sound" ? outlook.windows.find((w) => w.key === outlook.binding!.key) : undefined;
+  // With several limits, the ones that run out are marked, and all but the badge's own say when.
+  const early = (w: WindowOutlook) => !quiet && outlook.windows.length > 1 && runOutKind(w) === "sound";
   return (
     <Card as="li" className={cn("@container relative flex flex-col transition-colors hover:border-edge", className)}>
       <div className="flex items-start justify-between gap-3">
@@ -84,7 +94,7 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
         <div className="mt-2 flex flex-col @[36rem]:grid @[36rem]:grid-cols-[2fr_3fr] @[36rem]:gap-x-10">
           <div className="flex items-start gap-5">
             <div className="shrink-0">
-              <p className={cn("t-num leading-none", lone ? "text-7xl" : "text-5xl", quiet ? "text-dim" : LEVEL_INK[main.level])}>
+              <p className={cn("t-num leading-none", lone ? "text-7xl" : "text-5xl", numberInk(entry))}>
                 {main.idle ? "0" : Math.round(main.pct)}
                 <span className="text-[0.55em]">%</span>
               </p>
@@ -107,12 +117,15 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
                 <li key={w.key}>
                   <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[0.8125rem]">
                     <span className="text-text">
-                      {/* The limit the badge is about, in the badge's colour. */}
-                      <span className={cn(w === early && (w.level === "crit" ? "font-medium text-crit" : "font-medium text-warn"))}>{capital(w.name)}</span>
+                      <span className={cn(early(w) && ["font-medium", LEVEL_INK[windowTone(window, w)]])}>{capital(w.name)}</span>
                       {/* A single percent is the big number already. */}
                       {(outlook.windows.length > 1 || feed.unit === "usd" || w.code === "BAL") && <span className="t-num ml-2 text-dim">{window.idle ? "idle" : windowText(feed, window)}</span>}
                     </span>
-                    <span className="t-num text-dim">{resetText(w, now)}</span>
+                    {early(w) && w.key !== outlook.binding?.key ? (
+                      <span className={cn("t-num", LEVEL_INK[windowTone(window, w)])}>{outWord(w.runsOutAt!, now).replace(/^O/, "o")}</span>
+                    ) : (
+                      <span className="t-num text-dim">{resetText(w, now)}</span>
+                    )}
                   </div>
                   <WindowMeter feed={feed} window={window} outlook={w} now={now} size="sm" />
                 </li>
@@ -146,10 +159,10 @@ export function FeedRow({ entry, now, onOpen, columns }: FeedProps & { columns: 
         <Title entry={entry} onOpen={onOpen} className="max-w-full text-base leading-5" />
         <div className="flex items-center gap-3">
           <FeedState entry={entry} now={now} />
-          <span className={cn("t-num text-2xl leading-none @2xl:hidden", quiet ? "text-dim" : LEVEL_INK[main?.level ?? "ok"])}>{main ? `${Math.round(main.pct)}%` : "–"}</span>
+          <span className={cn("t-num text-2xl leading-none @2xl:hidden", numberInk(entry))}>{main ? `${Math.round(main.pct)}%` : "–"}</span>
         </div>
       </div>
-      <p className={cn("t-num hidden text-right text-3xl leading-none @2xl:block", quiet ? "text-dim" : LEVEL_INK[main?.level ?? "ok"])}>{main ? `${Math.round(main.pct)}%` : "–"}</p>
+      <p className={cn("t-num hidden text-right text-3xl leading-none @2xl:block", numberInk(entry))}>{main ? `${Math.round(main.pct)}%` : "–"}</p>
       {main === null ? (
         <p className="text-sm text-dim">Waiting for the first reading.</p>
       ) : (

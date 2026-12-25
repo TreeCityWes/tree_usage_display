@@ -2,8 +2,8 @@
 // Mirrored by src/lib/cyd-faces/flood.ts; both print firmware/tests/golden/face_flood.txt.
 //
 //   head     the name, on the cell's own ground above the tank, so no mark ever runs through it.
-//   tank     filled to the lead window's percent in its level's colour. The number stands in it and changes ink where
-//            the surface crosses it, so it reads at any level. The two thresholds are notches in the right wall.
+//   tank     filled to the lead window's percent in its level's colour. The number stands in front of it in one
+//            ink with a dark edge, so it reads whole at any level. The two thresholds are notches in the right wall.
 //   foot     under the tank: the run-out (or the reset, or the money), then the other windows. Every tank on a page has
 //            the same height, so equal readings stand equally high.
 #pragma once
@@ -36,18 +36,29 @@ static inline int cydFloodSurface(const CydRect& tank, int pct) {
   return tank.y + tank.h - (p ? cydKitMax(2, tank.h * p / 100) : 0);
 }
 
-// The number, its sign and its level mark, the rows [top, bottom) of them.
+// Draws through to `dev` with every rectangle grown by `g` on all sides, inside `clip`: a glyph's edge.
 template <typename D>
-static void cydFloodNumber(D& dev, const CydFloodCell& c, int pct, uint8_t lv, int top, int bottom, uint16_t ink) {
-  if (bottom <= top) return;
+struct CydGrown {
+  D& dev;
+  int g;
+  CydRect clip;
+  void fillRect(int x, int y, int w, int h, uint16_t ink) {
+    const int x0 = cydKitMax(x - g, clip.x), x1 = cydKitMin(x + w + g, clip.x + clip.w);
+    const int y0 = cydKitMax(y - g, clip.y), y1 = cydKitMin(y + h + g, clip.y + clip.h);
+    if (x1 > x0 && y1 > y0) dev.fillRect(x0, y0, x1 - x0, y1 - y0, ink);
+  }
+};
+
+// The number, its sign and its level mark.
+template <typename D>
+static void cydFloodNumber(D&& dev, const CydFloodCell& c, int pct, uint8_t lv, uint16_t ink) {
   char d[8];
   snprintf(d, sizeof(d), "%d", cydKitPct(pct));
   const int n = (int)strlen(d), gap = 3, room = c.tank.w - 12 - 14 - n * gap;
-  const CydRect rows = {c.tank.x, (int16_t)top, c.tank.w, (int16_t)(bottom - top)};
   int x = c.tank.x + 5;
   if (c.numH == CYD_FONT_L.cap) {
     for (const char* p = d; *p; p++) {
-      cydKitGlyph(dev, CYD_FONT_L, *p, x, c.numY, rows, ink);
+      cydKitGlyph(dev, CYD_FONT_L, *p, x, c.numY, c.tank, ink);
       x += cydGlyphAdv(CYD_FONT_L, *p);
     }
     x += 1;
@@ -57,14 +68,14 @@ static void cydFloodNumber(D& dev, const CydFloodCell& c, int pct, uint8_t lv, i
     const int all = cydKitMin(room, nat * c.numH / CYD_FONT_XN.cap);
     for (const char* p = d; *p; p++) {
       const int w = cydKitInkW(CYD_FONT_XN, *p) * all / nat;
-      cydKitFigure(dev, CYD_FONT_XN, *p, x, c.numY, w, c.numH, ink, top, bottom);
+      cydKitFigure(dev, CYD_FONT_XN, *p, x, c.numY, w, c.numH, ink);
       x += w + gap;
     }
   }
-  cydKitGlyph(dev, CYD_FONT_S, '%', x, c.numY, rows, ink);
+  cydKitGlyph(dev, CYD_FONT_S, '%', x, c.numY, c.tank, ink);
   for (int i = 0, y = c.numY + c.numH - 11; lv && i < 11; i++, y++) {
     const int half = lv >= 2 ? (i <= 5 ? i : 10 - i) : i / 2;
-    if (y >= top && y < bottom) dev.fillRect(x + 5 - half, y, 2 * half + 1, 1, ink);
+    dev.fillRect(x + 5 - half, y, 2 * half + 1, 1, ink);
   }
 }
 
@@ -91,8 +102,9 @@ static void cydFloodFeed(D& dev, const CydFloodCell& c, const CydFaceFeed& f, co
       dev.fillRect(t.x + t.w - 7, y, 7, 2, y >= surface ? ink.bg : muted ? ink.dim : k ? ink.crit : ink.warn);
     }
     const uint8_t lv = muted ? 0 : w->lv;
-    cydFloodNumber(dev, c, w->pct, lv, t.y, surface, muted ? ink.dim : text);
-    cydFloodNumber(dev, c, w->pct, lv, surface, foot, ink.bg);
+    // Above the surface the edge is the ground itself, so only a number standing in the liquid needs it.
+    if (surface < c.numY + c.numH + 2) cydFloodNumber(CydGrown<D>{dev, 2, t}, c, w->pct, lv, ink.bg);
+    cydFloodNumber(dev, c, w->pct, lv, muted ? ink.dim : text);
   } else {
     cydKitText(dev, CYD_FONT_M, f.nW ? "IDLE" : "--", t.x + 5, t.y + (t.h - CYD_FONT_M.cap) / 2, ink.dim);
   }

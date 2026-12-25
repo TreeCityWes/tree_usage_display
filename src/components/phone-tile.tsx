@@ -13,7 +13,7 @@ import { useMotion, type MotionEntry, type MotionOptions } from "@/components/us
 import { readableOn } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
 import { displayTextWidth } from "@/lib/measure";
-import { beatsNeedle, LEVELS, needleBeatPlan, type Sample } from "@/lib/motion";
+import { beatsNeedle, levelIndex, LEVELS, needleBeatPlan, type Sample } from "@/lib/motion";
 import { haloPlan, haloRings, type Ambient } from "@/lib/phone-chrome";
 import { BAR_CELLS, barCell, barCellX, DIAL_SEGMENTS, TICK_DIAL_OUT } from "@/lib/segments";
 import { unlitColor, type ThemeSpec } from "@/lib/theme";
@@ -220,9 +220,16 @@ export function motionEntries(feed: DeviceFeed, rowCount: number): MotionEntry[]
   return entries;
 }
 
-/** The level a sample draws in, or the window's own when there is no sample (waiting). */
-function sampleLevel(sample: Sample | null, lv: AlertLevel): AlertLevel {
-  return sample ? LEVELS[sample.level] : lv;
+/**
+ * The level a sample draws in, or the window's own when there is no sample (waiting). A window the server
+ * colours past its thresholds is on course to run out, and that holds while its needle still moves.
+ */
+function sampleLevel(sample: Sample | null, feed: DeviceFeed, w: DeviceWindow | null | undefined): AlertLevel {
+  const lv = w?.lv ?? feed.lv;
+  if (!sample) return lv;
+  const own = LEVELS.indexOf(lv);
+  const early = w && own > levelIndex(w.p, feed.wa ?? DEFAULT_WA, feed.ca ?? DEFAULT_CA);
+  return early && own > sample.level ? lv : LEVELS[sample.level];
 }
 
 function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", motion = AT_REST }: PhoneTileProps) {
@@ -242,7 +249,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
   const value = waiting || !dw || !dialSample ? null : dialSample.value;
   // Colour follows the value on screen (§4: marks, needle and digits all follow `shown`), so it changes as the
   // needle passes the tick, and a demo tween waiting for its boundary keeps the old reading's colour.
-  const dialLevel = sampleLevel(dialSample, dw?.lv ?? feed.lv);
+  const dialLevel = sampleLevel(dialSample, feed, dw);
   const baseInk = glyphInk(spec, dialLevel, waiting ? "waiting" : state, offline);
   const dialInk = dialSample ? motionInk(baseInk, dialSample, spec) : baseInk;
   // Digits light in text for the self-test hold only; the flash is on the marks.
@@ -267,7 +274,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
     }
     const entry = entries.find((e) => e.kind === "bar" && e.key.startsWith(`row|${w.k}|`));
     const sample = entry ? sampleOf(entry) : null;
-    const rowInk = glyphInk(spec, sampleLevel(sample, w.lv), state, offline);
+    const rowInk = glyphInk(spec, sampleLevel(sample, feed, w), state, offline);
     return { row, w, idle: false, sample, rowInk, ink: sample ? motionInk(rowInk, sample, spec) : rowInk };
   });
 

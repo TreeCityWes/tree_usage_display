@@ -2,6 +2,7 @@
 
 import { etaParts } from "@/lib/faces/plain-words";
 import { hhmm } from "@/lib/phone-chrome";
+import { alertLevel } from "@/lib/quotas";
 import { dialWindow, isIdle } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
 
@@ -104,10 +105,13 @@ export function callouts(prev: DevicePayload | null, next: DevicePayload): Callo
     for (const w of feed.w) {
       const was = before.w.find((b) => b.k === w.k);
       if (!was || isIdle(was)) continue;
-      if (!isIdle(w) && w.lv !== "ok" && RANK[w.lv] > RANK[was.lv]) {
-        const at = w.lv === "crit" ? (feed.ca ?? DEFAULT_CA) : (feed.wa ?? DEFAULT_WA);
+      // The threshold it crossed, not `lv`: that also turns on a forecast.
+      const [warnAt, critAt] = [feed.wa ?? DEFAULT_WA, feed.ca ?? DEFAULT_CA];
+      const level = alertLevel(w.p, warnAt, critAt);
+      if (!isIdle(w) && level !== "ok" && RANK[level] > RANK[alertLevel(was.p, warnAt, critAt)]) {
+        const at = level === "crit" ? critAt : warnAt;
         const text = w.p >= 100 ? `${windowLabel(w.k)} limit reached` : `${windowLabel(w.k)} passed ${at}%`;
-        offer({ feedId: feed.id, kind: w.lv, text }, w.lv === "crit" ? 3 : 2);
+        offer({ feedId: feed.id, kind: level, text }, level === "crit" ? 3 : 2);
       } else if (w.k !== "BAL" && was.p - w.p >= RESET_DROP && (isIdle(w) || (w.r ?? 0) > (was.r ?? 0) + 1)) {
         offer({ feedId: feed.id, kind: "reset", text: `${WINDOW_LIMIT[w.k] ?? windowLabel(w.k)} limit reset` }, 1);
       }

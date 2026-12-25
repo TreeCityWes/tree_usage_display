@@ -7,7 +7,7 @@ import { historyLine, HOUR } from "@/components/insights/usage-stats";
 import { Button, ButtonLink, Dialog, EmptyState, IconButton, Meter, Segmented, Skeleton } from "@/components/ui";
 import { needsAttention } from "@/lib/collectors/health";
 import { FEEDS_HREF, feedSettingsHref } from "@/lib/feed-link";
-import { aroundWords, runOutKind, whenWords, type WindowOutlook } from "@/lib/insights";
+import { aroundWords, runOutKind, whenWords, windowTone, type WindowOutlook } from "@/lib/insights";
 import type { CollectorStatus, FeedSnapshot, HistoryFeed, HistoryPayload, WindowKey } from "@/lib/types";
 import type { ChartPoint } from "@/lib/ui-chart";
 import { cn } from "@/lib/utils";
@@ -117,9 +117,9 @@ function Limit({ feed, w, now }: { feed: FeedSnapshot; w: WindowOutlook; now: nu
     <li>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-base font-medium text-text">{capital(w.name)}</span>
-        <span className={cn("t-num text-2xl leading-tight", quiet ? "text-dim" : { ok: "text-text", warn: "text-warn", crit: "text-crit" }[window.level])}>{window.idle ? "Idle" : `${Math.round(window.pct)}%`}</span>
+        <span className={cn("t-num text-2xl leading-tight", quiet ? "text-dim" : { ok: "text-text", warn: "text-warn", crit: "text-crit" }[windowTone(window, w)])}>{window.idle ? "Idle" : `${Math.round(window.pct)}%`}</span>
       </div>
-      <Meter label={`${feed.label}, ${w.name}`} value={window.pct} warnAt={feed.warnAt} critAt={feed.critAt} muted={quiet} marker={w.elapsed === null ? undefined : w.elapsed * 100} className="mt-1" />
+      <Meter label={`${feed.label}, ${w.name}`} value={window.pct} warnAt={feed.warnAt} critAt={feed.critAt} level={windowTone(window, w)} muted={quiet} marker={w.elapsed === null ? undefined : w.elapsed * 100} className="mt-1" />
       {facts.length > 0 && <p className="text-[0.8125rem] text-dim">{capital(facts.join(", "))}</p>}
     </li>
   );

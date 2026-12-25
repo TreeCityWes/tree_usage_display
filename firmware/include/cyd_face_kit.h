@@ -137,9 +137,9 @@ static inline void cydKitMoneyCells(const char* s, int cells, char* out, size_t 
 }
 
 // ---- Figures: a glyph of a master (XN, XW) stretched to w x h --------------------
-// Every edge maps through the same function, so rectangles that touched still touch. Only rows [top, bottom) are drawn.
+// Every edge maps through the same function, so rectangles that touched still touch.
 template <typename D>
-static void cydKitFigure(D& dev, const CydGlyphFont& f, char ch, int x, int y, int w, int h, uint16_t ink, int top = -32768, int bottom = 32767) {
+static void cydKitFigure(D& dev, const CydGlyphFont& f, char ch, int x, int y, int w, int h, uint16_t ink) {
   const CydGlyph* g = cydGlyph(f, ch);
   if (!g || w <= 0 || h <= 0 || !cydKitSees(dev, x, y, w, h, 0)) return;
   // The ink's own box: the advance's side bearings are the caller's gaps.
@@ -153,7 +153,7 @@ static void cydKitFigure(D& dev, const CydGlyphFont& f, char ch, int x, int y, i
   for (int i = 0; i < g->n; i++) {
     const uint8_t* r = f.rect[g->first + i];
     const int x0 = (r[0] - lo) * w / span, x1 = (r[0] + r[2] - lo) * w / span;
-    const int y0 = cydKitMax(top, y + cydKitMin(r[1], f.cap) * h / f.cap), y1 = cydKitMin(bottom, y + cydKitMin(r[1] + r[3], f.cap) * h / f.cap);
+    const int y0 = y + cydKitMin(r[1], f.cap) * h / f.cap, y1 = y + cydKitMin(r[1] + r[3], f.cap) * h / f.cap;
     if (x1 > x0 && y1 > y0) dev.fillRect(x + x0, y0, x1 - x0, y1 - y0, ink);
   }
 }

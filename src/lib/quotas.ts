@@ -1,5 +1,5 @@
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
-import { feedForecast } from "@/lib/insights";
+import { feedForecast, screenTone } from "@/lib/insights";
 import { DEFAULT_TITLE } from "@/lib/seed";
 import { SHOWREEL_PERIOD_MS, showreelFeeds } from "@/lib/showreel";
 import { cydFace, DEFAULT_FACE_KEY } from "@/lib/faces";
@@ -667,7 +667,7 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
           u: Math.round(w.used),
           l: w.limit,
           p: Math.round(w.pct),
-          lv: w.level,
+          lv: screenTone(f, w, now),
           // An idle window has no reset: its `resetAt` only slides forward with the clock, so no `r` is sent.
           // Nor does a stale reading whose reset has passed: nobody knows when the next one is.
           ...(w.idle || (f.stale && w.resetAt <= now) ? {} : { r: Math.max(0, Math.round((w.resetAt - now) / 60_000)) }),

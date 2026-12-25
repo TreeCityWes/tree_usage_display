@@ -5,7 +5,7 @@ import { useUiTheme } from "@/components/display-theme";
 import { Badge, Icon, Meter, providerIcon, StatusIcon, Switch, useToast } from "@/components/ui";
 import { pill } from "@/components/insights/outlook";
 import { DEVICE_FEEDS_MAX } from "@/lib/display";
-import { feedOutlook } from "@/lib/insights";
+import { feedOutlook, windowTone } from "@/lib/insights";
 import { cn } from "@/lib/utils";
 import type { ConfigFeed } from "../types";
 import { useConfig } from "../use-config";
@@ -40,6 +40,10 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
   const outlook = pct === null || muted ? null : feedOutlook(snapshot!, readings!.now);
   const verdict = outlook && pill(outlook, readings!.now);
   const level = verdict?.state === "warn" || verdict?.state === "crit" ? { state: verdict.state, text: verdict.word } : null;
+
+  // The bar is the fullest limit's, as the percent beside it is.
+  const fullest = outlook?.windows.filter((w) => w.state !== "idle").reduce((a, b) => ((b.pct ?? 0) > (a.pct ?? 0) ? b : a));
+  const tone = fullest && windowTone(snapshot!.windows[fullest.key], fullest);
 
   return (
     <li
@@ -85,9 +89,9 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
             {pct !== null && (
               <span className="flex shrink-0 items-center gap-3">
                 <span aria-hidden="true" className="hidden w-28 md:block lg:w-36">
-                  <Meter label="" value={pct} warnAt={feed.warnAt} critAt={feed.critAt} muted={muted} className="mb-0" />
+                  <Meter label="" value={pct} warnAt={feed.warnAt} critAt={feed.critAt} level={tone} muted={muted} className="mb-0" />
                 </span>
-                <span className={cn("t-num flex min-w-11 flex-col items-end sm:min-w-14 md:min-w-26 text-lg leading-tight", muted ? "text-dim" : "text-text")}>
+                <span className={cn("t-num flex min-w-11 flex-col items-end sm:min-w-14 md:w-36 text-lg leading-tight", muted ? "text-dim" : "text-text")}>
                   {pct}%
                   {level && (
                     <span className={cn("flex items-center gap-1 font-sans text-2xs font-semibold whitespace-nowrap", level.state === "warn" ? "text-warn" : "text-crit")}>

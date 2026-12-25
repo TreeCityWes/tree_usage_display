@@ -29,10 +29,10 @@ struct CydNumeralsPlan {
 static inline CydNumeralsPlan cydNumeralsPlan(const CydRect& box, int items) {
   CydNumeralsPlan p;
   p.land = box.w > box.h;
-  // Portrait has no room for four names abreast: seven and eight plans take three short rows, as tall as two full ones.
-  p.rows = (uint8_t)(!p.land && items > 6 ? 3 : items > 4 ? 2 : items > 0 ? 1 : 0);
+  // Portrait has no room for four names abreast: four plans take two short rows, seven and eight three of them.
+  p.rows = (uint8_t)(!p.land && items > 6 ? 3 : items > (p.land ? 4 : 3) ? 2 : items > 0 ? 1 : 0);
   p.cols = (uint8_t)(p.rows == 3 ? 3 : p.rows == 2 ? (items + 1) / 2 : cydKitMax(1, items));
-  p.cellH = (int16_t)(p.rows == 3 || (p.land && p.rows == 2) ? 28 : p.land ? 40 : 42);
+  p.cellH = (int16_t)(p.rows == 3 || (p.land && p.rows == 2) ? 28 : items == 4 && !p.land ? 30 : p.land ? 40 : 42);
   p.cellW = (int16_t)(box.w / p.cols);
   const int stripH = p.rows * p.cellH;
   p.strip = CydRect{box.x, (int16_t)(box.y + box.h - stripH), box.w, (int16_t)stripH};
@@ -123,7 +123,7 @@ static void cydNumeralsItemDraw(D& dev, const CydNumeralsPlan& p, int i, const c
   if (onStage) dev.fillRect(c.x, c.y, c.w - 1, c.h - 1, ink.panel);
   dev.fillRect(c.x, c.y, c.w - 1, 2, onStage ? text : ink.line);
   char s[24], v[8];
-  cydKitFit(CYD_FONT_S, name, iw, s, sizeof(s));
+  cydKitFit(CYD_FONT_S, name, iw + 1, s, sizeof(s));
   cydKitText(dev, CYD_FONT_S, s, x, c.y + 4, text);
   if (live) snprintf(v, sizeof(v), "%d", cydKitPct(w->pct));
   else snprintf(v, sizeof(v), waiting ? "--" : "IDLE");
@@ -186,7 +186,10 @@ static void cydNumeralsStageDraw(D& dev, const CydNumeralsPlan& p, const CydFace
   cydKitText(dev, nf, s, p.nameX, p.nameY + (17 - nf.cap), text);
 
   const char* state = !f.nW ? "WAITING" : *cydStateWord(f.state) ? cydStateWord(f.state) : "";
-  const char* say = !ink.linkUp && w ? "LAST READING" : *state ? state : !w ? "NOT STARTED" : w->pct >= 100 ? "USED UP" : w->lv >= 2 ? "NEARLY OUT" : w->lv == 1 ? "GETTING CLOSE" : "";
+  // Below the thresholds the colour comes from the forecast: it runs out before its reset, or only just lasts.
+  const char* say = !ink.linkUp && w ? "LAST READING" : *state ? state : !w ? "NOT STARTED"
+                  : w->pct >= 100 ? "USED UP" : w->pct >= f.ca ? "NEARLY OUT" : w->lv && *cydFaceEta(f) ? "RUNNING OUT"
+                  : w->pct >= f.wa ? "GETTING CLOSE" : w->lv ? "TIGHT" : "";
   const uint16_t sayInk = w && !muted && w->lv ? level : ink.dim;
   char next[16];
   // The run-out before the reset: a plan that stops first is not helped by one that comes later.

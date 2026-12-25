@@ -29,10 +29,10 @@ export type NumeralsCydPlan = {
 
 export function numeralsPlan(box: CydRect, items: number): NumeralsCydPlan {
   const land = box.w > box.h;
-  // Portrait has no room for four names abreast: seven and eight plans take three short rows, as tall as two full ones.
-  const rows = !land && items > 6 ? 3 : items > 4 ? 2 : items > 0 ? 1 : 0;
+  // Portrait has no room for four names abreast: four plans take two short rows, seven and eight three of them.
+  const rows = !land && items > 6 ? 3 : items > (land ? 4 : 3) ? 2 : items > 0 ? 1 : 0;
   const cols = rows === 3 ? 3 : rows === 2 ? idiv(items + 1, 2) : Math.max(1, items);
-  const cellH = rows === 3 || (land && rows === 2) ? 28 : land ? 40 : 42;
+  const cellH = rows === 3 || (land && rows === 2) ? 28 : items === 4 && !land ? 30 : land ? 40 : 42;
   const stripH = rows * cellH;
   const h = box.h - stripH - 4;
   const common = { land, cols, rows, cellH, cellW: idiv(box.w, cols), strip: { x: box.x, y: box.y + box.h - stripH, w: box.w, h: stripH } };
@@ -116,7 +116,7 @@ function drawItem(d: CydScene, p: NumeralsCydPlan, i: number, name: string, w: K
   const level = live ? kitLevelInk(lv, muted) : INK.dim;
   if (onStage) d.fill(c.x, c.y, c.w - 1, c.h - 1, INK.panel);
   d.fill(c.x, c.y, c.w - 1, 2, onStage ? text : INK.line);
-  kitText(d, S, kitFit(S, name, iw), x, c.y + 4, text);
+  kitText(d, S, kitFit(S, name, iw + 1), x, c.y + 4, text);
   const v = live ? String(kitPct(w.pct)) : waiting ? "--" : "IDLE";
   const fill = live ? clampPct(w.pct) : 0;
   const mark = muted ? 0 : lv;
@@ -150,7 +150,11 @@ export function numeralsSay(f: KitFeed, linkUp: boolean): string {
   if (!linkUp && w) return "LAST READING";
   if (f.state) return kitStateWord(f.state);
   if (!w) return "NOT STARTED";
-  return w.pct >= 100 ? "USED UP" : w.lv >= 2 ? "NEARLY OUT" : w.lv === 1 ? "GETTING CLOSE" : "";
+  if (w.pct >= 100) return "USED UP";
+  if (w.pct >= f.ca) return "NEARLY OUT";
+  // Coloured by the forecast: it runs out before its reset, or only just lasts.
+  if (w.lv && kitOut(f)) return "RUNNING OUT";
+  return w.pct >= f.wa ? "GETTING CLOSE" : w.lv ? "TIGHT" : "";
 }
 
 function drawStage(d: CydScene, p: NumeralsCydPlan, f: KitFeed): void {

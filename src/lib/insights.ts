@@ -96,8 +96,10 @@ export type Suggestion = {
   limit: string;
   /** Share left divided by share of time left, in the tightest window: 1 is an even pace, 2 is twice what is needed. */
   spare: number;
-  /** Going faster than the limit allows for: less left than an even pace needs, or on course to run out. */
+  /** Going faster than the limit allows for: less left than an even pace needs, only just lasting, or on course to run out. */
   tight: boolean;
+  /** On course to run out: the last resort among the ready ones. */
+  runsOut: boolean;
   /** A large share will probably go unused at a reset that is near. */
   expiring: boolean;
   reason: string;
@@ -325,6 +327,18 @@ export function runOuts<T extends { outlook: FeedOutlook }>(list: T[]): { soon: 
   return { soon, rough, out: list.filter(({ outlook }) => outlook.binding?.state === "used-up").sort(at("resetAt")) };
 }
 
+/** What to colour a window: the worse of how full it is and how it is going, so its bar and its badge never disagree. */
+export function windowTone(window: WindowSnapshot, outlook: WindowOutlook): AlertLevel {
+  const tone = worse(window.level, outlook.level);
+  return tone === "unknown" ? "ok" : tone;
+}
+
+/** The same for a screen. A rough guess stays off it, since no screen has the room to say "perhaps". */
+export function screenTone(feed: FeedSnapshot, window: WindowSnapshot, now: number): AlertLevel {
+  const outlook = windowOutlook(feed, window, now);
+  return runOutKind(outlook) === "rough" ? window.level : windowTone(window, outlook);
+}
+
 // ---- One feed
 
 const STATE_RANK: Record<OutlookState, number> = {
@@ -397,13 +411,16 @@ export function feedOutlook(feed: FeedSnapshot, now: number): FeedOutlook {
   if (!feed.enabled) return none("This feed is turned off.");
   if (!feed.configured) return none("This feed is not connected yet.");
   if (windows.length === 0) return none("Waiting for the first reading.");
-  const binding = [...windows].sort(byLimit)[0];
+  const [binding, ...others] = [...windows].sort(byLimit);
+  // Another limit that runs out as well is news: waiting for the first to reset does not help then.
+  const next = binding.state === "used-up" || runOutKind(binding) === "sound" ? others.find((w) => runOutKind(w) === "sound") : undefined;
+  const also = next ? ` The ${next.name} runs out too, ${aroundWords(next.runsOutAt!, now)}.` : "";
   return {
     feedId: feed.id,
     binding,
     windows,
     level: windows.reduce<OutlookLevel>((level, w) => worse(level, w.level), "unknown"),
-    sentence: sentenceFor(feed, binding, now),
+    sentence: sentenceFor(feed, binding, now) + also,
   };
 }
 
@@ -468,7 +485,7 @@ function goesUnused({ w, left, timeLeft }: Room, now: number): number | null {
 /**
  * Subscriptions to use next, best first: the ones with the most share left for
  * the time left in their tightest window, so capacity that would expire is spent
- * first. Plans already on course to run out come after the ones that are not, and
+ * first. Plans that only just last come after the ones with room, plans on course to run out after those, and
  * plans that are nearly or fully out follow. Balances and API feeds are
  * paid by use, so they are never suggested.
  */
@@ -481,7 +498,7 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
       if (!rooms) return [];
       const base = { feedId: feed.id, label: feed.label };
       if (rooms.length === 0) {
-        return [{ ...base, status: "ready", left: 100, limit: "", spare: MAX_SPARE, tight: false, expiring: false, reason: "No limit is running, so all of it is available." }];
+        return [{ ...base, status: "ready", left: 100, limit: "", spare: MAX_SPARE, tight: false, runsOut: false, expiring: false, reason: "No limit is running, so all of it is available." }];
       }
       const named = ({ w, owner }: Room) => (owner ? `${owner}’s ${w.name}` : `the ${w.name}`);
       const out = rooms.filter((r) => r.w.state === "used-up").sort((a, b) => byLimit(a.w, b.w))[0];
@@ -490,7 +507,9 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
       const stops = rooms.filter((r) => runOutKind(r.w) === "sound").sort((a, b) => (a.w.runsOutAt ?? 0) - (b.w.runsOutAt ?? 0))[0];
       /** The number and the limit it belongs to always come from the same place as the sentence. */
       const of = (r: Room) => ({ left: r.left, limit: `${r.owner ? `${r.owner}’s ` : ""}${r.w.name.replace(/ limit$/, "")}` });
-      const shared = { ...base, spare: tight.spare, tight: tight.spare < TIGHT_SPARE || stops !== undefined };
+      // What the badge calls Tight is not ready to be leaned on.
+      const barely = rooms.find((r) => r.w.state === "lasts" && (r.w.projected ?? 0) >= TIGHT_PCT);
+      const shared = { ...base, spare: tight.spare, tight: tight.spare < TIGHT_SPARE || stops !== undefined || barely !== undefined, runsOut: stops !== undefined };
       const until = (r: Room) => (r.w.resetAt === null ? "" : ` until it resets ${whenWords(r.w.resetAt, now)}`);
       if (out) return [{ ...shared, ...of(out), status: "out", expiring: false, reason: `${capital(named(out))} is used up${until(out)}.` }];
       if (fullest.left < NEARLY_OUT_PCT) {
@@ -513,11 +532,14 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
         const reason = `${pctWords(stops.left)} of ${named(stops)} is left, but at ${stops.w.basis === "recent" ? "the current rate" : "this pace"} it runs out ${aroundWords(stops.w.runsOutAt ?? now, now)}.`;
         return [{ ...shared, ...of(stops), status: "ready", expiring: false, reason }];
       }
+      if (barely) {
+        return [{ ...shared, ...of(barely), status: "ready", expiring: false, reason: `${pctWords(barely.left)} of ${named(barely)} is left, and at this pace it only just lasts${until(barely)}.` }];
+      }
       const span = tight.w.resetAt === null ? "" : ` for the next ${durationWords(tight.w.resetAt - now).replace(/^an? /, "")}`;
       const text = `${pctWords(tight.left)} of ${named(tight)} is left${span}`;
       return [{ ...shared, ...of(tight), status: "ready", expiring: false, reason: shared.tight && span ? `${text}, less than an even pace needs.` : `${text}.` }];
     })
-    .sort((a, b) => order[a.status] - order[b.status] || Number(a.tight) - Number(b.tight) || b.spare - a.spare || b.left - a.left);
+    .sort((a, b) => order[a.status] - order[b.status] || Number(a.runsOut) - Number(b.runsOut) || Number(a.tight) - Number(b.tight) || b.spare - a.spare || b.left - a.left);
 }
 
 /** One sentence for the whole roster, worst news first. Ghosted, disabled and unconnected feeds do not count. */

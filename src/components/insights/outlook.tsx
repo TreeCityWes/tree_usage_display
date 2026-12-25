@@ -7,6 +7,7 @@ import {
   clockWords,
   feedOutlook,
   runOutKind,
+  windowTone,
   type FeedOutlook,
   type OutlookLevel,
   type OutlookState,
@@ -182,7 +183,7 @@ const STATE_WORD: Record<OutlookState, string> = {
 };
 
 /** "Out in 51 min", "Out Sunday", "Out in 11 days": how soon is what tells one run-out from another. */
-function outWord(at: number, now: number): string {
+export function outWord(at: number, now: number): string {
   const minutes = Math.max(1, Math.floor((at - now) / 60_000));
   if (minutes < 60) return `Out in ${minutes} min`;
   if (at - now < DAY) return `Out in ${Math.floor(minutes / 60)} h`;
@@ -258,6 +259,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
                         valueText={paceText(w)}
                         warnAt={feed.warnAt}
                         critAt={feed.critAt}
+                        level={windowTone(feed.windows[w.key], w)}
                         muted={w.pct === null || w.state === "idle"}
                         marker={w.elapsed === null ? undefined : w.elapsed * 100}
                       />

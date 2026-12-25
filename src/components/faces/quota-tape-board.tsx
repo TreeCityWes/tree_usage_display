@@ -8,9 +8,12 @@ import { dialWindow, etaTone, feedState, hasReset, isIdle, pctText, tileDescript
 import { resetDuration } from "@/lib/display";
 import { bankShape } from "@/lib/faces/bank-shape";
 import type { DeviceFeed } from "@/lib/types";
+import { clamp } from "@/lib/utils";
 import type { FaceProps } from "./types";
 
-export type GaugeProps = { percent: number; color: string; spec: FaceProps["spec"]; feed: DeviceFeed; tall: boolean;
+export type GaugeProps = { percent: number; color: string; spec: FaceProps["spec"]; feed: DeviceFeed;
+  /** Its height in px, which grows with the room the plan has per limit. */
+  size: number;
   /** Duration, easing and delay for a gauge transition, or null when values snap. */
   ease: string | null };
 
@@ -40,6 +43,11 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
       // The limit that runs out early says when, in place of its reset.
       const code = feed.eta && etaParts(feed.eta)?.window;
       const early = quiet || detail || !feed.eta ? undefined : feed.w.find(w => w.k === (code || dialWindow(feed)?.k));
+      // A plan with one limit has room for a larger number and bar than one with three.
+      const room = (height / rows - (detail ? 60 : 44)) / Math.max(1, feed.w.length);
+      const size = compact ? 6 : Math.round(clamp(room * 0.16, 6, 30));
+      const figure = compact ? 12 : detail ? Math.min(52, height / 11) : Math.round(clamp(room * 0.36, 21, Math.min(60, width / cols / 3.4)));
+      const small = room > 120 && !compact ? 14 : undefined;
       const showMeta = detail || (!compact && height / rows > 46 + feed.w.length * 42);
       return <button type="button" key={feed.id} aria-label={tileDescription(feed)} onClick={() => select(detail ? null : feed.id)}
         style={{ boxSizing: "border-box", minWidth: 44, minHeight: 44, overflow: "hidden", padding, display: "flex",
@@ -58,11 +66,10 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
           return <span key={w.k} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "center",
             paddingLeft: plan ? 5 : 0, borderLeft: plan ? `1px solid ${spec.line}` : undefined }}>
             <span style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", width: "100%" }}>
-              <span style={{ color: muted }}>{w.k}</span><b style={{ color, fontSize: compact ? 12 : detail ? Math.min(52, height / 11) : 21 }}>{idle ? "idle" : pctText(w.p)}</b>
+              <span style={{ color: muted, fontSize: small }}>{w.k}</span><b style={{ color, fontSize: figure }}>{idle ? "idle" : pctText(w.p)}</b>
             </span>
-            <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease}
-              tall={(detail && height > 260) || (!compact && height / rows / Math.max(1, feed.w.length) > 110)} />
-            {showMeta && w === early ? <span style={{ marginTop: 3, color: levelColor(spec, etaTone(feed)), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span> : showMeta && <span style={{ marginTop: 3, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
+            <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease} size={size} />
+            {showMeta && w === early ? <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: levelColor(spec, etaTone(feed)), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span> : showMeta && <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
           </span>;
         })}
         {detail && feed.eta && <span style={{ color: quiet ? muted : levelColor(spec, etaTone(feed)) }}>{feed.eta}</span>}

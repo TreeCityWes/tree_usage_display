@@ -38,9 +38,9 @@ describe("display protocol", () => {
 });
 
 describe("phone display", () => {
-  it("drifts ±8 px on a 3×3 walk, one step every 2 min, and visits every offset", async () => {
+  it("drifts ±4 px on a 3×3 walk, one step every 2 min, and visits every offset", async () => {
     const { burnInOffset, BURN_IN_SHIFT_PX, BURN_IN_STEP_MS } = await import("@/lib/display");
-    expect(BURN_IN_SHIFT_PX).toBe(8);
+    expect(BURN_IN_SHIFT_PX).toBe(4);
     expect(BURN_IN_STEP_MS).toBe(120_000);
     const seen = new Set<string>();
     for (let step = 0; step < 9; step++) {

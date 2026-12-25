@@ -35,8 +35,8 @@ export function displayScale(width: number, height: number) {
   return Math.min(3, Math.max(1, fits));
 }
 
-/** How far the phone display drifts to spread OLED wear (CSS px, each axis). */
-export const BURN_IN_SHIFT_PX = 8;
+/** How far the phone display drifts to spread OLED wear (CSS px, each axis). More than this shows as uneven margins. */
+export const BURN_IN_SHIFT_PX = 4;
 /** How often it drifts to the next position. */
 export const BURN_IN_STEP_MS = 2 * 60 * 1000;
 

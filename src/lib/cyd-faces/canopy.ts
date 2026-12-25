@@ -257,29 +257,23 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
   const shown = kitFit(name, f.name, nameW);
   kitText(d, name, shown, c.cell.x + 2, c.nameY + idiv(cap - name.cap, 2), text);
 
+  // On one row with it the run-out's words stand in for the level mark, whose room they need.
+  const runs = w !== null && kitEta(f) !== "";
   let end = c.numX;
-  if (w) end = number(d, c, w.pct, muted ? 0 : w.lv, muted ? quiet : w.lv ? kitLevelInk(w.lv, false) : text, kitLevelInk(w.lv, muted));
+  if (w) end = number(d, c, w.pct, muted || (runs && !c.lines) ? 0 : w.lv, muted ? quiet : w.lv ? kitLevelInk(w.lv, false) : text, kitLevelInk(w.lv, muted));
   else kitText(d, M, f.w.length ? "IDLE" : "--", c.numX, c.numY + idiv(c.numH - 17, 2), quiet);
 
   const state = kitStateWord(f.state);
   const next = kitNext(f, w);
-  const runs = w !== null && kitEta(f) !== "";
   const measure = (t: string) => kitWidth(S, t);
   const etaInk = kitEtaInk(f, d.linkUp);
   if (!c.lines) {
     const room = c.numX + c.numW - end - 2;
     if (runs) {
-      // Beside the number, else beside the name, else only how long is left, else just the word.
-      const y = c.numY + idiv(c.numH - 17, 2) + 6;
-      let eta = etaFit(f.eta, room, measure);
-      const over = eta ? "" : etaFit(f.eta, nameW - kitWidth(name, shown) - 8, measure);
-      if (over) {
-        kitText(d, S, over, c.cell.x + c.cell.w - 1 - measure(over), c.nameY + cap - 11, etaInk);
-        return;
-      }
-      if (!eta && kitOut(f)) eta = `OUT ${kitOut(f)}`;
-      if (!eta || measure(eta) > room) eta = "OUT";
-      if (measure(eta) <= room) kitText(d, S, eta, c.numX + c.numW - measure(eta), y, etaInk);
+      // How long is left is the one form that fits beside every number, so a page never mixes it with clock times.
+      let eta = kitOut(f) ? `OUT ${kitOut(f)}` : "OUT";
+      if (measure(eta) > room) eta = "OUT";
+      if (measure(eta) <= room) kitText(d, S, eta, c.numX + c.numW - measure(eta), c.numY + idiv(c.numH - 17, 2) + 6, etaInk);
       return;
     }
     let note = state || next;

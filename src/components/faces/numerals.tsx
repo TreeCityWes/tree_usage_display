@@ -12,7 +12,7 @@ import {
   otherWindows,
   plainDuration,
   severity,
-  SEVERITY_WORDS,
+  severityWords,
   wholePct,
   windowName,
   windowSentence,
@@ -170,7 +170,7 @@ function Words({ feed, win, box, size, nameSize, showName, sign, ink, offline }:
   const muted = isMuted(feed, offline);
   const level = win ? severity(win) : "ok";
   const out = muted ? null : outWords(feed);
-  const note = out ? out.text : feedState(feed) === "tracked" ? "Tracked only" : muted ? "" : SEVERITY_WORDS[level];
+  const note = out ? out.text : feedState(feed) === "tracked" ? "Tracked only" : muted || !win ? "" : severityWords(feed, win);
   const chip = out ? out.tone : level;
   const eta = muted ? "" : etaSentence(feed.eta);
   const pct = sign && win && !isIdle(win) && pctText(win.p).endsWith("%") ? "% " : "";

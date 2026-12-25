@@ -13,8 +13,8 @@ function Trace({ value, color }: { value: number; color: string }) {
   </svg>;
 }
 
-function Tape({ percent, color, spec, feed, tall, ease }: GaugeProps) {
-  return <span aria-hidden="true" style={{ position: "relative", display: "block", height: tall ? 15 : 6, background: spec.line }}>
+function Tape({ percent, color, spec, feed, size, ease }: GaugeProps) {
+  return <span aria-hidden="true" style={{ position: "relative", display: "block", height: size, background: spec.line }}>
     <span style={{ display: "block", width: `${percent}%`, height: "100%", background: color, transition: ease ? `width ${ease}` : "none" }} />
     <span style={{ position: "absolute", inset: 0, background: `repeating-linear-gradient(90deg, transparent 0 calc(5% - 1px), ${spec.panel} calc(5% - 1px) 5%)` }} />
     {[feed.wa ?? 70, feed.ca ?? 90].map((p,i) => <i key={i} style={{ position: "absolute", left: `${p}%`, top: -2, height: 3, borderLeft: `1px solid ${color}` }} />)}

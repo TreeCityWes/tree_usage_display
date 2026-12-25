@@ -139,7 +139,7 @@ export function kitWidth(f: GlyphFont, s: string): number {
 }
 
 /** cydKitGlyph: one glyph clipped to `clip`. */
-export function kitGlyph(d: CydScene, f: GlyphFont, ch: string, x: number, y: number, clip: CydRect, ink: number): void {
+export function kitGlyph(d: Pick<CydScene, "fill">, f: GlyphFont, ch: string, x: number, y: number, clip: CydRect, ink: number): void {
   for (const r of glyphOf(f, ch)?.rects ?? []) {
     const x0 = Math.max(x + r[0], clip.x);
     const x1 = Math.min(x + r[0] + r[2], clip.x + clip.w);
@@ -207,15 +207,15 @@ export const kitInkW = (f: GlyphFont, ch: string): number => {
 };
 
 /** cydKitFigure: a master glyph stretched to w x h; only rows [top, bottom) are drawn. */
-export function kitFigure(d: CydScene, f: GlyphFont, ch: string, x: number, y: number, w: number, h: number, ink: number, top = -32768, bottom = 32767): void {
+export function kitFigure(d: Pick<CydScene, "fill">, f: GlyphFont, ch: string, x: number, y: number, w: number, h: number, ink: number): void {
   const g = glyphOf(f, ch);
   if (!g || w <= 0 || h <= 0) return;
   const span = Math.max(1, g.hi - g.lo);
   for (const r of g.rects) {
     const x0 = idiv((r[0] - g.lo) * w, span);
     const x1 = idiv((r[0] + r[2] - g.lo) * w, span);
-    const y0 = Math.max(top, y + idiv(Math.min(r[1], f.cap) * h, f.cap));
-    const y1 = Math.min(bottom, y + idiv(Math.min(r[1] + r[3], f.cap) * h, f.cap));
+    const y0 = y + idiv(Math.min(r[1], f.cap) * h, f.cap);
+    const y1 = y + idiv(Math.min(r[1] + r[3], f.cap) * h, f.cap);
     if (x1 > x0 && y1 > y0) d.fill(x + x0, y0, x1 - x0, y1 - y0, ink);
   }
 }

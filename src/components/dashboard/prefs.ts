@@ -6,7 +6,7 @@ export type DashboardPrefs = {
   density: "comfortable" | "compact";
   /** Plans apart from feeds paid by use. */
   group: boolean;
-  /** The device preview; null until chosen: open beside the feeds, closed below them. */
+  /** The device preview; null until chosen: open beside the feeds, closed below them or while nothing reports. */
   preview: boolean | null;
   /** Single-key shortcuts. */
   keys: boolean;

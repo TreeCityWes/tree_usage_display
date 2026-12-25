@@ -29,7 +29,7 @@ What the CYD, the phone and the overlay draw. Its keys are short to keep it smal
 | `f[].em` | Minutes until that run-out. Only together with `eta` |
 | `f[].ol` | How the forecast looks: `warn` when a limit runs out early or only just lasts, `crit` when it runs out soon. Left out when all is well |
 | `f[].rw` | Drawer Meters only, on the feed that hits a limit first: the limit `k` and the minutes left `m`, `0` when it is full |
-| `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv`, and minutes to the reset `r` |
+| `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv` (the worse of its marks and its forecast, so a window can be `crit` at 60%), and minutes to the reset `r` |
 | `dim`, `demo`, `o`, `th`, `fc` | Quiet hours, demo mode, landscape, palette and face. Left out when they are at their defaults |
 
 ### `GET /api/snapshot`

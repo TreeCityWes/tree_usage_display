@@ -13,7 +13,7 @@ import {
   otherWindows,
   plainDuration,
   severity,
-  SEVERITY_WORDS,
+  severityWords,
   windowName,
   windowSentence,
   outWords,
@@ -140,7 +140,7 @@ function Entry({ cell, feed, win, title, table, eta, ink, offline, print }: Entr
   const level = win ? severity(win) : "ok";
   const state = feedState(feed);
   const out = eta && !muted ? outWords(feed) : null;
-  const note = state === "tracked" ? "Tracked only" : muted ? "" : cell.large || !out ? SEVERITY_WORDS[level] : out.text;
+  const note = state === "tracked" ? "Tracked only" : muted ? "" : cell.large || !out ? (win ? severityWords(feed, win) : "") : out.text;
   const alarm = !muted && level === "ok" && out ? out.tone : out?.tone === "crit" ? "crit" : level;
   const color = muted || !win || isIdle(win) ? ink.dim : severityInk(ink, level);
   return (
@@ -182,7 +182,7 @@ function Entry({ cell, feed, win, title, table, eta, ink, offline, print }: Entr
 
 function sentenceChars(feed: DeviceFeed, w: DeviceWindow | undefined, offline: boolean, brief: boolean): number {
   const out = brief && !isMuted(feed, offline) ? outWords(feed) : null;
-  const note = out ? out.text : w && !isMuted(feed, offline) ? SEVERITY_WORDS[severity(w)] : feedState(feed) === "tracked" ? "Tracked only" : "";
+  const note = out ? out.text : w && !isMuted(feed, offline) ? severityWords(feed, w) : feedState(feed) === "tracked" ? "Tracked only" : "";
   return windowSentence(feed, w, { offline, brief }).length + 1 + (note ? note.length + 2 : 0);
 }
 

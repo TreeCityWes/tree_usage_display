@@ -5,11 +5,13 @@ import {
   clockWords,
   durationWords,
   feedOutlook,
+  screenTone,
   summary,
   upcomingResets,
   whenWords,
   windowOutlook,
   windowStart,
+  windowTone,
 } from "@/lib/insights";
 import { applyCollectorWindows, buildSnapshots, formatEta } from "@/lib/quotas";
 import { createDefaultStore } from "@/lib/seed";
@@ -251,6 +253,28 @@ describe("feedOutlook", () => {
   });
 });
 
+describe("a second run-out", () => {
+  // Half the 5 hours gone with 80% used; half the week gone with 60% used.
+  const both = feed("x", [win("hour", "5H", 80, 2.5 * HOUR), win("week", "W", 60, 3.5 * DAY)]);
+
+  it("is named after the first", () => {
+    expect(feedOutlook(both, NOW).sentence).toMatch(/^At this pace the 5-hour limit runs out around .+ before it resets\. The weekly limit runs out too, \w+ around \d+ [AP]M\.$/);
+    expect(feedOutlook(feed("x", [win("hour", "5H", 80, 2.5 * HOUR), win("week", "W", 20, 3.5 * DAY)]), NOW).sentence).not.toContain("too,");
+  });
+});
+
+describe("windowTone", () => {
+  it("is the worse of how full a window is and how it is going", () => {
+    const tone = (w: WindowSnapshot) => [windowTone(w, look(w)), screenTone(feed("x", [w]), w, NOW)];
+    expect(tone(win("hour", "5H", 60, 2.5 * HOUR))).toEqual(["crit", "crit"]); // out in 1 h 40
+    expect(tone(win("week", "W", 48, 3.5 * DAY))).toEqual(["warn", "warn"]); // only just lasts
+    expect(tone(win("week", "W", 20, 3.5 * DAY))).toEqual(["ok", "ok"]);
+    expect(tone(win("week", "W", 75, DAY / 2))).toEqual(["warn", "warn"]); // past its threshold, though it lasts
+    // A rough guess colours the dashboard, which says "may", and not the screens.
+    expect(tone(win("week", "W", 25, 6.2 * DAY))).toEqual(["warn", "ok"]);
+  });
+});
+
 describe("bestToUse", () => {
   it("leaves out feeds it cannot vouch for", () => {
     const w = [win("week", "W", 10, 3 * DAY)];
@@ -284,7 +308,8 @@ describe("bestToUse", () => {
     const racing = feed("racing", [win("week", "W", 20, DAY, { fullAt: NOW + 2 * HOUR })]);
     const even = feed("even", [win("week", "W", 50, 3.5 * DAY)]);
     const list = bestToUse([racing, even], NOW);
-    expect(list.map((s) => [s.feedId, s.tight, s.expiring])).toEqual([["even", false, false], ["racing", true, false]]);
+    expect(list.map((s) => [s.feedId, s.tight, s.expiring])).toEqual([["even", true, false], ["racing", true, false]]);
+    expect(list[0].reason).toMatch(/^50% of the weekly limit is left, and at this pace it only just lasts until it resets \w+ at 10 PM\.$/);
     expect(list[1].reason).toBe("80% of the weekly limit is left, but at the current rate it runs out around 12 PM.");
     // Three hours into a week with 10% used says nothing about running out, only that it is less than an even pace.
     const young = feed("young", [win("week", "W", 15, 6.8 * DAY)]);

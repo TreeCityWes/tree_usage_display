@@ -38,13 +38,16 @@ export function severity(w: DeviceWindow): Severity {
   return wholePct(w.p) >= 100 ? "full" : w.lv;
 }
 
-/** Severity in words, so it never rests on colour alone. Empty when nothing needs saying. */
-export const SEVERITY_WORDS: Record<Severity, string> = {
-  ok: "",
-  warn: "Getting close",
-  crit: "Nearly out",
-  full: "Used up",
-};
+/**
+ * Severity in words, so it never rests on colour alone. Empty when nothing needs saying. The threshold it passed
+ * is named first; below both, the colour comes from the forecast, and that only just lasting is all there is to say.
+ */
+export function severityWords(feed: DeviceFeed, w: DeviceWindow): string {
+  const level = severity(w);
+  if (level === "ok" || level === "full") return level === "ok" ? "" : "Used up";
+  const pct = wholePct(w.p);
+  return pct >= (feed.ca ?? 90) ? "Nearly out" : pct >= (feed.wa ?? 70) ? "Getting close" : "Tight";
+}
 
 /** Minutes as `25 min`, `3 h 20 min` or `4 d 1 h`; `brief` keeps one unit (`3 h`, `4 d`). */
 export function plainDuration(minutes: number, brief = false): string {

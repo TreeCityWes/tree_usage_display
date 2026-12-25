@@ -1050,10 +1050,19 @@ int shownValue(int i, int rest) { return digitsTracked(i, rest) ? samp[i].value 
 int shownCells(int i, int rest) { return digitsTracked(i, rest) ? samp[i].minCells : 0; }
 // One level source for a tracked mark (Fable carry-forward 8): the thresholds, at rest and while moving. While
 // moving the level follows `shown` (it changes as the needle passes a tick); at rest it is the target's level
-// (cydSampleTrack), as the phone draws LEVELS[sample.level]. The server's `lv` colours only untracked marks
-// and the labels, so a commit can never change colour for a frame.
-uint8_t sampleLevel(const CydSample &s, bool valid, uint8_t restLv) { return valid ? s.level : restLv; }
-uint8_t shownLevel(int i, uint8_t restLv) { return sampleLevel(samp[i], tracks[i].valid, restLv); }
+// (cydSampleTrack), as the phone draws LEVELS[sample.level]. The server's `lv` colours untracked marks and
+// the labels, so a commit can never change colour for a frame. An `lv` past the thresholds means the window is
+// on course to run out, which a moving needle does not change: that is a floor under the sample's level.
+uint8_t earlyLevel(const FeedData &f, const WinData *w) {
+  return w && !w->idle && w->lv > cydLevelIndex(w->pct, f.wa, f.ca) ? w->lv : 0;
+}
+uint8_t sampleLevel(const CydSample &s, bool valid, uint8_t restLv, uint8_t early) {
+  return !valid ? restLv : max(s.level, early);
+}
+const WinData *dialWin(const FeedData &f);
+uint8_t shownLevel(int i, uint8_t restLv) {
+  return sampleLevel(samp[i], tracks[i].valid, restLv, earlyLevel(feeds[i], dialWin(feeds[i])));
+}
 // A non-dial window k of feed i (fix 7): it eases on the feed track's fraction from where it was drawn to its
 // new percent, so every bar of a feed moves together. Its level colour follows its own eased value.
 float shownWin(int i, int k, int rest) {
@@ -1061,7 +1070,8 @@ float shownWin(int i, int k, int rest) {
 }
 uint8_t shownWinLevel(int i, int k, int rest, uint8_t restLv) {
   if (!tracks[i].valid) return restLv;
-  return cydLevelIndex(shownWin(i, k, rest), tracks[i].wa, tracks[i].ca);  // the thresholds, at rest too (item 8)
+  // The thresholds, at rest too (item 8), over the forecast's floor.
+  return max(cydLevelIndex(shownWin(i, k, rest), tracks[i].wa, tracks[i].ca), earlyLevel(feeds[i], &feeds[i].w[k]));
 }
 // The flash ink of feed i's marks now: text or off during the flash's first three phases, else none. Muted and
 // waiting marks never flash (no flash starts on them; this keeps a draw honest regardless).
@@ -2519,7 +2529,8 @@ void stepDetail(int idx) {
   const int pct = dw ? dw->pct : 0;
   const uint8_t rest = dw ? dw->lv : f.lv;
   const CydSample &a = drawn[idx], &b = samp[idx];
-  const uint8_t la = sampleLevel(a, true, rest), lb = sampleLevel(b, true, rest);
+  const uint8_t early = earlyLevel(f, dw);
+  const uint8_t la = sampleLevel(a, true, rest, early), lb = sampleLevel(b, true, rest, early);
   const int litA = waiting ? 0 : cydLitAt(a.shown, SEG_DIAL_COUNT);
   const int litB = waiting ? 0 : cydLitAt(b.shown, SEG_DIAL_COUNT);
   const uint8_t ink = flashInk(idx, muted || waiting);

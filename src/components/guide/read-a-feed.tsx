@@ -5,7 +5,7 @@ import { FeedName, pill } from "@/components/insights/outlook";
 import { useDisplayPalette } from "@/components/display-theme";
 import { LcdScreen } from "@/components/lcd-screen";
 import { Card, Meter, Segmented, Slider, StatusPill } from "@/components/ui";
-import { feedOutlook, limitName, whenWords, type Confidence } from "@/lib/insights";
+import { feedOutlook, limitName, whenWords, windowTone, type Confidence } from "@/lib/insights";
 import { themeWireHex } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { exampleReading, resetFor, type ExampleCode } from "./example";
@@ -56,6 +56,8 @@ export function ReadAFeed() {
   const outlook = feedOutlook(feed, now);
   const verdict = outlook.binding;
   const badge = pill(outlook, now);
+  const [shown] = outlook.windows;
+  const tone = windowTone(feed.windows[shown.key], shown);
 
   return (
     <Section
@@ -76,7 +78,7 @@ export function ReadAFeed() {
             </div>
             <div className="mt-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
               <p className="flex items-end gap-2.5">
-                <span className={cn("t-num text-5xl leading-none", LEVEL_INK[feed.level])}>{used}%</span>
+                <span className={cn("t-num text-5xl leading-none", LEVEL_INK[tone])}>{used}%</span>
                 <span className="pb-0.5 text-sm text-dim">of the {limitName(code)} used</span>
                 <span className="pb-0.5"><Pin n={3} /></span>
               </p>
@@ -87,7 +89,7 @@ export function ReadAFeed() {
             </div>
             <div className="mt-3 flex items-start gap-2.5">
               <div className="relative min-w-0 flex-1 pb-5">
-                <Meter label={`Example plan, ${limitName(code)}`} value={used} marker={gone} size="lg" />
+                <Meter label={`Example plan, ${limitName(code)}`} value={used} level={tone} marker={gone} size="lg" />
                 {/* Leans toward the middle, so it stays on the bar at both ends. */}
                 <span aria-hidden="true" className="absolute bottom-0 text-xs whitespace-nowrap text-dim" style={{ left: `${gone}%`, transform: `translateX(-${gone}%)` }}>
                   {gone}% of the time
@@ -125,7 +127,7 @@ export function ReadAFeed() {
       <ol className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
         <Legend n={1} title="Name and colour">Each feed keeps its own colour on every display.</Legend>
         <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as OUT.</Legend>
-        <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, and you can change both marks for each feed.</Legend>
+        <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, or sooner when the pace is too fast for the limit to last. You can change both marks for each feed.</Legend>
         <Legend n={4} title="Bar">The two small ticks under it are those two marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
         <Legend n={5} title="Reset">When the limit starts over at zero.</Legend>
         <Legend n={6} title="In words">Whether the limit will last at this pace. A nearly full limit is no trouble if the reset is close, and a half-empty one can still run out.</Legend>
