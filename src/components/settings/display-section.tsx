@@ -51,8 +51,8 @@ function HeaderCard() {
   return (
     <Card>
       <CardHeader title="Title and clock" description="The strip along the top of every screen." />
-      <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
-        <div className="flex flex-col gap-5 md:order-2">
+      <div className="grid gap-x-6 gap-y-5 lg:grid-cols-2">
+        <div className="flex flex-col gap-5 lg:order-2">
           <HeaderPreview title={title} clock={clock} />
           <Switch label="Show seconds" checked={!clock.hideSeconds} onCheckedChange={(on) => setClock({ ...clock, hideSeconds: !on })} />
         </div>
@@ -147,7 +147,7 @@ function QuietCard() {
             }}
           />
           <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
               {field("start", "From")}
               {field("end", "Until")}
             </div>

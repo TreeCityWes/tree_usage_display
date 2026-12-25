@@ -40,9 +40,10 @@ export function SettingsNav<Key extends string>({
   }, [active]);
 
   return (
-    <div className="contents md:sticky md:top-4 md:block md:max-h-[calc(100dvh-2rem)] md:self-start md:overflow-y-auto md:p-1 md:-m-1">
-      <div className="md:mb-3">{search}</div>
-      <nav aria-label="Settings sections" className="sticky top-0 z-20 -mx-4 min-w-0 bg-bg sm:-mx-6 md:static md:mx-0">
+    <div className="contents md:sticky md:top-4 md:flex md:max-h-[calc(100dvh-2rem)] md:flex-col md:self-start">
+      {/* Outside the part that scrolls, so its results can reach over the page. */}
+      <div className="md:relative md:z-30 md:mb-3">{search}</div>
+      <nav aria-label="Settings sections" className="sticky top-0 z-20 -mx-4 min-w-0 bg-bg sm:-mx-6 md:static md:mx-0 md:min-h-0 md:overflow-y-auto">
         <ul
           ref={strip}
           className="relative flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:px-6 md:flex-col md:gap-0.5 md:overflow-visible md:border-b-0 md:px-0"

@@ -25,6 +25,7 @@ const ALIKE: readonly string[][] = [
   ["discord", "slack", "telegram", "ntfy", "webhook", "notification", "alerts", "destination"],
   ["key", "token", "credential", "secret"],
   ["phone", "qr", "tablet"],
+  ["wifi", "network", "wireless"],
   ["obs", "stream", "overlay", "twitch"],
   ["refresh", "interval", "poll", "every"],
   ["demo", "fake", "recording", "sample"],
@@ -35,7 +36,8 @@ const plain = (text: string) =>
   text
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/wi-fi/g, "wifi");
 
 /** 3 at the start of a word, 1 inside one, 0 when absent. */
 function hit(text: string, token: string): number {

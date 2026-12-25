@@ -129,6 +129,16 @@ describe("look schedule", () => {
 describe("restore, in words", () => {
   const store = () => createDefaultStore(1_000_000);
 
+  it("shows only where two feed orders part", () => {
+    const order = (from: string, to: string) => {
+      const line = describeChange({ key: "order", kind: "changed", label: "Feed order", from, to });
+      return [line.from, line.to];
+    };
+    expect(order("automatic: A, B, C, D, E, F", "automatic: A, C, D, E, F, B")).toEqual(["A, then B, C, D and 2 more", "A, then C, D, E and 2 more"]);
+    expect(order("automatic: A, B", "yours: B, A")).toEqual(["automatic, A, B", "your own order, B, A"]);
+    expect(order("automatic: A, B", "yours: A, B")).toEqual(["automatic", "your own order"]);
+  });
+
   it("says each change without internal keys", () => {
     const base = store();
     const file = createBackup(

@@ -51,6 +51,22 @@ function value(change: BackupChange, text: string | undefined, saved: readonly S
   return text;
 }
 
+/** "automatic: Claude, Codex, ..." on both sides, cut down to where the two orders part. */
+function orderWords(before: string, after: string): [string, string] {
+  const [a, b] = [before, after].map((text) => {
+    const [mode, names = ""] = text.split(/: (.*)/s);
+    return { mode: mode === "yours" ? "your own order" : "automatic", names: names.split(", ").filter(Boolean) };
+  });
+  let first = 0;
+  while (first < a.names.length && a.names[first] === b.names[first]) first++;
+  if (first === a.names.length && first === b.names.length) return [a.mode, b.mode];
+  const words = ({ mode, names }: typeof a) => {
+    const rest = names.length - first - 3;
+    return `${a.mode === b.mode ? "" : `${mode}, `}${first ? `${names[first - 1]}, then ` : ""}${names.slice(first, first + 3).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
+  };
+  return [words(a), words(b)];
+}
+
 export function describeChange(change: BackupChange, saved: readonly SavedTheme[] = []): ChangeLine {
   const { key, kind } = change;
   const feed = key.startsWith("feeds.") || key === "order";
@@ -60,7 +76,7 @@ export function describeChange(change: BackupChange, saved: readonly SavedTheme[
   if (kind !== "changed") {
     return { key, group, kind, label, warning: kind === "removed" && feed ? "Its recorded usage is deleted too." : undefined };
   }
-  const [from, to] = [value(change, change.from, saved), value(change, change.to, saved)];
+  const [from, to] = key === "order" ? orderWords(change.from ?? "", change.to ?? "") : [value(change, change.from, saved), value(change, change.to, saved)];
   // The same words on both sides (new colours under an old name): say only that it changes.
   return from === to ? { key, group, kind, label } : { key, group, kind, label, from, to };
 }

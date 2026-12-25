@@ -98,7 +98,6 @@ export function SettingsSearch<Key extends string>({ onGo }: { onGo: (section: K
     setOpen(false);
     setQuery("");
     onGo(found.section as Key);
-    window.location.hash = found.section;
     // The section is hidden until React has drawn it.
     const wait = (tries: number) =>
       requestAnimationFrame(() => {
@@ -107,7 +106,13 @@ export function SettingsSearch<Key extends string>({ onGo }: { onGo: (section: K
           else reveal(found.element);
         } else if (tries > 0) wait(tries - 1);
       });
-    wait(30);
+    if (window.location.hash.slice(1) === found.section) {
+      wait(0);
+      return;
+    }
+    // The page drops the focus when the hash changes, so take it after that.
+    window.addEventListener("hashchange", () => window.setTimeout(() => wait(30), 0), { once: true });
+    window.location.hash = found.section;
   };
 
   const shown = open && query.trim() !== "";
