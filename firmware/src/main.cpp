@@ -10,6 +10,7 @@
 #include "cyd_touch.h"   // where a tap lands and what it opens, host-tested
 #include "cyd_link.h"    // a lost link in words, retry pace, Wi-Fi watch, frame hash, host-tested
 #include "cyd_face.h"    // display faces: the roster page as Signal Plan, Drawer Meters, Filament Bay or Flood
+#include "cyd_face_patch.h"
 #include <XPT2046_Touchscreen.h>
 #include <math.h>
 #include <WiFi.h>
@@ -1441,6 +1442,7 @@ void drawRosterA(D &dev) {
 // A face draws the roster page's box from these views of feeds[] at the payload's values: no tween on a face
 // page (retargetAll snaps it and pageEnterRender does not charge it), so markSig has no bars to track and
 // faceSig() carries everything the face draws into frameSig and labelSig.
+CydFaceFeed faceIn[MAX_FEEDS];  // 8 x ~96 B off the loop task's stack (as drawRosterA's raRows)
 int faceFeeds(CydFaceFeed *out) {
   const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
   for (int i = 0; i < n; i++) {
@@ -1474,7 +1476,8 @@ CydFaceInk faceInk() {
 // dollar text, ETA and each window. A reset is hashed as the text the face can print: the short duration
 // (cydDurShort), so a minute that leaves it alone repaints nothing, or for Drawer Meters, which prints the full
 // one ("4H 59M") where it fits, cydDurFull (strictly finer, so it covers its short fallback too).
-uint32_t faceSig(uint32_t h) {
+// With `cells`, each feed's own hash goes there (cyd_face_patch.h). Canopy also draws the reset clock.
+uint32_t faceSig(uint32_t h, uint32_t *cells = nullptr) {
   const bool fullDur = g_face == CYD_FACE_DRAWER_METERS;
   const int n = feedCount < MAX_FEEDS ? feedCount : MAX_FEEDS;
   const int32_t page[5] = {g_face, scrW, scrH, linkUp, n};
@@ -1483,6 +1486,7 @@ uint32_t faceSig(uint32_t h) {
   for (int i = 0; i < n; i++) {
     const FeedData &f = feeds[i];
     const int32_t fv[5] = {feedState(f), f.nWins, f.wa, f.ca, dialIndex(f)};
+    if (cells) h = 2166136261u;
     h = cydFnv(h, fv, sizeof(fv));
     h = cydFnvStr(h, f.id);
     h = cydFnvStr(h, f.name);
@@ -1498,7 +1502,10 @@ uint32_t faceSig(uint32_t h) {
       else if (fullDur) cydDurFull(dur, sizeof(dur), w.resetMin);
       else cydDurShort(dur, sizeof(dur), w.resetMin);
       h = cydFnvStr(h, dur);
+      const int32_t sun = cydFaceHasSun(g_face) ? cydFaceSunStep(w.k, w.resetMin) : -1;
+      h = cydFnv(h, &sun, sizeof(sun));
     }
+    if (cells) cells[i] = h;
   }
   return h;
 }
@@ -1510,10 +1517,22 @@ bool faceDevLive(BandDev &dev) { return dev.live; }
 template <typename D>
 void drawFaceRoster(D &dev) {
   if (!faceDevLive(dev)) return;
-  static CydFaceFeed in[MAX_FEEDS];  // 8 x ~96 B off the loop task's stack (as drawRosterA's raRows)
-  const int n = faceFeeds(in);
-  cydFaceDraw(g_face, dev, cydFaceBox(scrW, scrH), in, n, faceInk());
+  const int n = faceFeeds(faceIn);
+  cydFaceDraw(g_face, dev, cydFaceBox(scrW, scrH), faceIn, n, faceInk());
 }
+// What the face page on the panel was drawn from, so a poll that changed two feeds repaints two cells.
+CydFaceShown faceShown = {};
+CydFaceShown faceNow() {
+  CydFaceShown s = {};
+  s.n = (uint8_t)faceFeeds(faceIn);
+  s.stage = (uint8_t)cydNumeralsStage(faceIn, s.n);
+  const int32_t page[8] = {g_face, scrW, scrH, linkUp, haveGood, demoMode, screen, s.n};
+  s.page = cydFnvStr(cydFnv(cydFnv(2166136261u, page, sizeof(page)), g_theme, sizeof(g_theme)), hdrTitle);
+  s.foot = cydFooterSig(2166136261u, footerView(false));
+  faceSig(0, s.cell);
+  return s;
+}
+bool faceTurning() { return g_face == CYD_FACE_DEPARTURES && cydFlaps().busy; }  // Departures' flaps
 
 // The roster: every feed on one page (the server's sort puts the subscription tier first), layout A or a face.
 template <typename D>
@@ -1883,9 +1902,9 @@ bool anyDue(uint32_t now) {
 // Busy: a started tween, a charge (pending stagger rows included) or a flash is on screen, so a due poll waits
 // (rule 3). Nothing animates without the band, asleep, or under an overlay, so then nothing is busy. A pending
 // demo tween is not busy: the poll grid never lands inside one, and a poll that did would keep it (animFinish).
-bool animBusy() { return animLive() && (anyBusy(millis()) || flashBusy()); }
+bool animBusy() { return animLive() && (anyBusy(millis()) || flashBusy() || faceTurning()); }
 // The sampler runs: anything moving (pending included) or flashing.
-bool animNeedsStep() { return animLive() && (anyMoving() || flashBusy()); }
+bool animNeedsStep() { return animLive() && (anyMoving() || flashBusy() || faceTurning()); }
 // The loop's gate: every CYD_STEP_MS, and on any pass where a track commits, passes its deadline, or a flash
 // phase turns.
 bool animGate(uint32_t now) {
@@ -2129,6 +2148,20 @@ void paintClock() {
   }
 }
 
+// A face page whose cells changed under the same header: repaint only those (cyd_face_patch.h). False: the caller
+// renders in full. A turn that cannot run (asleep, quiet hours) shows its last frame at once.
+void addRect(CydRect r);
+void flushRects();
+bool renderFacePatch(uint32_t now) {
+  if (!pushedValid || !panelCurrent || !faceOn() || animPage() != -1) return false;
+  const CydFaceShown next = faceNow();
+  if (!cydFacePatch(g_face, scrW, scrH, faceIn, linkUp, faceShown, next, now, addRect)) return false;
+  if (!animLive() || quietHours) cydFlapsLand();
+  flushRects();
+  faceShown = next;
+  return true;
+}
+
 // Render the current page at the current sample, from one sampleAll(now) for every strip, so a frame never
 // tears between strips. It is pushed in full unless rebuildOnly and the panel already shows that frame (layout,
 // labels and marks all match): rule 1, a tween's start frame or an unchanged poll pushes nothing. now is the
@@ -2151,11 +2184,19 @@ void renderAt(bool rebuildOnly, uint32_t now) {
         paintClock();  // the panel's clock patch is the only part that moves on its own
         return;
       }
+      if (ms == pushedMarkSig && renderFacePatch(now)) {
+        pushedSig = fs;
+        pushedLabelSig = ls;
+        paintClock();
+        return;
+      }
     }
     // An unconditional full render records the geometry in its own strip passes (same sample, same side
     // effects in every strip), so the signatures are taken after it and no measure pass runs (A4).
+    cydFlapsLand();
     bandRender(CydRect{0, 0, (int16_t)scrW, (int16_t)scrH});
     fullPushes++;
+    faceShown = faceNow();
     pushedSig = frameSig();
     pushedLabelSig = labelSig();
     pushedMarkSig = markSig();
@@ -2234,7 +2275,7 @@ void startWake() {
 //               auto-rotate, the pin), link loss, quiet entry, the reset countdown, OTA and a web update.
 void animLand(bool cancel, bool push) {
   const uint32_t now = millis();
-  const bool committed = commitTracks(cancel, now);
+  const bool committed = commitTracks(cancel, now) | (faceTurning() && cydFlapsLand());
   const bool flashed = endFlashes();
   if (!committed && !flashed) return;
   sampleAll(now);
@@ -2431,7 +2472,10 @@ void stepBrackets() {
 
 // Roster step: the dirty bars only. Layout A prints each window's percent as a static label (labelSig), so a
 // roster step never redraws text.
-void stepRoster() { stepBars(); }
+void stepRoster() {
+  stepBars();
+  if (faceTurning()) cydFlapsStep(cydFaceBox(scrW, scrH), lastStepMs, addRect);
+}
 
 // Detail step: only the dial segments that flipped (plus both needles), the digit box and the other windows'
 // row bars are dirty; the arcs are the expensive part, and a region render skips every segment outside its

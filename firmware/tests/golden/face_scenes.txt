@@ -1,6 +1,7 @@
 # Input for the Canopy, Departures and Numerals goldens: cyd_face_<name>_test.cpp and tests/cyd-face-<name>.test.ts
 # both read this file, draw every scene in both orientations and print face_<name>.txt.
 # feed: id|name|state (0 live, 1 waiting, 2 stale, 3 tracked)|wa|ca|pd|eta|windows, each code,percent,level,reset,idle,money
+# turn lines, at the end, are Departures' flaps in motion.
 # scene: name|link up (L: up, on a light background)|feed ids. A * before the name dumps every rectangle; the other scenes print a hash.
 feed a|CLAUDE|0|70|90||FULL ~3:40PM|5H,62,0,134,0, W,48,0,5100,0,
 feed b|CODEX|0|70|90|||5H,18,0,220,0, W,74,1,2900,0,
@@ -35,3 +36,15 @@ scene zeros|1|zero zero zero zero zero zero
 scene *warn|1|d b e
 scene day|L|a b c d e f g h
 scene day2|L|b c
+scene rot|1|b c d e f g h a
+scene four2|1|c b e a
+scene two2|1|full e
+# turn: from scene|to scene|ms since the board began to turn. Departures only: both sides draw the flaps mid-turn.
+turn eight|rot|0
+turn eight|rot|198
+turn eight|rot|462
+turn eight|rot|825
+turn four|four2|66
+turn four|four2|231
+turn two|two2|99
+turn lost|eight|330

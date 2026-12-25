@@ -3,9 +3,11 @@
 // measurement: see faceCost.
 #pragma once
 #include <stdlib.h>
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include "cyd_motion.h"
 #include "face_test_dev.h"
 
 struct SceneFeed {
@@ -64,6 +66,12 @@ static inline Scenes loadScenes() {
     }
   }
   return out;
+}
+static inline const Scene& sceneNamed(const Scenes& s, const std::string& name) {
+  for (const Scene& sc : s.scenes)
+    if (sc.name == name) return sc;
+  assert(!"no such scene");
+  return s.scenes[0];
 }
 // The scene's feeds as main.cpp's faceFeeds would fill them (pointers into `s`, which must outlive them).
 static inline int sceneFeeds(const Scenes& s, const Scene& sc, CydFaceFeed* out) {
@@ -156,6 +164,18 @@ static FaceCost faceCost(const CydRect* dirty, int n, int scrW, int scrH, Draw d
   }
   return c;
 }
+
+// One scene bound to a face's draw functor, for faceCost.
+template <typename Draw>
+struct SceneDraw {
+  Draw draw;
+  CydRect box;
+  const CydFaceFeed* f;
+  int n;
+  CydFaceInk ink;
+  template <typename D>
+  void operator()(D& d) const { draw(d, box, f, n, ink); }
+};
 
 // ---- The golden table ------------------------------------------------------------
 // Prints every scene, checks every rectangle against the box and the roles, and compares or writes the table.

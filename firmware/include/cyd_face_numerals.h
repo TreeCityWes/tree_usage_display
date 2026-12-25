@@ -35,7 +35,7 @@ static inline CydNumeralsPlan cydNumeralsPlan(const CydRect& box, int items) {
   const int stripH = p.rows * p.cellH;
   p.strip = CydRect{box.x, (int16_t)(box.y + box.h - stripH), box.w, (int16_t)stripH};
   const int h = box.h - stripH - 4;
-  p.stage = CydRect{box.x, box.y, box.w, (int16_t)h};
+  p.stage = CydRect{box.x, box.y, box.w, (int16_t)(h + 4)};  // the gap too: a $ hangs below its line
   if (p.land) {
     p.block = CydRect{box.x, box.y, 202, (int16_t)h};
     p.nameX = p.wordX = p.nextX = (int16_t)(box.x + 210);
