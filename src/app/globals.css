@@ -136,6 +136,10 @@
   html:has(dialog:modal) {
     overflow: hidden;
   }
+  /* Room for the scrollbar on short pages too, so nothing steps sideways between pages or behind a dialog. */
+  html:has([data-app-nav]) {
+    scrollbar-gutter: stable;
+  }
 }
 
 /* Short instrument labels only: one to three words, never a sentence. */

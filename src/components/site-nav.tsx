@@ -144,13 +144,11 @@ export type AppShellProps = SiteNavProps & {
   intro?: ReactNode;
   /** Buttons beside the heading. */
   actions?: ReactNode;
-  /** A wider column, for pages of cards that fill a large monitor. */
-  wide?: boolean;
   children: ReactNode;
 };
 
-/** Everything around a signed-in page: palette, header, tabs, heading and the content column. */
-export function AppShell({ title, active, status, wire, heading, intro, actions, wide, children }: AppShellProps) {
+/** Everything around a signed-in page: palette, header, tabs, heading and the content column. One width, so the header stays put between pages. */
+export function AppShell({ title, active, status, wire, heading, intro, actions, children }: AppShellProps) {
   return (
     <DisplayThemeProvider root wire={wire}>
       <a
@@ -159,7 +157,7 @@ export function AppShell({ title, active, status, wire, heading, intro, actions,
       >
         Skip to content
       </a>
-      <div className={cn("mx-auto flex w-full flex-1 flex-col px-4 sm:px-6", wide ? "max-w-[100rem]" : "max-w-6xl")}>
+      <div className="mx-auto flex w-full max-w-[90rem] flex-1 flex-col px-4 sm:px-6">
         <SiteNav title={title} active={active} status={status} />
         <main id="main" tabIndex={-1} className="flex flex-1 flex-col gap-6 py-6 outline-none">
           {(heading || actions) && (

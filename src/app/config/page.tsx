@@ -89,7 +89,7 @@ function SettingsShell({ active }: { active: SectionKey }) {
 
   return (
     <AppShell active="settings" heading="Settings" title={config ? title : undefined} wire={config ? themeWireHex(theme) : undefined}>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 md:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[15rem_minmax(0,60rem)]">
         <SettingsNav
           items={SECTIONS}
           active={active}
