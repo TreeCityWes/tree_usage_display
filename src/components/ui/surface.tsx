@@ -17,6 +17,7 @@ export type CardHeaderProps = {
   title: ReactNode;
   /** One sentence under the title. */
   description?: ReactNode;
+  /** Only for a provider's own mark. Other cards have a title alone. */
   icon?: IconName;
   /** Buttons or a status on the right. */
   actions?: ReactNode;

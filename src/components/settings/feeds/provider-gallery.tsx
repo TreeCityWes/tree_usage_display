@@ -60,7 +60,7 @@ export function ProviderGallery({ search, isTracked }: { search: RefObject<HTMLI
 
   return (
     <Card>
-      <CardHeader title="Add a provider" description="Pick what you use. Each one is set up step by step." icon="plus" />
+      <CardHeader title="Add a provider" description="Pick what you use. Each one is set up step by step." />
       <div className="relative">
         <Icon name="search" size={18} className="pointer-events-none absolute top-[11px] left-3 text-dim" />
         <input

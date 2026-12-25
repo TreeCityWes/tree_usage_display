@@ -377,7 +377,6 @@ export function ReportersPanel({ onChange }: { onChange?: () => void }) {
       <CardHeader
         title="Where Antigravity is read"
         description="Its limits can only be read where Google's agy command is signed in: this server, another computer, or both. The newest reading is the one shown."
-        icon="lift"
         actions={
           <Button
             icon="plus"

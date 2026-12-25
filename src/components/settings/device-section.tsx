@@ -49,7 +49,7 @@ export function DeviceSection() {
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <CardHeader title="Your displays" description="The small displays that read from this server, most recent first." icon="chip" />
+        <CardHeader title="Your displays" description="The small displays that read from this server, most recent first." />
         <BoardList />
       </Card>
       <PhoneCard />
@@ -61,14 +61,13 @@ export function DeviceSection() {
         }}
       >
         <summary className="flex cursor-pointer list-none items-start gap-2.5 rounded-md p-4 hover:bg-hover sm:p-5 [&::-webkit-details-marker]:hidden">
-          <Icon name="plus" className="mt-0.5 text-dim" />
+          <Icon name="chevron-right" className="mt-0.5 text-dim transition-transform group-open:rotate-90" />
           <span className="min-w-0 flex-1">
             <span role="heading" aria-level={2} className="block font-heading text-lg leading-snug font-semibold text-text">
               Set up a new display
             </span>
             <span className="mt-0.5 block text-sm text-dim">Four steps, about ten minutes.</span>
           </span>
-          <Icon name="chevron-down" className="mt-0.5 text-dim transition-transform group-open:rotate-180" />
         </summary>
         <div className="border-t border-line p-4 sm:p-5">
           <SetupGuide />

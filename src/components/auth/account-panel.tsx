@@ -79,7 +79,7 @@ function ChangePassword() {
 
   return (
     <Card>
-      <CardHeader title="Change password" description="Other browsers are signed out. This one stays signed in." icon="key" />
+      <CardHeader title="Change password" description="Other browsers are signed out. This one stays signed in." />
       <form method="post" onSubmit={(event) => void submit(event)} onChange={clearErrors} className="flex max-w-sm flex-col gap-4">
         <AccountName />
         <PasswordInput
@@ -145,7 +145,6 @@ function SignOutEverywhere() {
       <CardHeader
         title="Sign out everywhere"
         description="Ends the session in every browser, including this one. Use it if you left yourself signed in somewhere. The displays keep working."
-        icon="logout"
       />
       <Button
         onClick={() => {

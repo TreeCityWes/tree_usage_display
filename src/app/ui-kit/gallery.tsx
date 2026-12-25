@@ -86,7 +86,7 @@ export function Gallery({ initial }: { initial?: string }) {
       }
     >
       <Card>
-        <CardHeader title="Buttons" description="One primary per view. Quiet for actions that repeat in rows." icon="play" />
+        <CardHeader title="Buttons" description="One primary per view. Quiet for actions that repeat in rows." />
         <div className="flex flex-col gap-4">
           <Row>
             <Button variant="primary" icon="check">Save changes</Button>
@@ -108,7 +108,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Fields" icon="edit" />
+        <CardHeader title="Fields" />
         <div className="grid gap-5 sm:grid-cols-2">
           <Input label="Display title" hint="Up to 14 characters, shown in the header." defaultValue="USAGE MONITOR" maxLength={14} />
           <Input label="Weekly budget" type="number" mono suffix="USD" defaultValue={50} error="Enter an amount above 0." />
@@ -122,7 +122,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Status and meters" icon="gauge" actions={<StatusPill state="warn">1 feed is high</StatusPill>} />
+        <CardHeader title="Status and meters" actions={<StatusPill state="warn">1 feed is high</StatusPill>} />
         <Row>
           <StatusPill state="ok" />
           <StatusPill state="warn" />
@@ -149,7 +149,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Charts" icon="chart" description={<>The dashed line is the forecast from your <InfoTip term="burn rate">How fast you have been using the limit lately, in percent per hour.</InfoTip>.</>} />
+        <CardHeader title="Charts" description={<>The dashed line is the forecast from your <InfoTip term="burn rate">How fast you have been using the limit lately, in percent per hour.</InfoTip>.</>} />
         <AreaChart label="Claude 5-hour window, percent used" points={POINTS} forecast={FORECAST} max={100} formatValue={(v) => `${Math.round(v)}%`} thresholds={[{ value: 70, label: "Warn", tone: "warn" }, { value: 90, label: "Critical", tone: "crit" }]} />
         <div className="mt-6 grid gap-6 sm:grid-cols-3">
           <Sparkline values={POINTS.map((p) => p.v)} max={100} label="Rising to 70%" />
@@ -160,7 +160,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Overlays" icon="copy" />
+        <CardHeader title="Overlays" />
         <Row>
           <Button onClick={() => setDialog(true)}>Open dialog</Button>
           <Popover label="Filter feeds" align="start" trigger={<Button icon="sliders">Filter</Button>}>
@@ -188,7 +188,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Structure" icon="page" />
+        <CardHeader title="Structure" />
         <Tabs
           label="Range"
           value={tab}
@@ -208,7 +208,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Type" icon="book" />
+        <CardHeader title="Type" />
         <p className="t-label text-dim">Instrument label</p>
         <p className="font-heading text-3xl font-semibold">Heading in Oxanium</p>
         <p className="t-num text-5xl">62% 14:05:09</p>
@@ -217,7 +217,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Icons" icon="swatch" description="Provider marks are neutral shapes, not logos." />
+        <CardHeader title="Icons" description="Provider marks are neutral shapes, not logos." />
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-3">
           {ICON_NAMES.map((name) => (
             <li key={name} className="flex flex-col items-center gap-1.5 text-center text-xs text-dim"><Icon name={name} size={24} className="text-text" />{name}</li>
@@ -229,7 +229,7 @@ export function Gallery({ initial }: { initial?: string }) {
       </Card>
 
       <Card>
-        <CardHeader title="Tokens" icon="swatch" />
+        <CardHeader title="Tokens" />
         <Swatches />
       </Card>
     </AppShell>

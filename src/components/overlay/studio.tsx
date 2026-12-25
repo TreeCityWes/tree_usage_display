@@ -547,7 +547,7 @@ const TOKEN_CSS = ':root { --device-token: "PASTE YOUR DEVICE_TOKEN HERE"; }';
 function Privacy({ needsToken }: { needsToken: boolean | null }) {
   return (
     <Card>
-      <CardHeader title="What viewers can see" icon="lock" />
+      <CardHeader title="What viewers can see" />
       <p className="text-sm">
         Plan names, percentages and reset times: the same as the display on your desk. Dollar amounts, keys and accounts never reach the overlay, and API feeds stay off unless you add them.
       </p>

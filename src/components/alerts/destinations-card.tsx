@@ -53,7 +53,6 @@ export function DestinationsCard({ api }: { api: AlertsApi }) {
       <CardHeader
         id="alerts-where"
         title="Where alerts go"
-        icon="bell"
         description={
           destinations.length
             ? "Every alert goes to each of these."

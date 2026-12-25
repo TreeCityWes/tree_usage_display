@@ -42,7 +42,7 @@ Body is the default font. `font-heading` for headings. `t-num` for any number th
 <Segmented label="Orientation" options={[{ value: "p", label: "Portrait", icon: "phone" }]} value={v} onValueChange={setV} />
 <Field label="Custom" hint="...">{(control) => <textarea {...control} />}</Field>
 
-<Card pad="md"><CardHeader title="Feeds" description="..." icon="gauge" actions={<Button size="sm">Add</Button>} /></Card>
+<Card pad="md"><CardHeader title="Feeds" description="..." actions={<Button size="sm">Add</Button>} /></Card>
 <StatusPill state="warn">2 high</StatusPill>                              // ok warn crit stale off; StatusIcon for the shape alone
 <Badge tone="accent" icon="key">Uses a key</Badge>
 <Meter label="Claude, weekly" value={62} warnAt={70} critAt={90} marker={40} muted={stale} size="lg" />

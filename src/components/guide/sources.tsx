@@ -51,7 +51,6 @@ export function Sources() {
         <Card>
           <CardHeader
             level={3}
-            icon="visor"
             title="Unofficial"
             description="The source is not documented for others to use. It can change or stop without notice. Most plan limits can only be read this way."
           />
@@ -60,7 +59,6 @@ export function Sources() {
         <Card>
           <CardHeader
             level={3}
-            icon="page"
             title="Published"
             description="The provider documents it, so it should keep working. These are mostly the accounts you pay by use."
           />

@@ -8,6 +8,7 @@ import { convertProgramme, freeStart, paletteName, rotationPlans, schedulePlans,
 import { parseProgramme, PROGRAMME_MAX, ROTATE_MIN_MAX } from "@/lib/programme";
 import { DEFAULT_THEME_KEY, faceColorways, THEME_PRESETS } from "@/lib/theme";
 import type { Look, Programme, SavedTheme } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { ChoiceCards } from "./controls";
 import { DayBar } from "./day-bar";
 import { LookLive, useLiveLooks } from "./look-live";
@@ -60,15 +61,15 @@ function NowAndNext({ programme, position, now }: { programme: Programme; positi
     </>
   );
   return (
-    <div ref={setRoot} className="grid grid-cols-2 gap-4">
-      <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center">
+    <div ref={setRoot} className={next ? "grid grid-cols-2 gap-4" : "flex flex-col gap-x-10 gap-y-4 sm:flex-row sm:items-center"}>
+      <div className={cn("flex min-w-0 gap-3", next ? "flex-col xl:flex-row xl:items-center" : "shrink-0 items-center")}>
         <LookLive look={current} live={live} />
         <div className="min-w-0">
           <p className="text-[0.8125rem] text-dim">On the screens now</p>
           {name(current)}
         </div>
       </div>
-      <div className={`flex min-w-0 gap-3 ${next ? "flex-col lg:flex-row lg:items-center" : "items-center"}`}>
+      <div className={cn("flex min-w-0 gap-3", next ? "flex-col xl:flex-row xl:items-center" : "items-center")}>
         {next && position && now !== null ? (
           <>
             <LookLive look={next} live={live} />

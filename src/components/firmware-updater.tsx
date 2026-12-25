@@ -143,7 +143,7 @@ export function FirmwareUpdater() {
 
   return (
     <Card>
-      <CardHeader title="Update over Wi-Fi" description="Puts new software on a small display without a cable. It keeps its settings." icon="refresh" />
+      <CardHeader title="Update over Wi-Fi" description="Puts new software on a small display without a cable. It keeps its settings." />
       <ol>
         <Step n={1} title={staged ? `Version ${staged.version} is ready` : "Choose the new version"} state={step > 1 ? "done" : "now"}>
           {staged ? (

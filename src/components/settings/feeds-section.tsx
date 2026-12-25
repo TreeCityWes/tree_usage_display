@@ -76,7 +76,6 @@ export function FeedsSection() {
           <CardHeader
             title="Your feeds"
             description={config === null || tracked.length === 0 ? undefined : "What you are tracking, in the order your screens show it. Open one to change it."}
-            icon="gauge"
             actions={
               tracked.length > 0 && (
                 <>

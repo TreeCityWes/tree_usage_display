@@ -24,7 +24,7 @@ export function PhoneCard() {
 
   return (
     <Card>
-      <CardHeader title="Open it on a phone" description="Any old phone or tablet makes a good display. Scan the code with its camera, then tap the screen for “Full screen”." icon="phone" />
+      <CardHeader title="Open it on a phone" description="Any old phone or tablet makes a good display. Scan the code with its camera, then tap the screen for “Full screen”." />
       <div className="grid items-start gap-6 sm:grid-cols-[13rem_minmax(0,1fr)]">
         <div className="mx-auto w-full max-w-52">
           {url ? (
