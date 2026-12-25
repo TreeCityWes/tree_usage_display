@@ -1,0 +1,44 @@
+# Alerts
+
+The server can send a message when a limit fills up. Set it up in Settings, Alerts.
+
+## Where alerts go
+
+You can use up to three addresses, and Telegram as well.
+
+| Service | What to enter |
+| --- | --- |
+| Discord | A channel's webhook address |
+| Slack | An incoming webhook address |
+| ntfy | The topic's address. For your own ntfy server, write `ntfy://host:port/topic`, or `ntfys://` for HTTPS |
+| Google Chat | A space's webhook address |
+| Telegram | A bot token from `@BotFather`, and the chat it should write to |
+| Anything else | An address that accepts a JSON POST. The message is in its `text` field |
+
+**Send test** shows what the service really answered. You can also set the addresses as `WEBHOOK_URL`, `WEBHOOK_URL_2`, `WEBHOOK_URL_3`, and `TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID`.
+
+The server only sends to these addresses. It does not follow redirects, and it refuses link-local and cloud metadata addresses. Addresses on your own network are fine. A failed message is tried again a few times, with growing pauses.
+
+## What is sent
+
+| Event | At first |
+| --- | --- |
+| A feed turns critical (90% unless you changed it) | On, at most once an hour for each feed |
+| A critical feed is back to normal | On |
+| A feed turns high (70% unless you changed it) | Off |
+| A limit resets, if at least half of it was used | Off |
+| A feed gives no reading for 10 minutes | Off |
+| Reminders while a feed stays critical, every 5 minutes to 24 hours | Off |
+
+Alerts can also wait for quiet hours to end. You then get one summary.
+
+## When nothing arrives
+
+- **Something must be asking for readings.** The server only collects while a display, an open dashboard or an uptime monitor polls it. With nothing on, there is no alert. A monitor that opens `/api/health` every few minutes is enough.
+- **Ghost feeds and stale readings** never cause a usage alert.
+- **Demo mode** pauses all alerts.
+- **Recent alerts** in Settings lists the last 50, with the answer for each.
+
+## In the browser
+
+**Notifications in this browser** need HTTPS or `localhost`, and a tab that stays open.

@@ -1,0 +1,59 @@
+# Settings and data
+
+Open Settings at `/config`. Each section has its own address, so you can link to it.
+
+| Section | What is there |
+| --- | --- |
+| `/config#appearance` | The palette and the face the displays use |
+| `/config#feeds` | Feeds: names, keys, budgets, warning and critical marks, ghosting, and where Antigravity is read |
+| `/config#alerts` | Where alerts go and which ones are sent. See [alerts.md](alerts.md) |
+| `/config#display` | Title, orientation, quiet hours, demo mode, and whether API feeds appear on the screens |
+| `/config#device` | Firmware updates for the CYD. See [cyd.md](cyd.md#updating-the-firmware) |
+| `/config#backup` | Saving and restoring settings. See [backup.md](backup.md) |
+
+Some things worth knowing:
+
+- **Warning and critical marks** are 70% and 90% for each feed until you change them. `ALERT n` on a display counts the feeds that are over a mark right now. It is not a list of unread messages.
+- **Orientation** is portrait (240×320) or landscape (320×240). The CYD turns at its next reading, with no new firmware.
+- **Quiet hours** follow the server's clock. If the end is earlier than the start, they run past midnight.
+- **Ghost** keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
+- **Demo mode** shows made-up numbers on every display. Collecting and alerts pause until you switch it off. The showreel runs four dollar feeds for 64 seconds and repeats. "Full roster" shows your own feeds with made-up values, to check a layout.
+- The feed list is saved as a whole. If you edit it in two browser tabs at once, the last save wins.
+
+## Faces, palettes and programmes
+
+A **face** is the way a display draws your feeds. A **palette** is the nine colours it uses. The phone draws every face. The CYD draws Classic, Signal Plan, Drawer Meters, Filament Bay and Flood, and shows Classic for the others.
+
+The server can also change the look by the clock: at set times, or by taking turns. It can keep up to 24 palettes of your own. The [API](api.md#settings) describes both, as `programme` and `savedThemes`.
+
+## Environment variables
+
+Settings in the browser are enough for most people. For a server run as a service, copy `.env.example` to `.env`. It lists every provider key. These can only be set there:
+
+| Variable | What it does |
+| --- | --- |
+| `QUOTA_TOKEN` | Lets scripts change things through the API. See [security.md](security.md#tokens-for-programs) |
+| `DEVICE_TOKEN` | Makes displays send a token to read the numbers |
+| `ALLOWED_HOSTS` | Extra host names the server answers to, separated by commas |
+| `TRUST_PROXY` | Set to `1` only behind a reverse proxy |
+| `STORE_DIR` | Where data is kept, instead of `data/` |
+| `OPENAI_ORG_ID` | The OpenAI organization, if the key needs it |
+| `ALLOWED_DEV_ORIGINS` | Other computers that may open the development server |
+
+Restart the server after changing them.
+
+## Data files
+
+Everything is kept in `data/`, in the `/data` volume with Docker, or in the folder named by `STORE_DIR`.
+
+| File | Contents |
+| --- | --- |
+| `store.json` | Settings and the latest readings |
+| `secrets.json` | Provider keys and alert addresses. **Private** |
+| `auth.json` | The password, stored as a salted hash. **Private** |
+| `reporters.json` | Other computers that report, with hashes of their tokens |
+| `history.jsonl` | Past readings: up to 90 days, thinned to one an hour after 7 days |
+| `alerts.json` | The last 50 alerts |
+| `firmware/` | A firmware image waiting for a CYD |
+
+If `store.json` is damaged, the server renames it to `store.json.corrupt-<time>` and starts with fresh settings.
