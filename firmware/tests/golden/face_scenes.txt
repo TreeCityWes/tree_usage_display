@@ -1,0 +1,37 @@
+# Input for the Canopy, Departures and Numerals goldens: cyd_face_<name>_test.cpp and tests/cyd-face-<name>.test.ts
+# both read this file, draw every scene in both orientations and print face_<name>.txt.
+# feed: id|name|state (0 live, 1 waiting, 2 stale, 3 tracked)|wa|ca|pd|eta|windows, each code,percent,level,reset,idle,money
+# scene: name|link up (L: up, on a light background)|feed ids. A * before the name dumps every rectangle; the other scenes print a hash.
+feed a|CLAUDE|0|70|90||FULL ~3:40PM|5H,62,0,134,0, W,48,0,5100,0,
+feed b|CODEX|0|70|90|||5H,18,0,220,0, W,74,1,2900,0,
+feed c|ANTIGRAVITY 3P|0|70|90|||5H,0,0,-1,1, W,93,2,1300,0,
+feed d|OPENCODE GO|0|70|90|||5H,8,0,61,0, W,31,0,7000,0, M,12,0,20000,0,
+feed e|OPENAI API|0|70|90|$184.08||BAL,41,0,-1,0,$184.08
+feed f|GROK|2|70|90|||W,55,0,4000,0,
+feed g|CURSOR|3|70|90|||M,22,0,12000,0,
+feed h|KIMI|1|70|90|||
+feed zero|CLAUDE FABLE|0|70|90|||W,0,0,10080,0,
+feed full|Z.AI CODING PLAN X|0|70|90||FULL ~11:59AM|5H,100,2,5,0, W,66,0,99,0, M,71,1,43200,0,
+feed over|WWWWWWWWWWWWWWWWWWW|0|50|50|$1234.56||BAL,1234,2,-1,0,$1234.5 W,150,2,0,0,
+feed idle|ANTIGRAVITY|0|70|90|||5H,0,0,-1,1, W,0,0,-1,1,
+feed odd|A_B 'C'?|0|0|100|||30D,99,2,100000,0, H,5,0,59,0,
+scene eight|1|a b c d e f g h
+scene seven|1|c a b d e f g
+scene six|1|a b c d e f
+scene five|1|b c d e idle
+scene four|1|a c b e
+scene three|1|a c b
+scene two|1|c full
+scene one|1|a
+scene edges|1|zero full over idle odd h f g
+scene lost|0|a b c d e f g h
+scene *lost2|0|a c
+scene waits|1|h h
+scene idles|1|idle idle idle
+scene overs|1|over over over
+scene money|1|e over e over
+scene bare|1|full odd full odd full
+scene zeros|1|zero zero zero zero zero zero
+scene *warn|1|d b e
+scene day|L|a b c d e f g h
+scene day2|L|b c

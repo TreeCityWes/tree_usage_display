@@ -22,10 +22,13 @@
 #define CYD_FACE_DRAWER_METERS 2
 #define CYD_FACE_FILAMENT_BAY 3
 #define CYD_FACE_FLOOD 4
-#define CYD_FACE_COUNT 5
+#define CYD_FACE_CANOPY 5
+#define CYD_FACE_DEPARTURES 6
+#define CYD_FACE_NUMERALS 7
+#define CYD_FACE_COUNT 8
 
 static const char* const CYD_FACE_KEYS[CYD_FACE_COUNT] = {"classic", "signal-plan", "drawer-meters", "filament-bay",
-                                                          "flood"};
+                                                          "flood",   "canopy",      "departures",    "numerals"};
 
 // The payload's `fc` (absent for classic) to a face id; unknown keys are classic, as cydFace() in faces.ts.
 static inline uint8_t cydFaceFromKey(const char* fc) {
@@ -124,6 +127,9 @@ static inline CydRect cydFaceCell(const CydRect& box, const CydFaceGrid& g, int 
 #include "cyd_face_drawer_meters.h"
 #include "cyd_face_filament_bay.h"
 #include "cyd_face_flood.h"
+#include "cyd_face_canopy.h"
+#include "cyd_face_departures.h"
+#include "cyd_face_numerals.h"
 
 template <typename D>
 void cydFaceDraw(uint8_t face, D& dev, const CydRect& box, const CydFaceFeed* f, int n, const CydFaceInk& ink) {
@@ -132,6 +138,9 @@ void cydFaceDraw(uint8_t face, D& dev, const CydRect& box, const CydFaceFeed* f,
     case CYD_FACE_DRAWER_METERS: cydFaceDrawerMeters(dev, box, f, n, ink); break;
     case CYD_FACE_FILAMENT_BAY: cydFaceFilamentBay(dev, box, f, n, ink); break;
     case CYD_FACE_FLOOD: cydFaceFlood(dev, box, f, n, ink); break;
+    case CYD_FACE_CANOPY: cydFaceCanopy(dev, box, f, n, ink); break;
+    case CYD_FACE_DEPARTURES: cydFaceDepartures(dev, box, f, n, ink); break;
+    case CYD_FACE_NUMERALS: cydFaceNumerals(dev, box, f, n, ink); break;
     default: break;
   }
 }
