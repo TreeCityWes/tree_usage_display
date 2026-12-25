@@ -6,15 +6,36 @@
 
 1. On the phone, open `http://<server address>:43127/display`.
 2. In Chrome's menu, choose **Add to Home screen**. The icon opens the display full screen.
-3. Tap the screen for the **Full screen** and **Keep screen on** buttons.
+3. Tap the screen for the controls: **Look**, **Stay awake**, **Chime**, **Full screen** and **Dashboard**.
 
-Browsers only allow **Keep screen on** over HTTPS or on `localhost`. Over plain `http://`, set a long screen timeout on the phone instead, or run the server on the phone itself, as below. [HTTPS through Tailscale](security.md#reaching-it-from-outside-your-network) also works.
+Browsers only allow **Stay awake** over HTTPS or on `localhost`. Over plain `http://`, set a long screen timeout on the phone instead, or run the server on the phone itself, as below. [HTTPS through Tailscale](security.md#reaching-it-from-outside-your-network) also works.
 
 While it is open, the display:
 
 - shifts by a few pixels every two minutes, so a still picture does not burn into an OLED screen,
-- goes nearly black during quiet hours,
+- shows only a dim clock and the most urgent plan during quiet hours (tap to see the full display for 20 seconds),
+- keeps the last readings when the server stops answering, with the time they were read, even after the page is reloaded,
 - shows fewer movements if the phone asks for reduced motion.
+
+## Move around
+
+Swipe sideways, or press the left and right arrow keys, for one plan at a time. The display goes back to all plans after a minute.
+
+## Give this phone its own look
+
+Press and hold the screen, or tap it and choose **Look**. Swipe through the faces, pick a palette and choose the plans to show. **Use on this phone** changes only this browser. **Use everywhere** appears when you are signed in, and changes the face and palette of the other displays too. **Follow the server again** removes this phone's choices.
+
+The same choices work in the address, for example `/display?face=almanac&theme=almanac-salmon&rotate=20`:
+
+| Parameter | Meaning |
+| --- | --- |
+| `face` | The face to draw |
+| `theme` | The palette, or `server` for the one in Settings |
+| `feeds` | Feed ids to show, in order, separated by commas |
+| `rotate` | Show the pages in turn, this many seconds each (5 to 3600) |
+| `chrome=off` | Hide the header and footer |
+
+## Messages
 
 What its messages mean:
 

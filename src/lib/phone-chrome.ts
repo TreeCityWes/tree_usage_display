@@ -4,6 +4,7 @@
  * can be tested without a browser. The component draws what these return.
  */
 
+import { clockFace, type ClockFormat } from "@/lib/clock";
 import { feedState, textWidth } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed } from "@/lib/types";
 
@@ -11,7 +12,9 @@ export const HEADER_H = 36;
 export const FOOTER_H = 22;
 /** The header's right side, in both orientations: the link state, then the clock. */
 export const LINK_W = 110;
-export const CLOCK_W = { portrait: 48, landscape: 64 } as const;
+export const CLOCK_W = { portrait: 60, landscape: 106 } as const;
+/** AM or PM beside the digits. */
+const SUFFIX_W = 24;
 /** Header and footer small text: 11 px, tracked. */
 export const CHROME_PX = 11;
 export const CHROME_TRACKING = 0.1;
@@ -62,11 +65,14 @@ export function hhmm(t: string | undefined): string {
 export type Tone = "dim" | "warn" | AlertLevel;
 
 /** The header's link state. `lastGood` is the server clock of the last good poll. */
-export function linkLabel(link: LinkState, lastGood: string | undefined): { text: string; tone: Tone } {
+export function linkLabel(link: LinkState, lastGood: string | undefined, format?: ClockFormat): { text: string; tone: Tone } {
   if (link === "live") return { text: "LINK UP", tone: "dim" };
   if (link === "loading") return { text: "SYNCING", tone: "dim" };
   if (link === "locked") return { text: "LOCKED", tone: "warn" };
-  return { text: lastGood ? `LINK LOST ${hhmm(lastGood)}` : "LINK LOST", tone: "warn" };
+  if (!lastGood) return { text: "LINK LOST", tone: "warn" };
+  const { text, suffix } = clockFace(hhmm(lastGood), format, true);
+  // With AM or PM the full words no longer fit the header's 110 px.
+  return { text: suffix ? `LOST ${text} ${suffix}` : `LINK LOST ${text}`, tone: "warn" };
 }
 
 /** Drawn width of `text` at `px` and `tracking` em. Pure callers get the 0.6 em estimate; the component measures the LCD face. */
@@ -80,13 +86,24 @@ export function fitTracking(text: string, maxW: number, px: number = CHROME_PX, 
   return 0;
 }
 
-/** The largest whole px (at most `maxPx`, at least 8) at which the clock text fits its reserved width. */
+/** The largest whole px (at most `maxPx`, at least 8) at which the clock text fits its reserved width. `landscape` is the clock with seconds. */
 export function clockPx(landscape: boolean, maxPx = 22, measure: Measure = textWidth): number {
   const w = landscape ? CLOCK_W.landscape : CLOCK_W.portrait;
   const sample = landscape ? "00:00:00" : "00:00";
   let px = maxPx;
   while (px > 8 && measure(sample, px, 0) > w) px -= 1;
   return px;
+}
+
+/**
+ * How the header prints the clock: seconds only in landscape and only if the
+ * clock setting has them, and the width that needs.
+ */
+export function headerClock(landscape: boolean, format?: ClockFormat): { w: number; short: boolean } {
+  const short = !landscape || format === "12s" || format === "24s";
+  const h12 = format === "12" || format === "12s";
+  const digits = !short ? CLOCK_W.landscape : landscape ? CLOCK_W.portrait + 6 : CLOCK_W.portrait;
+  return { w: digits + (h12 ? SUFFIX_W : 0), short };
 }
 
 /**
@@ -125,6 +142,11 @@ export function footerRight(
   if (worst === null) return { text: "NO FRESH DATA", tone: "dim" };
   if (alerts > 0) return { text: `${alerts} ALERT${alerts === 1 ? "" : "S"}`, tone: worst === "ok" ? "warn" : worst };
   return { text: "NOMINAL", tone: "dim" };
+}
+
+/** The alerts among the feeds this phone shows, counted as the server counts `payload.a`. */
+export function countAlerts(feeds: readonly DeviceFeed[]): number {
+  return eligibleFeeds(feeds).filter((f) => f.lv !== "ok").length;
 }
 
 /** The footer's left item. */

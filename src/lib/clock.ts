@@ -9,3 +9,17 @@ export function advanceClock(time: string | undefined, elapsedMs: number): strin
     .map((value) => String(value).padStart(2, "0"))
     .join(":");
 }
+
+/** The payload's `ck`: how to print the clock. Undefined is 24-hour with seconds. */
+export type ClockFormat = "12" | "12s" | "24s" | undefined;
+
+/**
+ * `HH:MM:SS` as the clock setting prints it, with AM or PM apart so a screen can
+ * set it smaller. `short` leaves the seconds off whatever the setting says.
+ */
+export function clockFace(time: string, format?: ClockFormat, short = false): { text: string; suffix: "" | "AM" | "PM" } {
+  const text = short || format === "12s" || format === "24s" ? time.slice(0, 5) : time;
+  const hour = Number(time.slice(0, 2));
+  if ((format !== "12" && format !== "12s") || !/^\d{2}:/.test(time)) return { text, suffix: "" };
+  return { text: `${hour % 12 || 12}${text.slice(2)}`, suffix: hour < 12 ? "AM" : "PM" };
+}

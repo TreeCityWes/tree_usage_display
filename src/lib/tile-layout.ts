@@ -49,6 +49,8 @@ export const GRID_GAP = 8;
 export const TILE_PAD = 2;
 /** Rows beside a wide dial never get wider than this many CSS px, at any scale. */
 export const MAX_ROWS_W = 220;
+/** The same for `count` feeds in a box `w` wide: one plan alone has the room to use. */
+export const maxRowsW = (count: number, w: number): number => (count === 1 ? Math.max(400, 0.42 * w) : MAX_ROWS_W);
 /** Gap between a wide dial's box and its rows; it may close to the minimum before anything shrinks. */
 const ROWS_GAP = 12;
 const MIN_ROWS_GAP = 4;
@@ -64,7 +66,7 @@ const FIT_DIGIT_RATIO = 36 / 112;
 /** "Dial = height − name": what the one-feed landscape tile keeps for the name and status (311 − 259). */
 const FILL_WIDE_RESERVE = 52;
 
-/** Text sizes (px) at scale 1. Nothing on the phone is smaller than 11 px. */
+/** Text sizes (px) at scale 1. Nothing on the phone is smaller than 11 px; `textGrowth` takes what room is left. */
 export const TEXT = {
   name: 14,
   nameCompact: 13,
@@ -74,6 +76,17 @@ export const TEXT = {
   rowReset: 11,
 } as const;
 export const MIN_TEXT = 11;
+
+/**
+ * How much larger than the table the words may get, by feed count. The table
+ * was drawn for eight feeds' worth of words, so with fewer the small text sat
+ * in empty space, too small to read from across a desk. The dial keeps its size.
+ */
+export function textGrowth(count: number, landscape: boolean): number {
+  if (count === 1) return landscape ? 1.8 : 2;
+  if (count <= 3) return landscape && count === 2 ? 1.25 : 1.5;
+  return 1.25;
+}
 
 const NAME_ROW = 18;
 const NAME_ROW_COMPACT = 13;
@@ -393,6 +406,7 @@ type Plan = {
   shortCodes: boolean;
   /** Text and chrome scale. */
   ts: number;
+  maxRowsW: number;
   scale: number;
   listed: TileGeom["listed"];
 };
@@ -473,7 +487,7 @@ function layoutOne(tile: Box, plan: Plan, feed: DeviceFeed, index: number, span:
     if (rowsWanted.length) {
       if (rowsH > area.h + 0.01) return null;
       // The bar trims to whole cells; the row is the bar's width, so the value lines up with the bar's end.
-      rowsW = barTrim(Math.min(Math.max(MAX_ROWS_W, MIN_ROWS_W * ts), area.w - dialW - gap));
+      rowsW = barTrim(Math.min(Math.max(plan.maxRowsW, MIN_ROWS_W * ts), area.w - dialW - gap));
       if (rowsW < MIN_ROWS_W * ts) {
         // Close the gutter before giving up on the rows.
         rowsW = trimUp(MIN_ROWS_W * ts);
@@ -606,6 +620,7 @@ function fitPlan(mode: LayoutMode, variant: Variant, d: number, withRows: boolea
     compactName: true,
     shortCodes: true,
     ts,
+    maxRowsW: MAX_ROWS_W,
     scale: d / listedDial,
     listed: { dial: d, digits: dp.h2, digits3: dp.h3 },
   };
@@ -664,7 +679,7 @@ export function tileLayout(
     digits: entry.digits,
     digits3: threeDigitH(entry.digits),
   };
-  const tablePlan = (shrink: number, resets: boolean, compactName: boolean): Plan | null => {
+  const tablePlan = (shrink: number, resets: boolean, compactName: boolean, text = 1): Plan | null => {
     const outer = tableDial * shrink;
     // Digits keep the table's size while the dial gives up a little; the chord test caps them if it must.
     const k = Math.max(1, tableDial / nominalDial);
@@ -680,7 +695,8 @@ export function tileLayout(
       compactName,
       shortCodes: entry.shortCodes === true,
       // On a big screen that still needs a smaller dial, the text gives up the same share (never below scale 1).
-      ts: Math.max(1, grow * shrink),
+      ts: Math.max(1, grow * shrink) * text,
+      maxRowsW: maxRowsW(count, w),
       scale: outer / nominalDial,
       listed,
     };
@@ -703,11 +719,22 @@ export function tileLayout(
         [false, true],
       ] as const);
   const steps = Math.round((1 - MIN_TABLE_SHRINK) * 100);
+  // Where nothing had to be given up, the words grow into the room that is left, as long as every
+  // tile takes the same size and no row has to shorten its label for it.
+  const growText = (base: TileGeom[]): TileGeom[] => {
+    const code = (g: TileGeom, i: number) => rowLabelText(rowWindows(feeds[g.index], g.rows.length)[i], g.rows[i].label.w, g.rowLabelSize, g.shortCodes);
+    for (let text = textGrowth(count, landscape); text > 1.01; text -= 0.05) {
+      const got = tryPlan(tablePlan(1, entry.resets, false, text));
+      const kept = got?.every((g, t) => g.rows.every((_, i) => code(g, i).fits && code(g, i).code === code(base[t], i).code));
+      if (got && kept) return got;
+    }
+    return base;
+  };
   const runTable = () => {
     for (let step = 0; step <= steps; step += 1) {
       for (const [resets, compactName] of chain) {
         const got = tryPlan(tablePlan(1 - step / 100, resets, compactName));
-        if (got) return got;
+        if (got) return step === 0 && resets === entry.resets && !compactName ? growText(got) : got;
       }
     }
     return null;

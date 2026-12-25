@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
+import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import type { FaceProps } from "./types";
 import { dialWindow, feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
@@ -22,14 +23,8 @@ export function InstrumentBank({ feeds, width, height, spec, offline, motion, Ga
   Gauge: ComponentType<InstrumentProps>;
   flight?: boolean;
 }) {
-  const [id, select] = useState<string | null>(null);
+  const [id, select] = useFeedFocus(feeds);
   const selected = feeds.find(f => f.id === id);
-  if (id !== null && !selected) select(null);
-  useEffect(() => {
-    if (id === null) return;
-    const timer = setTimeout(() => select(null), 60000);
-    return () => clearTimeout(timer);
-  }, [id]);
   // eslint-disable-next-line react-hooks/purity -- startAt is an epoch; the delay is max(0, startAt - now)
   const delay = motion.snap || motion.startAt == null ? 0 : Math.max(0, Math.round(motion.startAt - Date.now()));
   const ease = motion.snap ? null : `700ms cubic-bezier(0.2, 0.7, 0.2, 1) ${delay}ms`;

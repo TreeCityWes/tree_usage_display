@@ -8,6 +8,7 @@ import {
   fitText,
   gridEntry,
   MAX_ROWS_W,
+  maxRowsW,
   MIN_DIGITS,
   MIN_TEXT,
   pctText,
@@ -16,6 +17,7 @@ import {
   spokenDuration,
   statusItem,
   textWidth,
+  textGrowth,
   threeDigitH,
   tileDescription,
   tileLayout,
@@ -174,9 +176,9 @@ function checkTiles(tiles: TileGeom[], feeds: DeviceFeed[], where: string, lands
       expect(barCell(row.bar.w), `row ${i} bar cells, ${at}`).toBeGreaterThanOrEqual(2);
       const text = rowLabelText(others[i], row.label.w, g.rowLabelSize, g.shortCodes);
       expect(text.fits, `row ${i} label "${text.code} ${text.value}" in ${row.label.w.toFixed(1)}, ${at}`).toBe(true);
-      // A wide tile's rows sit beside the dial and are never wider than 220 CSS px.
+      // A wide tile's rows sit beside the dial and are never wider than 220 CSS px (more for one plan alone).
       if (g.variant === "wide") {
-        expect(row.box.w, at).toBeLessThanOrEqual(MAX_ROWS_W + EPS);
+        expect(row.box.w, at).toBeLessThanOrEqual(maxRowsW(feeds.length, g.tile.w) + EPS);
         expect(row.box.x, at).toBeGreaterThanOrEqual(g.dial.box.x + g.dial.box.w - EPS);
       }
     });
@@ -208,8 +210,12 @@ describe("tileLayout", () => {
     // Resets survive wherever the table lists them, at both insets (a dial that must shrink keeps them too).
     const entry = gridEntry(n, landscape);
     for (const g of tiles) expect(g.resets, where).toBe(entry.resets);
-    // The name row keeps its full size at the nominal inset.
-    if (inset === 12) for (const g of tiles) expect(g.nameSize, where).toBe(entry.variant === "compact" ? 13 : 14);
+    // The name row has at least its full size at the nominal inset, grown at most as far as this count allows.
+    const nameSize = entry.variant === "compact" ? 13 : 14;
+    if (inset === 12) for (const g of tiles) {
+      expect(g.nameSize, where).toBeGreaterThanOrEqual(nameSize);
+      expect(g.nameSize, where).toBeLessThanOrEqual(nameSize * textGrowth(n, landscape) + EPS);
+    }
     for (const g of tiles) {
       expect(g.mode, where).toBe("table");
       expect(inside({ x: 0, y: 0, w, h }, g.tile), where).toBe(true);
@@ -250,6 +256,24 @@ describe("tileLayout", () => {
     expect(sizes(8, false)).toEqual({ dial: 116, digits: 36, digits3: 36, variant: "compact" });
   });
 
+  it("lets the words of a small roster grow into the empty room, without touching the dial or a label", () => {
+    for (const landscape of [true, false]) {
+      for (const n of [1, 2, 3]) {
+        const { w, h, viewport } = content(landscape, 12);
+        const feeds = roster(n);
+        const tiles = tileLayout(n, w, h, feeds, { viewport });
+        const where = `${n} ${landscape ? "landscape" : "portrait"}`;
+        checkTiles(tiles, feeds, where, landscape);
+        expect(tiles[0].rowLabelSize, where).toBeGreaterThanOrEqual(12 * 1.2);
+        // One size for all, so no plan looks more important than its neighbours.
+        expect(new Set(tiles.map((t) => t.nameSize)).size, where).toBe(1);
+        // A row that had room for the whole word still has it.
+        const row = tiles[0].rows[0];
+        expect(rowLabelText({ k: "W", u: 48, l: 100, p: 48, lv: "ok" }, row.label.w, tiles[0].rowLabelSize, false).code, where).toBe("WEEK");
+      }
+    }
+  });
+
   it("gives every tile in a layout the same dial, including the spanned one", () => {
     for (const landscape of [true, false]) {
       for (const n of [5, 7]) {
@@ -272,7 +296,8 @@ describe("tileLayout", () => {
   it("drops the reset lines first, then the name row, and brings the resets back when the smaller name makes room", () => {
     const four = (h: number) => tileLayout(4, 827, h, roster(4))[0];
     // Landscape 4 (tall, one row with a reset): the stack is 237 px at full size.
-    expect(four(245)).toMatchObject({ mode: "table", resets: true, nameSize: 14 });
+    expect(four(245)).toMatchObject({ mode: "table", resets: true });
+    expect(four(245).nameSize).toBeGreaterThanOrEqual(14);
     expect(four(235)).toMatchObject({ mode: "table", resets: false, nameSize: 14 });
     expect(four(225)).toMatchObject({ mode: "table", resets: false, nameSize: 13 });
     for (const g of [four(245), four(235), four(225)]) expect(2 * g.dial.r).toBeCloseTo(180, 6);
@@ -297,7 +322,7 @@ describe("tileLayout", () => {
   it("grows on a larger screen, keeping the table's proportions and the 220 px row cap", () => {
     const big = tileLayout(4, 1654, 622, roster(4));
     expect(big[0].scale).toBeCloseTo(2);
-    expect(big[0].nameSize).toBeCloseTo(28);
+    expect(big[0].nameSize).toBeGreaterThanOrEqual(28);
     const five = tileLayout(5, 1654, 622, roster(5));
     checkTiles(five, roster(5), "five at 2x");
     expect(five[0]).toMatchObject({ mode: "table" });

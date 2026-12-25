@@ -85,7 +85,7 @@ Plain HTTP is fine between two devices at home. Over the internet, anyone on the
 
 [Tailscale](https://tailscale.com/) or WireGuard connects your devices with encryption and opens nothing to the public. Use the server's address on that network. Tailscale addresses and `*.ts.net` names work without any settings.
 
-`tailscale serve` can add HTTPS, which **Keep screen on** and browser notifications need. Run this on the server. The address it prints works only on your tailnet:
+`tailscale serve` can add HTTPS, which the display's **Stay awake** and browser notifications need. Run this on the server. The address it prints works only on your tailnet:
 
 ```bash
 tailscale serve --bg http://127.0.0.1:43127

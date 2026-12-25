@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import type { FaceProps } from "@/components/faces/types";
+import { FEED_RETURN_MS, useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import { resetDuration } from "@/lib/display";
 import {
@@ -34,7 +35,7 @@ import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 import type { MotionOptions } from "@/components/use-motion";
 import type { Ambient } from "@/lib/phone-chrome";
 
-export const HALO_RETURN_MS = 60_000;
+export const HALO_RETURN_MS = FEED_RETURN_MS;
 const SANS = "var(--font-display), 'Segoe UI', Arial, sans-serif";
 const MONO = "var(--font-lcd), ui-monospace, 'Cascadia Mono', monospace";
 
@@ -663,16 +664,8 @@ function frame(spec: ThemeSpec, width: number, height: number): CSSProperties {
  */
 export function HaloFace(props: FaceProps) {
   const { feeds, spec, width, height, offline, ambient, motion, fontEpoch } = props;
-  const [selected, setSelected] = useState<string | null>(null);
-  // The roster dropped this feed: forget it during render so the multi view returns without an effect.
-  if (selected && !feeds.some((item) => item.id === selected)) setSelected(null);
+  const [selected, setSelected] = useFeedFocus(feeds);
   const feed = feeds.find((item) => item.id === selected) ?? null;
-  const feedId = feed?.id ?? null;
-  useEffect(() => {
-    if (!feedId) return;
-    const id = window.setTimeout(() => setSelected(null), HALO_RETURN_MS);
-    return () => window.clearTimeout(id);
-  }, [feedId]);
   const plans = haloCells(width, height, feeds.map((item) => item.w.length));
   const liveMotion = ambient === "live" && !motion.snap;
   if (!(width > 0) || !(height > 0)) return null;

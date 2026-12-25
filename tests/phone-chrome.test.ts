@@ -27,6 +27,8 @@ import {
   type ChromeInput,
   type Frame,
   type LightPlan,
+  countAlerts,
+  headerClock,
 } from "@/lib/phone-chrome";
 import { textWidth } from "@/lib/tile-layout";
 import type { DeviceFeed } from "@/lib/types";
@@ -107,9 +109,20 @@ describe("header", () => {
     }
   });
 
-  it("sizes the clock to its reserved width: HH:MM in 48 px, HH:MM:SS in 64 px", () => {
+  it("sizes the clock to its reserved width: HH:MM in 60 px, HH:MM:SS in 106 px", () => {
     expect(textWidth("00:00", clockPx(false), 0)).toBeLessThanOrEqual(CLOCK_W.portrait);
     expect(textWidth("00:00:00", clockPx(true), 0)).toBeLessThanOrEqual(CLOCK_W.landscape);
+  });
+
+  it("prints the clock as the clock setting says, with room for AM or PM", () => {
+    expect(headerClock(true)).toEqual({ w: CLOCK_W.landscape, short: false });
+    expect(headerClock(false)).toEqual({ w: CLOCK_W.portrait, short: true });
+    expect(headerClock(true, "24s").short).toBe(true);
+    expect(headerClock(true, "12").w).toBeGreaterThan(CLOCK_W.landscape);
+    expect(headerClock(false, "12s").w).toBeGreaterThan(CLOCK_W.portrait);
+    const lost = linkLabel("error", "14:02:56", "12").text;
+    expect(lost).toBe("LOST 2:02 PM");
+    expect(textWidth(lost, 11, fitTracking(lost, LINK_W))).toBeLessThanOrEqual(LINK_W);
   });
 
   it("sizes the title clamp(14, 5.2vw, 26), shrinking to 14 before it ellipsizes", () => {
@@ -142,6 +155,10 @@ describe("header", () => {
 });
 
 describe("footer", () => {
+  it("counts alerts as the server does: fresh, metered and not ghosted", () => {
+    expect(countAlerts([ok, warn, crit, staleCrit, ghostCrit, waiting])).toBe(2);
+  });
+
   it("puts DEMO or the feed count on the left", () => {
     expect(footerLeft(true, 4)).toBe("DEMO");
     expect(footerLeft(false, 1)).toBe("1 FEED");

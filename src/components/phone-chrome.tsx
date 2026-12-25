@@ -10,16 +10,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dimText } from "@/components/phone-tile";
 import { ServerClock } from "@/components/server-clock";
 import { heldOpacity, useLight } from "@/components/use-light";
+import { contrastRatio } from "@/lib/contrast";
 import { displayTextWidth, lcdTextWidth } from "@/lib/measure";
 import {
   CHROME_PX,
-  CLOCK_W,
   clockPx,
   FOOTER_H,
   fitTitle,
   fitTracking,
   HEADER_GAP,
   HEADER_H,
+  headerClock,
   LINK_W,
   TITLE_ALPHA,
   TITLE_MAX_CHARS,
@@ -31,8 +32,10 @@ import {
   type Measure,
   type Tone,
 } from "@/lib/phone-chrome";
+import type { ClockFormat } from "@/lib/clock";
 import type { ThemeSpec } from "@/lib/theme";
 import { textWidth } from "@/lib/tile-layout";
+import { inkOn, mixHex } from "@/lib/ui-theme";
 
 /** Title tracking (em), the display face at 600 like the tile names. */
 const TITLE_TRACKING = 0.12;
@@ -43,6 +46,30 @@ export function toneColor(spec: ThemeSpec, tone: Tone): string {
   if (tone === "warn") return spec.warn;
   if (tone === "ok") return spec.glow;
   return dimText(spec);
+}
+
+/**
+ * The palette for what is drawn straight on the page: header, footer, notes and
+ * the page's own ground. An ink-on-panel palette (dark case, ivory cards) keeps
+ * its `text` for the cards, so out here the card colour is the ink.
+ */
+export function chromeSpec(spec: ThemeSpec): ThemeSpec {
+  if (contrastRatio(spec.text, spec.bg) >= 3 || contrastRatio(spec.panel, spec.bg) < 3) return spec;
+  const ink = spec.panel;
+  return {
+    ...spec,
+    panel: spec.bg,
+    text: ink,
+    dim: mixHex(ink, spec.bg, 0.3),
+    line: mixHex(spec.bg, ink, 0.25),
+    warn: inkOn(spec.warn, [spec.bg], ink),
+    crit: inkOn(spec.crit, [spec.bg], ink),
+  };
+}
+
+/** The page behind a face: lit a little from above. */
+export function backdrop(chrome: ThemeSpec): string {
+  return `radial-gradient(120% 90% at 50% 0%, ${chrome.panel} 0%, ${chrome.bg} 60%)`;
 }
 
 /** An element's live width (the header is measured so the title can be sized to the room it really has). */
@@ -94,6 +121,8 @@ export type HeaderProps = {
   title: string;
   link: { text: string; tone: Tone };
   time?: string;
+  /** How to print it (the payload's `ck`). */
+  clock?: ClockFormat;
   landscape: boolean;
   /** The viewport width, for the title's `5.2vw` (0 before the client knows it). */
   vw: number;
@@ -109,11 +138,11 @@ export type HeaderProps = {
  */
 export type Hairline = { kind: "drain"; ms: number; since: number } | { kind: Exclude<HairlineKind, "drain"> };
 
-export function PhoneHeader({ spec, title, link, time, landscape, vw, hairline, initialWidth = 0 }: HeaderProps) {
+export function PhoneHeader({ spec, title, link, time, clock, landscape, vw, hairline, initialWidth = 0 }: HeaderProps) {
   const [ref, measured] = useWidth<HTMLElement>();
   useFontsLoaded(); // re-render (and so re-fit) once the faces are in
   const width = measured || initialWidth;
-  const clockW = landscape ? CLOCK_W.landscape : CLOCK_W.portrait;
+  const { w: clockW, short } = headerClock(landscape, clock);
   const room = Math.max(0, width - LINK_W - clockW - 2 * HEADER_GAP);
   const fit = fitTitle(title, room, vw, (text, px) => displayTextWidth(text, px, TITLE_TRACKING));
   // Until the header is measured (the server render and the hydrating one) the link and clock are fitted
@@ -153,9 +182,9 @@ export function PhoneHeader({ spec, title, link, time, landscape, vw, hairline, 
       </div>
       <div
         className="shrink-0 overflow-hidden text-right leading-none"
-        style={{ width: clockW, fontSize: clockPx(landscape, 22, lcd) }}
+        style={{ width: clockW, fontSize: clockPx(!short, 22, lcd) }}
       >
-        <ServerClock time={time} color={spec.text} short={!landscape} />
+        <ServerClock time={time} color={spec.text} short={short} format={clock} />
       </div>
       <HairlineBar spec={spec} hairline={hairline} />
     </header>
@@ -200,10 +229,12 @@ export type FooterProps = {
   centre: string | null;
   /** Makes the centre item a button (the wake-lock retry), so it is reachable without a pointer. */
   onCentre?: () => void;
+  /** Dots for the pages, while there is nothing to say in the centre. */
+  pages?: { count: number; at: number } | null;
   right: { text: string; tone: Tone };
 };
 
-export function PhoneFooter({ spec, left, centre, onCentre, right }: FooterProps) {
+export function PhoneFooter({ spec, left, centre, onCentre, pages, right }: FooterProps) {
   const dim = toneColor(spec, "dim");
   return (
     <footer
@@ -225,39 +256,22 @@ export function PhoneFooter({ spec, left, centre, onCentre, right }: FooterProps
         >
           {centre}
         </button>
-      ) : (
+      ) : centre || !pages ? (
         <Small color={dim} tracking={0.1} className="justify-self-center">
           {centre ?? ""}
         </Small>
+      ) : (
+        <span aria-hidden="true" className="flex items-center gap-1.5 justify-self-center">
+          {Array.from({ length: pages.count }, (_, i) => (
+            // The first page is all plans, so it is a bar; the page shown is longer, not only brighter.
+            <span key={i} className="h-1 rounded-full" style={{ width: i === pages.at ? 14 : i === 0 ? 8 : 4, background: i === pages.at ? spec.text : dim, opacity: i === pages.at ? 1 : 0.6 }} />
+          ))}
+        </span>
       )}
       <Small color={toneColor(spec, right.tone)} tracking={0.1} className="justify-self-end">
         {right.text}
       </Small>
     </footer>
-  );
-}
-
-/**
- * Quiet hours: a 75% black layer inside the drift, with `QUIET` in `dim` on a
- * small plate. It reaches past the drift box so the inset margin darkens too
- * (the page clips it), and the plate keeps the word clear of the text beneath.
- * The reach covers the margin (a safe-area inset + 8 px) plus the 8 px drift,
- * for insets up to 112 px: a landscape notch is 50–60 px.
- */
-export const QUIET_REACH = 128;
-export function QuietLayer({ spec }: { spec: ThemeSpec }) {
-  return (
-    <div
-      className="pointer-events-none absolute z-40 flex items-center justify-center"
-      style={{ inset: -QUIET_REACH, background: "rgba(0,0,0,0.75)" }}
-    >
-      <span
-        className="rounded-sm px-3 py-1 font-[family-name:var(--font-display)] text-sm tracking-[0.4em]"
-        style={{ color: toneColor(spec, "dim"), background: spec.bg }}
-      >
-        QUIET
-      </span>
-    </div>
   );
 }
 

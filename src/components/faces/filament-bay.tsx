@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import type { FaceProps } from "@/components/faces/types";
+import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import { contrastRatio } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
@@ -326,21 +327,9 @@ function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; warn: boo
  */
 export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
   void fontEpoch;
-  const [picked, pick] = useState<string | null>(null);
-  const controlled = selectedId !== undefined;
-  const roster = feeds.map((feed) => feed.id).join("\0");
-  const [seenRoster, setSeenRoster] = useState(roster);
-  if (roster !== seenRoster) {
-    setSeenRoster(roster);
-    if (picked && !roster.split("\0").includes(picked)) pick(null);
-  }
-  const activeId = controlled ? selectedId : picked;
-  const selected = activeId && roster.split("\0").includes(activeId) ? feeds.find((feed) => feed.id === activeId) : undefined;
-  useEffect(() => {
-    if (!picked) return;
-    const timer = setTimeout(() => pick(null), 60_000);
-    return () => clearTimeout(timer);
-  }, [picked]);
+  const [picked, pick] = useFeedFocus(feeds);
+  const activeId = selectedId !== undefined ? selectedId : picked;
+  const selected = activeId ? feeds.find((feed) => feed.id === activeId) : undefined;
   // Remaining wait until the demo's shared clock. Read here so the first paint already holds.
   // eslint-disable-next-line react-hooks/purity -- startAt is an epoch; the delay is max(0, startAt - now)
   const delay = motion.snap || motion.startAt == null ? 0 : Math.max(0, motion.startAt - Date.now());

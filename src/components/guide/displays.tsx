@@ -70,7 +70,7 @@ export function Displays() {
         id="phone"
         icon="phone"
         title="Phone or tablet"
-        use="For a spare phone on a stand: full screen, in the look you choose, with no password. It goes dark during quiet hours."
+        use="For a spare phone on a stand: full screen, in the look you choose, with no password. It shows only a dim clock and the most urgent plan during quiet hours."
         action={<ButtonLink href="/display">Open the phone display</ButtonLink>}
         setup="Set up a phone"
       >
@@ -84,7 +84,7 @@ export function Displays() {
           </Step>
           <Step title="Keep the screen on">
             <p>
-              Tap the display for its buttons. Browsers allow Keep screen on only over https or on the phone itself. Over plain http, set a long screen timeout on the phone instead.
+              Tap the display for its buttons. Browsers allow Stay awake only over https or on the phone itself. Over plain http, set a long screen timeout on the phone instead.
             </p>
           </Step>
         </Steps>

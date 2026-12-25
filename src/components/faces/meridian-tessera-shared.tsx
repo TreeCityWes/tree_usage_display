@@ -5,7 +5,8 @@
 
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { useFeedFocus } from "@/components/phone/feed-focus";
 import type { MotionOptions } from "@/components/use-motion";
 import { readableOn } from "@/lib/contrast";
 import { GLYPHS, numAdv, numW, r2, r3 } from "@/lib/faces/meridian-layout";
@@ -14,25 +15,15 @@ import type { DeviceFeed } from "@/lib/types";
 
 export const SANS = '"Helvetica Neue", Helvetica, Arial, "Segoe UI", Roboto, sans-serif';
 
-/** The single view goes back to the grid on its own after this long. */
-export const SINGLE_VIEW_MS = 60_000;
-
 /**
- * Which feed is open in the single view, kept by feed id. It closes after
- * SINGLE_VIEW_MS, and a feed that leaves the roster clears the selection.
+ * Which feed is open in the single view, kept by feed id (see useFeedFocus:
+ * it closes on its own, and when its feed leaves the roster).
  */
 export function useFeedSelection(feeds: readonly DeviceFeed[]) {
-  const [id, setId] = useState<string | null>(null);
+  const [id, setId] = useFeedFocus(feeds);
   const selected = id === null ? null : (feeds.find((f) => f.id === id) ?? null);
-  // The feed left the roster: forget it, so it does not reopen if it comes back.
-  if (id !== null && !selected) setId(null);
-  useEffect(() => {
-    if (id === null) return;
-    const timer = window.setTimeout(() => setId(null), SINGLE_VIEW_MS);
-    return () => window.clearTimeout(timer);
-  }, [id]);
-  const open = useCallback((feedId: string) => setId(feedId), []);
-  const close = useCallback(() => setId(null), []);
+  const open = useCallback((feedId: string) => setId(feedId), [setId]);
+  const close = useCallback(() => setId(null), [setId]);
   return { selected, open, close };
 }
 

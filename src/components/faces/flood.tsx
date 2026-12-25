@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import type { FaceProps } from "@/components/faces/types";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { MotionOptions } from "@/components/use-motion";
+import { FEED_RETURN_MS, useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import { resetDuration } from "@/lib/display";
 import {
@@ -30,7 +31,7 @@ import {
 import type { ThemeSpec } from "@/lib/theme";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
-export const FLOOD_RETURN_MS = 60_000;
+export const FLOOD_RETURN_MS = FEED_RETURN_MS;
 const SANS = "var(--font-display), 'Segoe UI', Arial, sans-serif";
 const MONO = "var(--font-lcd), ui-monospace, 'Cascadia Mono', monospace";
 
@@ -540,16 +541,8 @@ function frame(spec: ThemeSpec, width: number, height: number): CSSProperties {
  */
 export function FloodFace(props: FaceProps) {
   const { feeds, spec, width, height, offline, ambient, motion, fontEpoch } = props;
-  const [selected, setSelected] = useState<string | null>(null);
-  // The roster dropped this feed: forget it during render so the multi view returns without an effect.
-  if (selected && !feeds.some((item) => item.id === selected)) setSelected(null);
+  const [selected, setSelected] = useFeedFocus(feeds);
   const feed = feeds.find((item) => item.id === selected) ?? null;
-  const feedId = feed?.id ?? null;
-  useEffect(() => {
-    if (!feedId) return;
-    const id = window.setTimeout(() => setSelected(null), FLOOD_RETURN_MS);
-    return () => window.clearTimeout(id);
-  }, [feedId]);
   const plans = floodCells(width, height, feeds.map((item) => item.w.length));
   const liveMotion = ambient === "live" && !motion.snap;
   if (!(width > 0) || !(height > 0)) return null;

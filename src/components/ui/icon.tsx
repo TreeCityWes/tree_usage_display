@@ -39,6 +39,8 @@ const PATHS = {
   upload: "M10 13V3.5M6 7.5l4-4 4 4M3.5 13v3.5h13V13",
   download: "M10 3.5V13M6 9l4 4 4-4M3.5 13v3.5h13V13",
   play: "M6 4l10 6-10 6z",
+  expand: "M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4",
+  shrink: "M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4",
   pause: "M7 4v12M13 4v12",
   drag: "M4 7.5h12M4 12.5h12",
   more: "M5 10h.01M10 10h.01M15 10h.01",
