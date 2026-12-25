@@ -111,8 +111,8 @@ export function AppearanceSection() {
                 <LookActions look={look} held={held} />
               </div>
             </div>
-            <StageControls {...{ view, onView: setView, readings, sample, onSample: setSample }} />
           </div>
+          <StageControls {...{ view, onView: setView, readings, sample, onSample: setSample }} />
 
           <div ref={tabs} className="scroll-mt-(--stage-h,1rem) [&_:is(button,input,select)]:scroll-mt-(--stage-h,1rem)">
           <Tabs

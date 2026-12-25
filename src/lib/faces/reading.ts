@@ -16,10 +16,10 @@
 
 import { alphaBlend, contrastRatio, readableOn } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
-import { etaForms } from "@/lib/faces/plain-words";
+import { etaForms, etaParts } from "@/lib/faces/plain-words";
 import { clamp, numW, orderedWindows, windowElapsed } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
-import { dialWindow, feedState, hasReset, isIdle, pctText } from "@/lib/tile-layout";
+import { dialWindow, etaTone, feedState, hasReset, isIdle, pctText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 export const DEFAULT_WA = 70;
@@ -89,10 +89,10 @@ export function endWords(w: DeviceWindow): { lead: string; value: string } | nul
   return null;
 }
 
-/** The server's projection in sentence case: `FULL ~3:40PM` as `Full ~3:40PM`, `FULL ~TUE 5PM` as `Full ~Tue 5PM`. */
+/** The server's projection in sentence case: `OUT ~3:40PM` as `Out ~3:40PM`, `OUT ~TUE 5PM` as `Out ~Tue 5PM`. */
 export const etaWords = (eta: string) => etaForms(eta).at(-1) ?? eta;
 
-export type Note = { text: string; tone: "quiet" | "warn" };
+export type Note = { text: string; tone: "quiet" | "warn" | "crit" };
 
 const STATE_WORDS = { waiting: "No reading yet", stale: "Stale, not updating", tracked: "Tracked only" } as const;
 
@@ -108,13 +108,14 @@ export function feedNotes(feed: DeviceFeed, withReset: boolean): Note[] {
   const out: Note[] = [];
   if (state) out.push(quiet(STATE_WORDS[state]));
   const dial = dialWindow(feed);
-  if (!state && feed.eta) out.push({ text: etaWords(feed.eta), tone: "warn" });
+  if (!state && feed.eta) out.push({ text: etaWords(feed.eta), tone: etaTone(feed) });
   if (!dial) out.push(quiet("No session running"));
   if (dial) {
     const end = endWords(dial);
     if (dial.k === "BAL") out.push(quiet(end ? `${end.value} left` : "Balance"));
     else if (withReset && end) out.push(quiet(`${dial.k} resets ${end.value === "now" ? "now" : `in ${end.value}`}`));
-    const pace = state ? "" : paceWords(dial);
+    // Beside a run-out the pace is that limit's, and it goes without saying: "32 over pace" under another limit's time reads as a contradiction.
+    const pace = state || (feed.eta && etaParts(feed.eta)?.window) ? "" : paceWords(dial);
     if (pace) out.push(quiet(pace.charAt(0).toUpperCase() + pace.slice(1)));
     if (dial.k !== "BAL" && (feed.pd ?? dial.d)) out.push(quiet(`${feed.pd ?? dial.d} spent`));
   }

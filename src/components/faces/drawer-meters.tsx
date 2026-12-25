@@ -36,6 +36,8 @@ import {
   statusItem,
   tileDescription,
   windowWord,
+  etaTone,
+  lampLevel,
 } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
@@ -106,8 +108,8 @@ function numeralPaint(spec: ThemeSpec, lv: AlertLevel, quiet: boolean): string {
   return contrastRatio(spec.glow, spec.bg) >= 3 ? spec.glow : spec.text;
 }
 
-/** `aside` closes the line on the right: when the window resets, or `FULL …` when it runs out first. `needle` keys the line to its pointer. */
-type Caption = { text: string; lv: AlertLevel; dim: boolean; title?: string; aside?: { text: string; warn: boolean; title?: string }; needle?: 0 | 1 };
+/** `aside` closes the line on the right: when the window resets, or `OUT …` when it runs out first. `needle` keys the line to its pointer. */
+type Caption = { text: string; lv: AlertLevel; dim: boolean; title?: string; aside?: { text: string; tone: "warn" | "crit" | "dim"; title?: string }; needle?: 0 | 1 };
 
 /** An 11 px caption's width, near enough to decide what fits. */
 const captionW = (text: string) => text.length * 6.7;
@@ -137,21 +139,21 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
     const text = `${windowLabel(w.k, wide)} ${isIdle(w) ? IDLE_WORD : pctText(w.p)}`;
     const line: Caption = { text, lv: isIdle(w) ? "ok" : w.lv, dim: isIdle(w), ...(i < 2 && windows.length > 1 && wide ? { needle: i as 0 | 1 } : {}) };
     const room = width - captionW(text) - NEEDLE_KEY_W - 8;
-    const eta = w === fills ? feed.eta!.replace(/^\w+ (?=FULL)/, "") : "";
+    const eta = w === fills ? feed.eta!.replace(/^\w+ (?=OUT)/, "") : "";
     const left = !isIdle(w) && hasReset(w) && w.k !== "BAL" ? resetDuration(w.r) : "";
-    const fit = (eta ? [eta, eta.replace("FULL ", "")] : left ? [`RESET ${left}`, left] : []).find((t) => captionW(t) <= room);
+    const fit = (eta ? [eta, eta.replace("OUT ", "")] : left ? [`RESET ${left}`, left] : []).find((t) => captionW(t) <= room);
     if (!fit || lines < 2) return line;
     placed.add(w);
-    return { ...line, aside: { text: fit, warn: eta !== "", ...(left && !eta ? { title: spokenDuration(w.r!) } : {}) } };
+    return { ...line, aside: { text: fit, tone: eta ? etaTone(feed) : "dim", ...(left && !eta ? { title: spokenDuration(w.r!) } : {}) } };
   });
   const extra: Caption[] = [];
-  if (fills && !placed.has(fills)) extra.push({ text: feed.eta!, lv: "warn", dim: false });
+  if (fills && !placed.has(fills)) extra.push({ text: feed.eta!, lv: etaTone(feed), dim: false });
   for (const w of windows) {
     if (isIdle(w)) continue;
     if (hasReset(w) && w.k !== "BAL" && (!placed.has(w) || w === fills)) extra.push({ text: `${windows.length > 1 ? `${w.k} ` : ""}RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
     if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
   }
-  if (feed.eta && !fills && !state) extra.push({ text: feed.eta, lv: "warn", dim: false });
+  if (feed.eta && !fills && !state) extra.push({ text: feed.eta, lv: etaTone(feed), dim: false });
   if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });
   const worst = primary.reduce<AlertLevel>((lv, line) => (line.lv === "crit" || lv === "crit" ? "crit" : line.lv === "warn" || lv === "warn" ? "warn" : "ok"), "ok");
   if (lines <= 1) {
@@ -281,7 +283,7 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
       {numeral && shown && (
         <>
           <rect x={numeral.x} y={numeral.y} width={numeral.w} height={numeral.h} fill={spec.bg} />
-          <text x={numeral.x + numeral.w / 2} y={numeral.y + numeral.h / 2} fill={hero ? numeralPaint(spec, hero.lv, quiet) : spec.glow} fontSize={shown.length > 3 ? 12 : 16} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
+          <text x={numeral.x + numeral.w / 2} y={numeral.y + numeral.h / 2} fill={hero ? numeralPaint(spec, hero.lv, quiet) : spec.glow} fontSize={Math.min(numeral.h * 0.8, (numeral.w - 8) / (shown.length * 0.6))} fontFamily={LCD} textAnchor="middle" dominantBaseline="central">
             {shown}
           </text>
         </>
@@ -307,10 +309,7 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
   const chrome = canChrome(box.w, box.h, box.h > 160 ? 4 : windows.length > 1 ? 2 : 2);
   const lines = captionsFor(feed, windows, chrome.lines, chrome.captions.w);
   const dormant = windows.length === 0 || windows.every(isIdle);
-  const level = windows.length === 1 ? windows[0].lv : feed.lv;
-  // The lamp is the glance: a limit that runs out before its reset lights it, however low the needle still is.
-  const lampLv = level === "ok" && feed.eta ? "warn" : level;
-  const lamp = lampVisual(lampKind(quiet, dormant, lampLv), spec, ambient, snap);
+  const lamp = lampVisual(lampKind(quiet, dormant, lampLevel(feed)), spec, ambient, snap);
   const frame: CSSProperties = {
     position: "absolute",
     left: box.x,
@@ -355,7 +354,7 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
           <span key={`${line.text}${i}`} title={line.title} style={{ display: "block", fontSize: chrome.captionSize, lineHeight: "14px", color: captionPaint(spec, line.lv, quiet, line.dim), whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {line.needle !== undefined && <span aria-hidden style={{ display: "inline-block", width: 14, height: line.needle === 0 ? 4 : 1.5, marginRight: 6, verticalAlign: "middle", background: "currentColor" }} />}
             {line.text}
-            {line.aside && <span title={line.aside.title} style={{ float: "right", color: line.aside.warn ? captionPaint(spec, "warn", quiet, false) : dimOn(spec, spec.panel) }}>{line.aside.text}</span>}
+            {line.aside && <span title={line.aside.title} style={{ float: "right", color: line.aside.tone === "dim" ? dimOn(spec, spec.panel) : captionPaint(spec, line.aside.tone, quiet, false) }}>{line.aside.text}</span>}
           </span>
         ))}
       </span>
@@ -380,14 +379,14 @@ function SpareBay({ spec, box, feeds, offline }: { spec: ThemeSpec; box: Box; fe
   const dim = dimOn(spec, spec.panel);
   // With no live reading there is no all-clear to give.
   const blind = offline || !feeds?.some((f) => feedState(f) === null);
-  const value = !rw ? (blind ? "---" : "NONE DUE") : rw.m === 0 ? "FULL" : `~${resetDuration(rw.m)}`;
-  const ink = !rw || offline ? dimOn(spec, spec.bg) : levelColor(spec, rw.m === 0 ? "crit" : "warn");
+  const value = !rw ? (blind ? "---" : "NONE DUE") : rw.m === 0 ? "OUT" : `~${resetDuration(rw.m)}`;
+  const ink = !rw || offline ? dimOn(spec, spec.bg) : levelColor(spec, rw.m === 0 || next?.ol === "crit" ? "crit" : "warn");
   const well = { w: Math.min(box.w - 24, 168), h: Math.max(26, Math.min(48, box.h * 0.3)) };
   const size = Math.min(well.h * 0.62, (well.w - 12) / Math.max(1, value.length * 0.6));
   return (
     <div
       aria-hidden={!shown}
-      aria-label={shown ? (rw ? `Runs out first: ${next?.n}, ${rw.m === 0 ? "full now" : `in about ${spokenDuration(rw.m)}`}` : blind ? "No live reading to forecast from" : "No limit is on course to run out") : undefined}
+      aria-label={shown ? (rw ? `Runs out first: ${next?.n}, ${rw.m === 0 ? "out now" : `in about ${spokenDuration(rw.m)}`}` : blind ? "No live reading to forecast from" : "No limit is on course to run out") : undefined}
       role={shown ? "img" : undefined}
       style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, boxSizing: "border-box", background: spec.panel, border: `1px solid ${spec.line}`, overflow: "hidden" }}
     >
@@ -404,17 +403,17 @@ function SpareBay({ spec, box, feeds, offline }: { spec: ThemeSpec; box: Box; fe
   );
 }
 
-function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; warn: boolean }[] {
+function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; tone: "warn" | "crit" | "dim" }[] {
   const state = feedState(feed);
-  const bits: { text: string; warn: boolean }[] = [];
-  if (state) bits.push({ text: state, warn: false });
-  if (feed.eta) bits.push({ text: feed.eta, warn: !quiet });
-  if (feed.pd) bits.push({ text: feed.pd, warn: false });
+  const bits: { text: string; tone: "warn" | "crit" | "dim" }[] = [];
+  if (state) bits.push({ text: state, tone: "dim" });
+  if (feed.eta) bits.push({ text: feed.eta, tone: quiet ? "dim" : etaTone(feed) });
+  if (feed.pd) bits.push({ text: feed.pd, tone: "dim" });
   const status = statusItem(feed);
-  if (status && !bits.some((bit) => bit.text.toLowerCase() === status.text.toLowerCase())) bits.push({ text: status.text, warn: status.tone === "warn" && !quiet });
+  if (status && !bits.some((bit) => bit.text.toLowerCase() === status.text.toLowerCase())) bits.push({ text: status.text, tone: quiet ? "dim" : status.tone });
   for (const w of feed.w) {
     if (isIdle(w) || !w.d || bits.some((bit) => bit.text === w.d)) continue;
-    bits.push({ text: w.d, warn: false });
+    bits.push({ text: w.d, tone: "dim" });
   }
   return bits;
 }
@@ -477,7 +476,7 @@ export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient,
           <span style={{ position: "absolute", left: 8, top: 0, right: 8, height: detail.header.h, display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
             <strong style={{ fontSize: Math.max(14, Math.min(22, Math.round(detail.header.h * 0.55))), letterSpacing: "0.08em", fontWeight: 650, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{selected.n}</strong>
             {headerBits(selected, quietSelected).map((bit) => (
-              <span key={bit.text} style={{ fontSize: 12, color: bit.warn ? spec.warn : dimOn(spec, spec.bg), whiteSpace: "nowrap" }}>{bit.text}</span>
+              <span key={bit.text} style={{ fontSize: 12, color: bit.tone === "dim" ? dimOn(spec, spec.bg) : spec[bit.tone], whiteSpace: "nowrap" }}>{bit.text}</span>
             ))}
           </span>
           {(selected.w.length === 0 ? [undefined] : selected.w.slice(0, 3)).map((win, i) => {

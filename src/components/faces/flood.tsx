@@ -29,6 +29,7 @@ import {
   tileDescription,
   WINDOW_WORDS,
   stateText,
+  etaTone,
 } from "@/lib/tile-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
@@ -305,7 +306,7 @@ const FloodCell = memo(function FloodCell({ plan, feed, spec, offline, ambient, 
             top: 5,
             fontFamily: MONO,
             fontSize: plan.labelSize,
-            color: !muted && status.tone === "warn" ? spec.warn : dim,
+            color: !muted && status.tone !== "dim" ? spec[status.tone] : dim,
           }}
         >
           {note}
@@ -331,7 +332,7 @@ const FloodCell = memo(function FloodCell({ plan, feed, spec, offline, ambient, 
           <span style={{ display: "block", marginTop: 3, width: underline, height: 2, background: heroInk }} />
         )}
         {status && plan.hero.h > heroPx + 16 && (
-          <span style={{ display: "block", marginTop: 3, fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone === "warn" ? spec.warn : dim }}>
+          <span style={{ display: "block", marginTop: 3, fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone !== "dim" ? spec[status.tone] : dim }}>
             {status.text}
           </span>
         )}
@@ -482,7 +483,7 @@ export function FloodSingleView({
           {feed.pd && !windows.some((w) => w.d === feed.pd) && <span style={{ color: dim }}> {feed.pd}</span>}
         </span>
         {feed.eta && (
-          <span style={{ position: "absolute", right: 4, top: 26, fontFamily: MONO, fontSize: 11, color: muted ? dim : spec.warn }}>{feed.eta}</span>
+          <span style={{ position: "absolute", right: 4, top: 26, fontFamily: MONO, fontSize: 11, color: muted ? dim : spec[etaTone(feed)] }}>{feed.eta}</span>
         )}
       </span>
       {slots.slice(0, plan.rows.length).map((w, i) => {

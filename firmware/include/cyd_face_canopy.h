@@ -84,7 +84,7 @@ static inline CydCanopyCell cydCanopyCell(const CydRect& box, int n, int i) {
   const int nameH = o.nameBig ? 17 : 11;
   if (o.side) {
     const int ground = h - nameH - 8;
-    o.size = (int16_t)cydKitMin(ground - 1, w - 62);
+    o.size = (int16_t)cydKitMin(ground - 1, w - 70);  // beside it, `5H 3:44AM` fits whole
     o.cx = (int16_t)(x + 1 + o.size / 2);
     o.ground = (int16_t)(y + ground);
     o.nameY = (int16_t)(o.ground + 6);
@@ -274,8 +274,30 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
   // A short cell under its tree has no lines: the state or the reset goes on the number's row, if it fits whole.
   const char* state = cydStateWord(f.state);
   cydKitNext(f, w, t, sizeof(t));
+  const bool runs = w && *cydFaceEta(f);
   if (!c.lines) {
     const int room = c.numX + c.numW - end - 2;
+    if (runs) {
+      // Beside the number, else beside the name, else only how long is left, else just the word.
+      auto width = [](const char* q) { return cydKitWidth(CYD_FONT_S, q); };
+      const int over = nameW - cydKitWidth(name, s) - 8;
+      const uint16_t etaInk = cydFaceEtaInk(ink, f);
+      char eta[24];
+      int right = c.numX + c.numW, y = c.numY + (c.numH - 17) / 2 + 6;
+      cydEtaFit(eta, sizeof(eta), f.eta, room, width);
+      if (!*eta) {
+        cydEtaFit(eta, sizeof(eta), f.eta, over, width);
+        if (*eta) right = c.cell.x + c.cell.w - 1, y = c.nameY + nf.cap - 11;
+      }
+      if (!*eta) {
+        cydKitOut(f, t, sizeof(t));
+        if (*t) snprintf(eta, sizeof(eta), "OUT %.8s", t);
+        if (!*eta || width(eta) > room) snprintf(eta, sizeof(eta), "OUT");
+        if (width(eta) > room) return;
+      }
+      cydKitText(dev, CYD_FONT_S, eta, right - width(eta), y, etaInk);
+      return;
+    }
     const char* note = *state ? state : t;
     if (*note == '$') cydKitFit(CYD_FONT_S, t, room, s, sizeof(s)), note = s;
     const int nw = cydKitWidth(CYD_FONT_S, note);
@@ -293,19 +315,19 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
     row++;
   };
   if (*state) line("", quiet, state, quiet);
-  // The run-out takes its own line, or the reset's where there is none to spare. A window's code always stays.
+  // The run-out takes its own line, or the reset's where there is none to spare. The lead's code goes in front of it if
+  // it fits; another window's code always stays.
   char eta[24] = "";
-  const bool runs = w && !*state && f.eta && *f.eta, swap = runs && c.lines <= f.nW;
-  const char* own = swap && !strncmp(f.eta, "FULL ", 5) ? w->k : "";
+  const bool swap = runs && c.lines <= f.nW;
+  const char* own = swap && !strncmp(f.eta, "OUT ", 4) ? w->k : "";
   if (runs) {
-    const int room = c.lineW - (*own ? cydKitWidth(CYD_FONT_S, own) + 5 : 0);
-    if (*own) cydEtaShort(eta, sizeof(eta), f.eta);
-    else snprintf(eta, sizeof(eta), "%s", f.eta);
-    if (cydKitWidth(CYD_FONT_S, eta) > room) cydEtaShort(eta, sizeof(eta), f.eta);
-    if (cydKitWidth(CYD_FONT_S, eta) > room) cydEtaBrief(eta, sizeof(eta), f.eta);
+    auto width = [](const char* q) { return cydKitWidth(CYD_FONT_S, q); };
+    cydEtaShort(eta, sizeof(eta), f.eta);
+    if (*own && width(own) + 5 + width(eta) > c.lineW) own = "";
+    if (!*own) cydEtaFit(eta, sizeof(eta), f.eta, c.lineW, width);
   }
+  if (runs) line(own, code, eta, cydFaceEtaInk(ink, f));
   if (w && !swap) line(w->k, code, t, quiet);
-  if (runs) line(own, code, eta, ink.linkUp ? ink.warn : quiet);
   for (int k = 0; k < f.nW && k < 3; k++) {
     const CydFaceWin& o = f.w[k];
     if (&o == w) continue;

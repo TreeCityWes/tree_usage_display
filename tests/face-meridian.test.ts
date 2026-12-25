@@ -32,9 +32,9 @@ function feed(id: string, w: DeviceWindow[], extra: Partial<DeviceFeed> = {}): D
 
 const ROSTER: DeviceFeed[] = [
   feed("claude", [win("5H", 62, "ok", 134), win("W", 41, "ok", 4000)]),
-  feed("codex", [win("5H", 78, "warn", 80), win("W", 55, "ok", 7000)], { eta: "FULL ~3:40PM" }),
+  feed("codex", [win("5H", 78, "warn", 80), win("W", 55, "ok", 7000)], { eta: "OUT ~3:40PM" }),
   feed("antigravity", [win("5H", 23, "ok", 200), win("W", 64, "ok", 3000)]),
-  feed("grok-sub", [win("W", 94, "crit", 1500)], { eta: "FULL ~9:10AM" }),
+  feed("grok-sub", [win("W", 94, "crit", 1500)], { eta: "OUT ~9:10AM" }),
   feed("cursor", [win("M", 37, "ok", 20000)]),
   feed("openai", [win("BAL", 48, "ok", undefined, "$24.10")], { u: "usd", pd: "$24.10" }),
   feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000), win("M", 51, "ok", 30000)]),
@@ -45,7 +45,7 @@ const STALE = feed("stale", [win("5H", 66, "ok", 100), win("W", 30, "ok", 900)],
 const GHOST = feed("ghost", [win("W", 81, "warn", 900)], { g: 1 });
 const IDLE = feed("idle", [idleWin("5H"), win("W", 44, "ok", 2000)]);
 const ALL_IDLE = feed("allidle", [idleWin("5H")]);
-const OVER = feed("over", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { eta: "FULL NOW" });
+const OVER = feed("over", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { eta: "OUT NOW" });
 
 const SIZES: [number, number][] = [
   [827, 311],
@@ -192,7 +192,7 @@ describe("meridian layout helpers", () => {
     expect(numText(1250)).toBe("999+");
     expect(numText(Number.NaN)).toBe("0");
     expect(noteItem(WAITING, true)?.text).toBe("WAITING");
-    expect(noteItem(ROSTER[1], true)).toEqual({ text: "FULL ~3:40PM", tone: "warn" });
+    expect(noteItem(ROSTER[1], true)).toEqual({ text: "OUT ~3:40PM", tone: "warn" });
     expect(noteItem(ROSTER[0], true)?.text).toMatch(/^RESET /);
     expect(noteItem(ROSTER[0], false)).toBeNull();
     expect(noteItem(ROSTER[5], false)?.text).toBe("$24.10 LEFT");
@@ -293,11 +293,11 @@ describe("MeridianFace multi view", () => {
 
 describe("MeridianSingleView", () => {
   it("shows every window with its percent, reset, dollars and the ETA", () => {
-    const three = feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000, "$3.20"), win("M", 51, "ok", 30000)], { eta: "FULL ~3:40PM" });
+    const three = feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000, "$3.20"), win("M", 51, "ok", 30000)], { eta: "OUT ~3:40PM" });
     for (const [w, h] of [...SIZES, [1400, 900]] as [number, number][]) {
       const html = single(three, w, h);
       expect(html, `${w}x${h}`).not.toMatch(BAD);
-      for (const text of ["12%", "33%", "51%", "FULL ~3:40PM", "4H 10M", "$3.20"]) expect(html, `${text} at ${w}x${h}`).toContain(text);
+      for (const text of ["12%", "33%", "51%", "OUT ~3:40PM", "4H 10M", "$3.20"]) expect(html, `${text} at ${w}x${h}`).toContain(text);
       expect(html.match(/<button/g)).toHaveLength(1);
       expect(html).toContain("Tap to go back");
     }

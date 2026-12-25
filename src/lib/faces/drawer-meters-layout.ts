@@ -187,7 +187,7 @@ export function meterDial(w: number, h: number): Dial {
   const tall = h > 90;
   const room = tall ? 8 : 3;
   const wide = h >= 56 && w >= h * 2.2;
-  const drop = wide ? 0 : tall ? 28 : 2;
+  const drop = wide ? 0 : tall ? numeralHeight(h) + 8 : 2;
   let cy = Math.max(8, h - room - drop);
   const roomy = h > 72 && w > 80;
   const top = (tall ? 8 : 3) + (roomy ? LABEL_ROOM : 0);
@@ -196,6 +196,8 @@ export function meterDial(w: number, h: number): Dial {
   const spread = Math.min(Math.max(0, w) * 0.48 - 2, cy - top);
   const labels = roomy && (wide ? spread : labelled) > 40;
   let r = labels && !wide ? Math.min(labelled, spread) : spread;
+  // A plate taller than its arc can use keeps the instrument in its middle, not at its foot.
+  if (tall && !wide) cy -= Math.max(0, (cy - top - r) / 2);
   const maxR = Math.max(1, Math.min(Math.max(1, cy - 1), Math.max(1, w / 2 - 1)));
   r = Math.min(Math.max(1, r), maxR);
   if (!Number.isFinite(r)) r = 1;
@@ -205,9 +207,12 @@ export function meterDial(w: number, h: number): Dial {
   const half = r * HALF_ARC + (labels ? 28 : 8);
   const left = wide ? half + 2 : w / 2;
   const beside = left + half + 6;
-  const readout = wide && w - beside >= 58 ? { x: beside, y: Math.round(h * 0.16), w: Math.min(w - beside - 10, 110), h: Math.round(Math.min(h * 0.5, 56)) } : null;
+  const readW = Math.min(w - beside - 10, Math.max(110, h * 1.1));
+  // Dial and number stand together in the middle of a very wide plate.
+  const shift = Math.max(0, (w - beside - readW - 10) / 2);
+  const readout = wide && w - beside >= 58 ? { x: beside + shift, y: Math.round(h * 0.16), w: readW, h: Math.round(Math.min(h * 0.5, 88)) } : null;
   return {
-    cx: readout ? left : w / 2,
+    cx: readout ? left + shift : w / 2,
     cy,
     r,
     fine: w > 90 && r > 28,
@@ -217,10 +222,13 @@ export function meterDial(w: number, h: number): Dial {
   };
 }
 
+/** The numeral window grows with its plate, so a tall card is not a small number in an empty field. */
+const numeralHeight = (h: number) => Math.round(Math.max(20, Math.min(52, h * 0.19)));
+
 /** Numeral window under the pivot, or null when the plate is too short to hold one. */
 export function numeralBox(w: number, h: number, cx: number, cy: number): Box | null {
-  const nw = Math.min(54, w - 8);
-  const nh = 20;
+  const nh = numeralHeight(h);
+  const nw = Math.min(nh * 2.7, w - 8);
   if (nw < 28 || h <= 88) return null;
   const ny = Math.min(h - nh - 2, cy + 8);
   if (!(ny > cy + 1) || ny + nh > h) return null;

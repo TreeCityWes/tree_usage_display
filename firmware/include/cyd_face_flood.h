@@ -1,357 +1,163 @@
-// Flood on the CYD. The lead window fills its cell from the bottom like a tank (level colour,
-// the rest panel). The name and the percent sit on panel plates so they stay legible on light
-// colorways when the level rises behind them. The other windows are slim capsules along the bottom.
-// Geometry is floodCydPlan: pure, no device. cydFaceFlood paints that plan.
+// Flood on the CYD: every plan is a tank, and the level in it is what has been used.
+// Mirrored by src/lib/cyd-faces/flood.ts; both print firmware/tests/golden/face_flood.txt.
+//
+//   head     the name, on the cell's own ground above the tank, so no mark ever runs through it.
+//   tank     filled to the lead window's percent in its level's colour. The number stands in it and changes ink where
+//            the surface crosses it, so it reads at any level. The two thresholds are notches in the right wall.
+//   foot     under the tank: the run-out (or the reset, or the money), then the other windows. Every tank on a page has
+//            the same height, so equal readings stand equally high.
 #pragma once
-#include <string.h>
+#include "cyd_face_kit.h"
 
-#define FLOOD_GAP 3
+#define CYD_FLOOD_GAP 3
+#define CYD_FLOOD_PITCH 14
 
-struct FloodCydCap {
-  int16_t x, y, w, h;          // capsule rim
-  int16_t fw;                  // inner fill width (0 = empty)
-  int16_t codeX, codeY;        // codeX < 0: no labels
-  int16_t pctX, pctY;
-  char code[6];
-  char pct[8];
+struct CydFloodCell {
+  CydRect cell, tank;
+  bool big;  // the name in the larger letters
+  int16_t numH, numY, rows;
 };
-
-struct FloodCydPlan {
-  CydRect cell, vessel, liquid;  // liquid.h == 0: empty mark
-  int16_t nameX, nameY;
-  int16_t heroX, heroY;
-  int16_t underX, underY, underW;  // underW == 0: no underline
-  int16_t noteX, noteY;            // noteX < 0: none
-  int16_t tagX, tagY;              // tagX < 0: none
-  int16_t waY, caY;                // < 0: no tick
-  uint8_t nameFont, heroFont, noteFont, tagFont, nCap;
-  char name[20];
-  char hero[12];
-  char note[16];
-  char tag[12];
-  FloodCydCap cap[2];
-};
-
-static inline void floodCydCopy(char* dst, int n, const char* src) {
-  int i = 0;
-  if (n <= 0) return;
-  if (src) {
-    for (; src[i] && i + 1 < n; i++) dst[i] = src[i];
-  }
-  dst[i] = 0;
+static inline CydFloodCell cydFloodCell(const CydRect& box, int n, int i) {
+  CydFloodCell o;
+  o.cell = cydFaceCell(box, cydFaceGrid(box, n, CYD_FLOOD_GAP), i);
+  const CydRect& c = o.cell;
+  o.big = c.w >= 150 && c.h >= 120;
+  const int head = o.big ? 25 : 17;
+  o.rows = (int16_t)cydKitMin(3, (c.h - head - 32) / CYD_FLOOD_PITCH);
+  o.tank = CydRect{(int16_t)(c.x + 3), (int16_t)(c.y + head), (int16_t)(c.w - 6),
+                   (int16_t)(c.h - head - 3 - (o.rows ? o.rows * CYD_FLOOD_PITCH + 1 : 0))};
+  o.numH = (int16_t)(o.tank.h < 56 ? CYD_FONT_L.cap : cydKitMin(96, o.tank.h * 6 / 10));
+  o.numY = (int16_t)(o.tank.y + (o.tank.h - o.numH) / 2);
+  return o;
+}
+// The first row the liquid covers: the tank's foot when it is empty, its top at the limit.
+static inline int cydFloodSurface(const CydRect& tank, int pct) {
+  const int p = cydFaceClampPct(pct);
+  return tank.y + tank.h - (p ? cydKitMax(2, tank.h * p / 100) : 0);
 }
 
-// One cell. measure(text, font) is TFT_eSPI textWidth for FONT2 / FONT4.
-template <typename Measure>
-void floodCydPlan(const CydRect& cell, const CydFaceFeed& f, Measure measure, FloodCydPlan* o) {
-  memset(o, 0, sizeof(*o));
-  o->noteX = -1;
-  o->tagX = -1;
-  o->waY = -1;
-  o->caY = -1;
-  o->nameFont = 2;
-  o->heroFont = 2;
-  o->noteFont = 2;
-  o->tagFont = 2;
-  o->cell = cell;
-  o->vessel = CydRect{(int16_t)(cell.x + 1), (int16_t)(cell.y + 1), (int16_t)(cell.w - 2), (int16_t)(cell.h - 2)};
-  if (o->vessel.w < 0) o->vessel.w = 0;
-  if (o->vessel.h < 0) o->vessel.h = 0;
-  for (int i = 0; i < 2; i++) o->cap[i].codeX = -1;
-
-  const int textX = cell.x + 2;
-  const int textY = cell.y + 2;
-  const int maxW = cell.w - 4;
-  const int avail = cell.h - 4;
-  if (maxW < 8 || avail < 16 || o->vessel.w <= 0 || o->vessel.h <= 0) return;
-
-  const int nW = f.nW < 0 ? 0 : f.nW > 3 ? 3 : f.nW;
-  const bool waiting = f.state == CYD_STATE_WAITING || nW == 0;
-  int dial = f.dial;
-  if (waiting || dial < 0 || dial >= nW) dial = -1;
-
-  const char* name = f.name ? f.name : "";
-  const char* pd = f.pd ? f.pd : "";
-  const char* stateWord =
-      f.state == CYD_STATE_STALE || f.state == CYD_STATE_TRACKED ? cydStateWord(f.state) : "";
-
-  auto m2 = [&](const char* s) { return measure(s, 2); };
-
-  if (stateWord[0]) {
-    const int tw = measure(stateWord, 2);
-    const int nw = measure(name, 2);
-    if (tw + 4 + nw <= maxW) {
-      o->tagX = (int16_t)(textX + maxW - tw);
-      o->tagY = (int16_t)textY;
-      floodCydCopy(o->tag, (int)sizeof(o->tag), stateWord);
-      cydFitText(name, maxW - tw - 4, m2, o->name, sizeof(o->name));
+// The number, its sign and its level mark, the rows [top, bottom) of them.
+template <typename D>
+static void cydFloodNumber(D& dev, const CydFloodCell& c, int pct, uint8_t lv, int top, int bottom, uint16_t ink) {
+  if (bottom <= top) return;
+  char d[8];
+  snprintf(d, sizeof(d), "%d", cydKitPct(pct));
+  const int n = (int)strlen(d), gap = 3, room = c.tank.w - 12 - 14 - n * gap;
+  const CydRect rows = {c.tank.x, (int16_t)top, c.tank.w, (int16_t)(bottom - top)};
+  int x = c.tank.x + 5;
+  if (c.numH == CYD_FONT_L.cap) {
+    for (const char* p = d; *p; p++) {
+      cydKitGlyph(dev, CYD_FONT_L, *p, x, c.numY, rows, ink);
+      x += cydGlyphAdv(CYD_FONT_L, *p);
+    }
+    x += 1;
+  } else {
+    int nat = 0;
+    for (const char* p = d; *p; p++) nat += cydKitInkW(CYD_FONT_XN, *p);
+    const int all = cydKitMin(room, nat * c.numH / CYD_FONT_XN.cap);
+    for (const char* p = d; *p; p++) {
+      const int w = cydKitInkW(CYD_FONT_XN, *p) * all / nat;
+      cydKitFigure(dev, CYD_FONT_XN, *p, x, c.numY, w, c.numH, ink, top, bottom);
+      x += w + gap;
     }
   }
-  if (!o->name[0]) cydFitText(name, maxW, m2, o->name, sizeof(o->name));
-  o->nameX = (int16_t)textX;
-  o->nameY = (int16_t)textY;
-
-  char hero[12];
-  if (waiting) floodCydCopy(hero, (int)sizeof(hero), "WAITING");
-  else if (dial < 0) floodCydCopy(hero, (int)sizeof(hero), "idle");
-  else cydPctText(hero, sizeof(hero), f.w[dial].pct);
-
-  const int underH = (!waiting && dial >= 0) ? 2 : 0;
-  int heroFont = 4;
-  int heroH = 26;
-  if (16 + 26 + underH > avail || measure(hero, 4) > maxW) {
-    heroFont = 2;
-    heroH = 16;
-    if (measure(hero, 2) > maxW) {
-      char src[12];
-      floodCydCopy(src, (int)sizeof(src), hero);
-      cydFitText(src, maxW, m2, hero, sizeof(hero));
-    }
-  }
-  floodCydCopy(o->hero, (int)sizeof(o->hero), hero);
-  o->heroFont = (uint8_t)heroFont;
-  o->heroX = (int16_t)textX;
-  o->heroY = (int16_t)(textY + 16);
-  if (underH) {
-    int uw = measure(o->hero, heroFont);
-    if (uw > maxW) uw = maxW;
-    if (uw > 0) {
-      o->underX = (int16_t)textX;
-      o->underY = (int16_t)(o->heroY + heroH);
-      o->underW = (int16_t)uw;
-    }
-  }
-
-  // Note (state, dollar, or the lead reset) only when it does not demote the capsules.
-  char note[16];
-  note[0] = 0;
-  if (o->tagX < 0 && stateWord[0] && measure(stateWord, 2) <= maxW) {
-    floodCydCopy(note, (int)sizeof(note), stateWord);
-  } else if (pd[0]) {
-    cydFitText(pd, maxW, m2, note, sizeof(note));
-  } else if (dial >= 0 && !f.w[dial].idle && f.w[dial].resetMin >= 0 && f.w[dial].k &&
-             strcmp(f.w[dial].k, "BAL") != 0) {
-    char dur[8];
-    cydDurShort(dur, sizeof(dur), f.w[dial].resetMin);
-    char rst[16];
-    snprintf(rst, sizeof(rst), "RST %s", dur);
-    if (measure(rst, 2) <= maxW) floodCydCopy(note, (int)sizeof(note), rst);
-  }
-
-  int ids[2];
-  int nOther = 0;
-  if (!waiting) {
-    for (int i = 0; i < nW && nOther < 2; i++) {
-      if (i == dial) continue;
-      ids[nOther++] = i;
-    }
-  }
-
-  const int rest = avail - (16 + heroH + underH);
-  const bool wide = maxW >= 68;
-  auto rowsH = [](int n, bool labels) {
-    if (n <= 0) return 0;
-    const int h = labels ? 16 : 6;
-    return n * h + (n - 1) * 2;
-  };
-  auto pick = [&](int space, bool* labels) {
-    int n = 0;
-    *labels = false;
-    if (nOther <= 0 || space < 6) return 0;
-    if (wide && space >= rowsH(nOther, true)) {
-      *labels = true;
-      n = nOther;
-    } else if (space >= rowsH(nOther, false)) {
-      n = nOther;
-    } else if (wide && space >= 16) {
-      *labels = true;
-      n = 1;
-    } else {
-      n = 1;
-    }
-    return n;
-  };
-
-  bool labels = false;
-  int nCap = pick(rest, &labels);
-  bool noteOn = false;
-  if (note[0] && rest >= 16) {
-    bool labels2 = false;
-    const int n2 = pick(rest - 16, &labels2);
-    if (n2 == nCap && labels2 == labels) noteOn = true;
-  }
-  if (noteOn) {
-    o->noteX = (int16_t)textX;
-    o->noteY = (int16_t)(o->heroY + heroH + underH);
-    floodCydCopy(o->note, (int)sizeof(o->note), note);
-  }
-
-  // Inline labels whose bar would vanish fall back to slim tracks.
-  if (labels && nCap > 0) {
-    int narrow = 0;
-    for (int i = 0; i < nCap; i++) {
-      const CydFaceWin& w = f.w[ids[i]];
-      char code[6], pct[8];
-      floodCydCopy(code, (int)sizeof(code), w.k ? w.k : "");
-      if (w.idle) floodCydCopy(pct, (int)sizeof(pct), "idle");
-      else cydPctText(pct, sizeof(pct), w.pct);
-      const int barW = maxW - measure(code, 2) - measure(pct, 2) - 6;
-      if (barW < 4) narrow = 1;
-    }
-    if (narrow) labels = false;
-  }
-
-  o->nCap = (uint8_t)nCap;
-  if (nCap > 0) {
-    const int rh = labels ? 16 : 6;
-    const int block = rowsH(nCap, labels);
-    const int top = cell.y + cell.h - 2 - block;
-    for (int i = 0; i < nCap; i++) {
-      const CydFaceWin& w = f.w[ids[i]];
-      FloodCydCap& c = o->cap[i];
-      const int ry = top + i * (rh + 2);
-      floodCydCopy(c.code, (int)sizeof(c.code), w.k ? w.k : "");
-      if (w.idle) floodCydCopy(c.pct, (int)sizeof(c.pct), "idle");
-      else cydPctText(c.pct, sizeof(c.pct), w.pct);
-      const int clamped = w.idle ? 0 : cydFaceClampPct(w.pct);
-      if (labels) {
-        const int codeW = measure(c.code, 2);
-        const int pctW = measure(c.pct, 2);
-        const int barX = textX + codeW + 3;
-        const int barR = textX + maxW - pctW - 3;
-        int barW = barR - barX;
-        if (barW < 1) barW = 1;
-        c.x = (int16_t)barX;
-        c.y = (int16_t)(ry + 5);
-        c.w = (int16_t)barW;
-        c.h = 6;
-        c.codeX = (int16_t)textX;
-        c.codeY = (int16_t)ry;
-        c.pctX = (int16_t)(textX + maxW - pctW);
-        c.pctY = (int16_t)ry;
-      } else {
-        c.x = (int16_t)textX;
-        c.y = (int16_t)ry;
-        c.w = (int16_t)maxW;
-        c.h = 6;
-        c.codeX = -1;
-      }
-      const int innerW = c.w > 2 ? c.w - 2 : 0;
-      int fw = innerW * clamped / 100;
-      if (clamped >= 100) fw = innerW;
-      else if (clamped > 0 && fw < 1 && innerW > 0) fw = 1;
-      c.fw = (int16_t)fw;
-    }
-  }
-
-  if (!waiting && dial >= 0) {
-    const int clamped = cydFaceClampPct(f.w[dial].pct);
-    int lh = o->vessel.h * clamped / 100;
-    if (clamped >= 100) lh = o->vessel.h;
-    else if (clamped > 0 && lh < 2) lh = 2;
-    if (lh > 0) {
-      o->liquid = CydRect{(int16_t)o->vessel.x, (int16_t)(o->vessel.y + o->vessel.h - lh), o->vessel.w,
-                          (int16_t)lh};
-    }
-    if (o->vessel.h >= 70) {
-      auto tickY = [&](int pct) {
-        int p = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-        int y = o->vessel.y + o->vessel.h - 1 - (o->vessel.h - 1) * p / 100;
-        if (y < o->vessel.y) y = o->vessel.y;
-        if (y > o->vessel.y + o->vessel.h - 1) y = o->vessel.y + o->vessel.h - 1;
-        return y;
-      };
-      o->waY = (int16_t)tickY(f.wa);
-      o->caY = (int16_t)tickY(f.ca);
-      if (o->waY == o->caY && o->caY > o->vessel.y) o->caY = (int16_t)(o->caY - 1);
-    }
+  cydKitGlyph(dev, CYD_FONT_S, '%', x, c.numY, rows, ink);
+  for (int i = 0, y = c.numY + c.numH - 11; lv && i < 11; i++, y++) {
+    const int half = lv >= 2 ? (i <= 5 ? i : 10 - i) : i / 2;
+    if (y >= top && y < bottom) dev.fillRect(x + 5 - half, y, 2 * half + 1, 1, ink);
   }
 }
 
 template <typename D>
-void floodCydPaint(D& dev, const FloodCydPlan& p, const CydFaceFeed& f, const CydFaceInk& ink) {
-  if (p.cell.w <= 0 || p.cell.h <= 0) return;
-  const int nW = f.nW < 0 ? 0 : f.nW > 3 ? 3 : f.nW;
-  const bool waiting = f.state == CYD_STATE_WAITING || nW == 0;
+static void cydFloodFeed(D& dev, const CydFloodCell& c, const CydFaceFeed& f, const CydFaceInk& ink) {
+  if (!cydKitSees(dev, c.cell.x, c.cell.y, c.cell.w, c.cell.h, 0)) return;
+  const CydFaceWin* w = cydKitLead(f);
   const bool muted = cydFaceMuted(f, ink);
-  int dial = f.dial;
-  if (waiting || dial < 0 || dial >= nW) dial = -1;
-  const uint16_t text = cydFaceTextInk(ink);
-  const uint16_t level = dial >= 0 ? cydFaceLevelInk(ink, f.w[dial].lv, muted) : ink.dim;
+  const uint16_t text = cydFaceTextInk(ink), code = muted ? ink.dim : ink.accent;
+  const CydRect &b = c.cell, &t = c.tank;
+  dev.fillRect(b.x, b.y, b.w, b.h, ink.panel);
+  char s[32], v[24];
+  const CydGlyphFont& name = c.big && cydKitWidth(CYD_FONT_M, f.name) <= b.w - 8 ? CYD_FONT_M : CYD_FONT_S;
+  cydKitFit(name, f.name, b.w - 8, s, sizeof(s));
+  cydKitText(dev, name, s, b.x + 4, t.y - 3 - name.cap, text);
 
-  dev.fillRect(p.cell.x, p.cell.y, p.cell.w, p.cell.h, ink.line);
-  if (p.vessel.w > 0 && p.vessel.h > 0) dev.fillRect(p.vessel.x, p.vessel.y, p.vessel.w, p.vessel.h, ink.panel);
-  if (p.liquid.h > 0) dev.fillRect(p.liquid.x, p.liquid.y, p.liquid.w, p.liquid.h, level);
-  if (p.waY >= 0) dev.drawFastHLine(p.vessel.x, p.waY, p.vessel.w, muted ? ink.dim : ink.warn);
-  if (p.caY >= 0) dev.drawFastHLine(p.vessel.x, p.caY, p.vessel.w, muted ? ink.dim : ink.crit);
-
-  int shown = 0;
-  for (int i = 0; i < nW && shown < p.nCap; i++) {
-    if (i == dial) continue;
-    const FloodCydCap& c = p.cap[shown++];
-    const CydFaceWin& w = f.w[i];
-    if (c.w <= 0 || c.h <= 0) continue;
-    dev.fillRect(c.x, c.y, c.w, c.h, ink.line);
-    if (c.w > 2 && c.h > 2) {
-      dev.fillRect(c.x + 1, c.y + 1, c.w - 2, c.h - 2, ink.unlit);
-      if (c.fw > 0) {
-        const uint16_t col = w.idle ? ink.dim : cydFaceLevelInk(ink, w.lv, muted);
-        dev.fillRect(c.x + 1, c.y + 1, c.fw, c.h - 2, col);
-      }
+  dev.fillRect(t.x, t.y, t.w, t.h, ink.bg);
+  if (w) {
+    const int surface = cydFloodSurface(t, w->pct), foot = t.y + t.h;
+    if (surface < foot) dev.fillRect(t.x, surface, t.w, foot - surface, cydFaceLevelInk(ink, w->lv, muted));
+    const int at[2] = {f.wa, f.ca};
+    for (int k = 0; k < 2; k++) {
+      const int y = foot - 1 - (t.h - 2) * cydFaceClampPct(at[k]) / 100;
+      dev.fillRect(t.x + t.w - 7, y, 7, 2, y >= surface ? ink.bg : muted ? ink.dim : k ? ink.crit : ink.warn);
     }
+    const uint8_t lv = muted ? 0 : w->lv;
+    cydFloodNumber(dev, c, w->pct, lv, t.y, surface, muted ? ink.dim : text);
+    cydFloodNumber(dev, c, w->pct, lv, surface, foot, ink.bg);
+  } else {
+    cydKitText(dev, CYD_FONT_M, f.nW ? "IDLE" : "--", t.x + 5, t.y + (t.h - CYD_FONT_M.cap) / 2, ink.dim);
   }
 
-  dev.setTextDatum(CYD_TL_DATUM);
-  if (p.name[0]) {
-    dev.setTextColor(text, ink.panel);
-    dev.drawString(p.name, p.nameX, p.nameY, p.nameFont);
-  }
-  if (p.tagX >= 0 && p.tag[0]) {
-    dev.setTextColor(ink.dim, ink.panel);
-    dev.drawString(p.tag, p.tagX, p.tagY, p.tagFont);
-  }
-  if (p.hero[0]) {
-    const bool quiet = waiting || dial < 0 || muted;
-    dev.setTextColor(quiet ? ink.dim : text, ink.panel);
-    dev.drawString(p.hero, p.heroX, p.heroY, p.heroFont);
-  }
-  if (p.noteX >= 0 && p.note[0]) {
-    dev.setTextColor(ink.dim, ink.panel);
-    dev.drawString(p.note, p.noteX, p.noteY, p.noteFont);
-  }
+  const int x = b.x + 4, right = b.x + b.w - 4;
+  int row = 0;
+  auto rowY = [&](int k) { return t.y + t.h + 3 + k * CYD_FLOOD_PITCH; };
+  auto line = [&](const char* a, const char* q, uint16_t qi) {
+    if (row >= c.rows || (!*a && !*q)) return;
+    const int aw = *a ? cydKitWidth(CYD_FONT_S, a) + 5 : 0;
+    char cut[32];
+    cydKitText(dev, CYD_FONT_S, a, x, rowY(row), code);
+    cydKitFit(CYD_FONT_S, q, right - x - aw, cut, sizeof(cut));
+    cydKitText(dev, CYD_FONT_S, cut, x + aw, rowY(row), qi);
+    row++;
+  };
+  auto next = [&]() {  // the lead window's reset, or a balance's money
+    cydKitNext(f, w, v, sizeof(v));
+    if (!*v) return;
+    if (*v == '$') snprintf(s, sizeof(s), "%s %s", v, cydKitIsBal(w) ? "LEFT" : "SPENT");
+    else snprintf(s, sizeof(s), "RESETS %s", v);
+    const int room = right - x - cydKitWidth(CYD_FONT_S, w->k) - 5;
+    line(w->k, cydKitWidth(CYD_FONT_S, s) <= room ? s : v, ink.dim);
+  };
+  const char* state = !f.nW ? "WAITING" : cydStateWord(f.state);
+  const bool runs = w && *cydFaceEta(f);
+  if (*state) line("", state, ink.dim);
+  else if (runs) {
+    cydEtaFit(v, sizeof(v), f.eta, right - x, [](const char* q) { return cydKitWidth(CYD_FONT_S, q); });
+    line("", v, cydFaceEtaInk(ink, f));
+  } else if (w) next();
 
-  shown = 0;
-  for (int i = 0; i < nW && shown < p.nCap; i++) {
-    if (i == dial) continue;
-    const FloodCydCap& c = p.cap[shown++];
-    const CydFaceWin& w = f.w[i];
-    if (c.codeX < 0) continue;
-    const uint16_t codeCol = muted || !ink.linkUp ? ink.dim : ink.accent;
-    const uint16_t pctCol = w.idle || muted ? ink.dim : cydFaceLevelInk(ink, w.lv, false);
-    if (c.code[0]) {
-      dev.setTextColor(codeCol, ink.panel);
-      dev.drawString(c.code, c.codeX, c.codeY, 2);
+  // The other windows: a line with a bar each, or two on one line where there is one line left.
+  const int others = w ? f.nW - 1 : 0, left = c.rows - row;
+  int px = x;
+  for (int k = 0; k < f.nW && k < 3 && w; k++) {
+    const CydFaceWin& o = f.w[k];
+    if (&o == w || row >= c.rows) continue;
+    if (o.idle) snprintf(v, sizeof(v), "IDLE");
+    else snprintf(v, sizeof(v), "%d%%", cydKitPct(o.pct));
+    const uint16_t num = o.idle || muted ? ink.dim : o.lv ? cydFaceLevelInk(ink, o.lv, false) : text;
+    const int kw = cydKitWidth(CYD_FONT_S, o.k) + 4, vw = cydKitWidth(CYD_FONT_S, v), y = rowY(row);
+    if (others > left) {
+      if (px + kw + vw > right) continue;
+      cydKitText(dev, CYD_FONT_S, o.k, px, y, code);
+      cydKitText(dev, CYD_FONT_S, v, px + kw, y, num);
+      px += kw + vw + 8;
+      continue;
     }
-    if (c.pct[0]) {
-      dev.setTextColor(pctCol, ink.panel);
-      dev.drawString(c.pct, c.pctX, c.pctY, 2);
+    cydKitText(dev, CYD_FONT_S, o.k, x, y, code);
+    cydKitText(dev, CYD_FONT_S, v, right - vw, y, num);
+    const int bx = x + 22, bw = right - 34 - bx;  // the bars of a page line up
+    if (bw >= 8) {
+      dev.fillRect(bx, y + 3, bw, 5, ink.unlit);
+      const int fill = o.idle ? 0 : cydFaceClampPct(o.pct);
+      if (fill) dev.fillRect(bx, y + 3, cydKitMax(1, bw * fill / 100), 5, cydFaceLevelInk(ink, o.lv, muted));
     }
+    row++;
   }
-  // After the plates, so the level mark stays visible under the hero (the text hit-box
-  // hangs 1 px below the glyphs; the panel only paints the glyph cell).
-  if (p.underW > 0) dev.fillRect(p.underX, p.underY, p.underW, 2, level);
+  if (runs && px == x) next();
 }
 
 template <typename D>
 void cydFaceFlood(D& dev, const CydRect& box, const CydFaceFeed* f, int n, const CydFaceInk& ink) {
   if (n <= 0 || !f) return;
   if (n > 8) n = 8;
-  dev.setTextDatum(CYD_TL_DATUM);
-  const CydFaceGrid g = cydFaceGrid(box, n, FLOOD_GAP);
-  auto measure = [&dev](const char* s, int font) -> int { return (int)dev.textWidth(s, (uint8_t)font); };
-  for (int i = 0; i < n; i++) {
-    FloodCydPlan plan;
-    floodCydPlan(cydFaceCell(box, g, i), f[i], measure, &plan);
-    floodCydPaint(dev, plan, f[i], ink);
-  }
+  for (int i = 0; i < n; i++) cydFloodFeed(dev, cydFloodCell(box, n, i), f[i], ink);
 }

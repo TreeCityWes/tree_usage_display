@@ -38,7 +38,7 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
   const muted = feed.ghost || snapshot?.stale === true;
   // The verdict in the dashboard's own words. A feed that is fine needs none.
   const outlook = pct === null || muted ? null : feedOutlook(snapshot!, readings!.now);
-  const verdict = outlook && pill(outlook.binding, outlook.level, readings!.now);
+  const verdict = outlook && pill(outlook, readings!.now);
   const level = verdict?.state === "warn" || verdict?.state === "crit" ? { state: verdict.state, text: verdict.word } : null;
 
   return (

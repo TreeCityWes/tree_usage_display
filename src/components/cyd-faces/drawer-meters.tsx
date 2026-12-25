@@ -25,8 +25,10 @@ import {
   dmDeg,
   dmDegI,
   dmFeedIn,
+  dmEta,
   dmHasDial,
   dmItemText,
+  dmLamp,
   dmMuted,
   dmNameText,
   dmPack,
@@ -160,8 +162,7 @@ function drawCard(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: stri
   p.text(name.text, c.nameX, name.y, name.font, txt, "TL");
   let lampCol = spec.bg;
   if (muted || !hasDial) lampCol = spec.dim;
-  else if (f.w[f.dial].lv >= 2) lampCol = spec.crit;
-  else if (f.w[f.dial].lv === 1) lampCol = spec.warn;
+  else if (dmLamp(f)) lampCol = dmLamp(f) >= 2 ? spec.crit : spec.warn;
   p.rect(c.lamp.x, c.lamp.y, c.lamp.w, c.lamp.h, spec.line);
   p.rect(c.lamp.x + 1, c.lamp.y + 1, c.lamp.w - 2, c.lamp.h - 2, lampCol);
 
@@ -239,7 +240,7 @@ function drawCard(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: stri
     }
     let col = spec.dim;
     if (it.kind === DM_IT_LEAD) col = muted ? spec.dim : spec.accent;
-    else if (it.kind === DM_IT_ETA && !muted) col = spec.warn;
+    else if (it.kind === DM_IT_ETA) col = offline ? spec.dim : f.ol >= 2 ? spec.crit : spec.warn;
     p.text(dmItemText(f, it, c.capW), x, y, 2, col, "TL");
   }
 }
@@ -251,7 +252,7 @@ function drawRunway(p: Painter, b: CydRect, spec: ThemeSpec, feeds: DmFeed[], of
   const rw = next?.runway;
   let title = rw ? `RUNWAY ${rw.k}` : "RUNWAY";
   if (rw && tftWidth(title, 2) > b.w - 6) title = `ETA ${rw.k}`;
-  const value = !rw ? (offline || live.length === 0 ? "---" : "NONE DUE") : rw.m === 0 ? "FULL" : `~${durFull(rw.m)}`;
+  const value = !rw ? (offline || live.length === 0 ? "---" : "NONE DUE") : rw.m === 0 ? "OUT" : `~${durFull(rw.m)}`;
   const detail = next ? fitTft(next.name, b.w - 6, 2, 24) : offline ? "OFFLINE" : `${live.length} LIVE`;
   const col = !rw ? spec.dim : rw.m === 0 ? spec.crit : spec.warn;
   const cx = b.x + Math.trunc(b.w / 2);
@@ -279,10 +280,11 @@ export function DrawerMetersCydFace({ feeds, spec, landscape, offline }: CydFace
   const unlit = unlitColor(spec);
   const p = new Painter();
   const roster = feeds.slice(0, n).map(dmFeedIn);
+  const keep = roster.some((f) => dmEta(f) !== "");
   for (let i = 0; i < n; i++) {
     const f = roster[i];
     const cell = cydFaceCell(box, g, i);
-    drawCard(p, dmCardLayout(cell, dmWantLines(f, cell)), f, spec, unlit, offline);
+    drawCard(p, dmCardLayout(cell, dmWantLines(f, cell), keep), f, spec, unlit, offline);
   }
   if (n < g.cols * g.rows) drawRunway(p, cydFaceCell(box, g, n), spec, roster, offline);
   return (

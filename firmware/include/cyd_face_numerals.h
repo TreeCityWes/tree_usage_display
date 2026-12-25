@@ -2,7 +2,8 @@
 // Mirrored by src/lib/cyd-faces/numerals.ts; both print firmware/tests/golden/face_numerals.txt.
 //
 // The phone's grammar (src/lib/faces/numerals-layout.ts):
-//   stage    the most urgent plan: worst level first, then one projected to fill, then the higher percent; stale,
+//   stage    the most urgent plan: used up, then the soonest to run out within a day, then by level, any other run-out
+//            and percent; stale,
 //            tracked, idle and waiting plans only when nothing is live. The phone walks through its plans on a timer;
 //            here the most urgent one keeps the stage (a glance from across the room should never land on the wrong
 //            one) and a tap turns to each plan's detail page as on every face.
@@ -68,7 +69,9 @@ static inline int cydNumeralsUrgency(const CydFaceFeed& f) {
   if (f.state == CYD_STATE_TRACKED) return 1000 + p;
   if (f.state == CYD_STATE_STALE) return 2000 + p;
   if (!w) return 3000;
-  return 10000 * (w->lv + 1) + (f.eta && *f.eta ? 2000 : 0) + p;
+  if (w->pct >= 100) return 70000 + p;
+  if (f.ol >= 2 && *cydFaceEta(f)) return 50000 + 10 * (1440 - (int)(f.em < 0 || f.em > 1440 ? 1440 : f.em)) + p / 100;
+  return 10000 * (w->lv + 1) + (*cydFaceEta(f) ? 2000 : 0) + p;
 }
 static inline int cydNumeralsStage(const CydFaceFeed* f, int n) {
   int best = 0;
@@ -186,8 +189,20 @@ static void cydNumeralsStageDraw(D& dev, const CydNumeralsPlan& p, const CydFace
   const char* say = !ink.linkUp && w ? "LAST READING" : *state ? state : !w ? "NOT STARTED" : w->pct >= 100 ? "USED UP" : w->lv >= 2 ? "NEARLY OUT" : w->lv == 1 ? "GETTING CLOSE" : "";
   const uint16_t sayInk = w && !muted && w->lv ? level : ink.dim;
   char next[16];
-  cydKitNext(f, w, next, sizeof(next));
-  const char* what = *next != '$' ? "RESETS IN" : cydKitIsBal(w) ? "LEFT" : "SPENT";
+  // The run-out before the reset: a plan that stops first is not helped by one that comes later.
+  if (w && w->pct < 100) cydKitOut(f, next, sizeof(next));
+  else next[0] = 0;
+  const bool runs = *next;
+  char out[12] = "OUT";
+  if (runs) {
+    char key[6];
+    cydEtaKey(key, sizeof(key), f.eta);
+    if (*key) snprintf(out, sizeof(out), "%s OUT", key);
+  } else cydKitNext(f, w, next, sizeof(next));
+  const uint16_t etaInk = cydFaceEtaInk(ink, f), nextInk = runs ? etaInk : muted ? ink.dim : text, whatInk = runs ? etaInk : ink.dim;
+  char outIn[16];
+  snprintf(outIn, sizeof(outIn), "%s IN", out);
+  const char* what = runs ? outIn : *next != '$' ? "RESETS IN" : cydKitIsBal(w) ? "LEFT" : "SPENT";
   if (p.land) {
     int y = p.wordY;
     auto line = [&](const char* t, uint16_t c) {
@@ -199,11 +214,11 @@ static void cydNumeralsStageDraw(D& dev, const CydNumeralsPlan& p, const CydFace
     };
     if (w) line(cydNumeralsLimit(w->k), muted ? ink.dim : ink.accent);
     line(say, sayInk);
-    if (w && !*state && f.eta) line(f.eta, ink.linkUp ? ink.warn : ink.dim);
+    if (w) line(cydFaceEta(f), etaInk);
     if (!*next) return;
-    cydKitText(dev, CYD_FONT_S, what, p.nextX, p.nextY - 15, ink.dim);
+    cydKitText(dev, CYD_FONT_S, what, p.nextX, p.nextY - 15, whatInk);
     const CydGlyphFont& big = cydKitWidth(CYD_FONT_L, next) <= p.wordW ? CYD_FONT_L : CYD_FONT_M;
-    cydKitText(dev, big, next, p.nextX, p.nextY + 27 - big.cap, muted ? ink.dim : text);
+    cydKitText(dev, big, next, p.nextX, p.nextY + 27 - big.cap, nextInk);
     return;
   }
   // Portrait: the limit over the warning on the left, the countdown on the right.
@@ -211,21 +226,23 @@ static void cydNumeralsStageDraw(D& dev, const CydNumeralsPlan& p, const CydFace
   if (*next) {
     const CydGlyphFont& big = cydKitWidth(CYD_FONT_L, next) <= 110 ? CYD_FONT_L : CYD_FONT_M;
     right -= cydKitWidth(big, next);
-    cydKitText(dev, big, next, right, p.nextY + 27 - big.cap, muted ? ink.dim : text);
+    cydKitText(dev, big, next, right, p.nextY + 27 - big.cap, nextInk);
     const bool two = *next != '$';  // RESETS over IN; LEFT and SPENT stand on the number's foot
-    const int lw = cydKitWidth(CYD_FONT_S, two ? "RESETS" : what);
+    const char* head = runs ? out : "RESETS";
+    const int lw = cydKitWidth(CYD_FONT_S, two ? head : what);
     right -= lw + 6;
-    if (two) cydKitText(dev, CYD_FONT_S, "RESETS", right, p.nextY, ink.dim);
+    if (two) cydKitText(dev, CYD_FONT_S, head, right + lw - cydKitWidth(CYD_FONT_S, head), p.nextY, whatInk);
     const char* foot = two ? "IN" : what;
-    cydKitText(dev, CYD_FONT_S, foot, right + lw - cydKitWidth(CYD_FONT_S, foot), p.nextY + 16, ink.dim);
+    cydKitText(dev, CYD_FONT_S, foot, right + lw - cydKitWidth(CYD_FONT_S, foot), p.nextY + 16, whatInk);
     right -= 8;
   }
   const char* top = w ? cydNumeralsLimit(w->k) : say;
-  const char* low = !w ? "" : *say ? say : f.eta ? f.eta : "";
+  const bool eta = w && *cydFaceEta(f);
+  const char* low = !w ? "" : eta ? f.eta : say;
   cydKitFit(CYD_FONT_S, top, right - p.wordX, s, sizeof(s));
   cydKitText(dev, CYD_FONT_S, s, p.wordX, p.wordY, w && !muted ? ink.accent : ink.dim);
   cydKitFit(CYD_FONT_S, low, right - p.wordX, s, sizeof(s));
-  cydKitText(dev, CYD_FONT_S, s, p.wordX, p.wordY + 16, *say ? sayInk : ink.linkUp ? ink.warn : ink.dim);
+  cydKitText(dev, CYD_FONT_S, s, p.wordX, p.wordY + 16, eta ? etaInk : sayInk);
 }
 
 template <typename D>

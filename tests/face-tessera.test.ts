@@ -22,9 +22,9 @@ function feed(id: string, w: DeviceWindow[], extra: Partial<DeviceFeed> = {}): D
 // One feed per gauge among the first six: ring, bar, thermo, dial, arc, number.
 const ROSTER: DeviceFeed[] = [
   feed("claude", [win("5H", 62, "ok", 134), win("W", 41, "ok", 4000)]),
-  feed("codex", [win("5H", 78, "warn", 80), win("W", 55, "ok", 7000)], { eta: "FULL ~3:40PM" }),
+  feed("codex", [win("5H", 78, "warn", 80), win("W", 55, "ok", 7000)], { eta: "OUT ~3:40PM" }),
   feed("antigravity", [win("5H", 23, "ok", 200), win("W", 64, "ok", 3000)]),
-  feed("grok-sub", [win("W", 94, "crit", 1500)], { eta: "FULL ~9:10AM" }),
+  feed("grok-sub", [win("W", 94, "crit", 1500)], { eta: "OUT ~9:10AM" }),
   feed("cursor", [win("M", 37, "ok", 20000)]),
   feed("openai", [win("BAL", 48, "ok", undefined, "$24.10")], { u: "usd", pd: "$24.10" }),
   feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000), win("M", 51, "ok", 30000)]),
@@ -35,9 +35,9 @@ const STALE = feed("claude", [win("5H", 66, "ok", 100), win("W", 30, "ok", 900)]
 const GHOST = feed("codex", [win("W", 81, "warn", 900)], { g: 1 });
 const IDLE = feed("claude-fable", [idleWin("5H"), win("W", 44, "ok", 2000)]);
 const ALL_IDLE = feed("grok-sub", [idleWin("5H")]);
-const OVER = feed("antigravity-3p", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { eta: "FULL NOW" });
+const OVER = feed("antigravity-3p", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { eta: "OUT NOW" });
 /** The over-100% feed under every gauge (unknown ids take a gauge by index). */
-const overAs = (i: number) => feed(`over-${i}`, OVER.w, { eta: "FULL NOW" });
+const overAs = (i: number) => feed(`over-${i}`, OVER.w, { eta: "OUT NOW" });
 
 const SIZES: [number, number][] = [
   [827, 311],
@@ -197,7 +197,7 @@ describe("TesseraFace multi view", () => {
 
   it("puts the ETA, reset and dollars in the small print", () => {
     const html = render(ROSTER.slice(0, 6), 827, 311);
-    for (const text of ["FULL ~3:40PM", "FULL ~9:10AM", "RESETS 2H 14M", "$24.10 LEFT", "41%"]) expect(html, text).toContain(text);
+    for (const text of ["OUT ~3:40PM", "OUT ~9:10AM", "RESETS 2H 14M", "$24.10 LEFT", "41%"]) expect(html, text).toContain(text);
   });
 
   it("keeps alert colour off muted feeds and off everything when offline", () => {
@@ -246,12 +246,12 @@ describe("TesseraFace multi view", () => {
 
 describe("TesseraSingleView", () => {
   it("shows every window with its reset, dollars and the ETA", () => {
-    const three = feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000, "$3.20"), win("M", 51, "ok", 30000)], { eta: "FULL ~3:40PM" });
+    const three = feed("opencode", [win("5H", 12, "ok", 250), win("W", 33, "ok", 5000, "$3.20"), win("M", 51, "ok", 30000)], { eta: "OUT ~3:40PM" });
     for (const [w, h] of [[827, 311], [369, 769], [1400, 900]] as [number, number][]) {
       for (let i = 0; i < TESSERA_GAUGES.length; i += 1) {
         const html = single({ ...three, id: `any-${i}` }, w, h, { index: i });
         expect(html, `${w}x${h}`).not.toMatch(BAD);
-        for (const text of ["FULL ~3:40PM", "RESETS 4H 10M", "$3.20", "5 HOUR", "WEEK"]) expect(html, `${text} at ${w}x${h} gauge ${i}`).toContain(text);
+        for (const text of ["OUT ~3:40PM", "RESETS 4H 10M", "$3.20", "5 HOUR", "WEEK"]) expect(html, `${text} at ${w}x${h} gauge ${i}`).toContain(text);
         expect(html.match(/<button/g)).toHaveLength(1);
         expect(html).toContain("Tap to go back");
       }

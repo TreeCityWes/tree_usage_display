@@ -43,9 +43,9 @@ const GHOST = feed("cursor", [win("M", 81, "warn", 20000)], { g: 1 });
 const STALE = feed("kimi", [win("W", 100, "crit", 0)], { st: 1 });
 const FEEDS: DeviceFeed[] = [
   LIVE,
-  feed("codex", [win("W", 94, "crit", 1500), win("5H", 18, "ok", 80)], { eta: "FULL ~9:10AM" }),
+  feed("codex", [win("W", 94, "crit", 1500), win("5H", 18, "ok", 80)], { eta: "OUT ~9:10AM" }),
   feed("openai", [win("BAL", 48, "ok", undefined, "$24.10")], { u: "usd", pd: "$24.10" }),
-  feed("a-plan-with-a-very-long-name-indeed", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400), win("M", 0)], { eta: "FULL NOW" }),
+  feed("a-plan-with-a-very-long-name-indeed", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400), win("M", 0)], { eta: "OUT NOW" }),
   WAITING,
   feed("grok-sub", [idleWin("5H"), idleWin("W")]),
   GHOST,
@@ -158,7 +158,7 @@ describe("departures words", () => {
   it("prints only the asides and projections that fit", () => {
     expect(asides(FEEDS[3], 400, 13)).toHaveLength(2);
     expect(asides(FEEDS[3], 10, 13)).toHaveLength(0);
-    expect(etaPrinted(FEEDS[1], 400, 13)).toBe("Full at about 9:10AM");
+    expect(etaPrinted(FEEDS[1], 400, 13)).toBe("Out at about 9:10AM");
     expect(etaPrinted(FEEDS[1], 20, 13)).toBe("");
     expect(etaPrinted({ ...FEEDS[1], st: 1 }, 400, 13)).toBe("");
     expect(routeCaption(LIVE, LIVE.w[0], 400, 14)).toBe("38% left, 7 points ahead of pace");

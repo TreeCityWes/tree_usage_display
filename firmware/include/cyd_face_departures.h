@@ -2,11 +2,11 @@
 // Mirrored by src/lib/cyd-faces/departures.ts; both print firmware/tests/golden/face_departures.txt.
 //
 // The phone's grammar (src/lib/faces/departures-layout.ts) in three row shapes:
-//   one line   landscape, 6 feeds or more: name, time to reset, mark and status, percent.
+//   one line   landscape, 6 feeds or more: name, mark and status, time to reset, percent.
 //   two lines  name over mark, status and reset; the percent flaps span both.
 //   tall       up to 4 feeds: larger name flaps across the row, larger percent, the other windows printed.
 // Percent, name, window code, reset (a balance's money) and status are flaps; the sign, the mark, the other windows
-// and the projected fill time are printed. The status word and its mark carry the level: disc ON TIME, triangle BUSY (or set to run out early),
+// and the projected fill time are printed. The status word and its mark carry the level: disc ON TIME, triangle BUSY,
 // diamond LAST CALL (CLOSING in seven cells), barred square CLOSED at the limit, ring for no live reading.
 //
 // Motion: when a payload changes a row, only the cells whose character changed turn, forward round the drum, at most
@@ -63,10 +63,10 @@ static inline CydBoardRow cydBoardRow(const CydRect& box, int n, int i) {
   if (land && rh < 34) {
     const int y = y0 + (rh - 21) / 2, s = y + 3;
     o.g[CYD_FLAP_NAME] = cydFlapGroup(CYD_FLAP_NAME, 0, x, s, 11);
-    o.g[CYD_FLAP_NEXT] = cydFlapGroup(CYD_FLAP_NEXT, 0, x + 124, s, 4);
-    o.markX = (int16_t)(x + 171);
+    o.g[CYD_FLAP_NEXT] = cydFlapGroup(CYD_FLAP_NEXT, 0, x + 216, s, 4);
+    o.markX = (int16_t)(x + 124);
     o.markY = (int16_t)(s + 3);
-    o.g[CYD_FLAP_STATUS] = cydFlapGroup(CYD_FLAP_STATUS, 0, x + 182, s, 7);
+    o.g[CYD_FLAP_STATUS] = cydFlapGroup(CYD_FLAP_STATUS, 0, x + 135, s, 7);
     o.g[CYD_FLAP_PCT] = CydFlapGroup{(int16_t)(x + 262), (int16_t)y, 3, 13, 21, 1, 1, CYD_FLAP_FIRST[CYD_FLAP_PCT]};
     o.signX = (int16_t)(x + 305);
     o.signY = (int16_t)(y + 2);
@@ -137,6 +137,7 @@ struct CydBoardStatus {
   const char* word;
   uint8_t mark, tone;  // tone: 0 ok, 1 warn, 2 crit, 3 quiet
 };
+// A plan that runs out before it resets says so in place of both: OUT IN 2H, or 5H OUT IN 2H for another limit.
 static inline CydBoardStatus cydBoardStatus(const CydFaceFeed& f, bool linkUp, int cells) {
   const CydFaceWin* w = cydKitLead(f);
   if (!f.nW) return CydBoardStatus{"WAITING", CYD_MARK_RING, 3};
@@ -144,8 +145,19 @@ static inline CydBoardStatus cydBoardStatus(const CydFaceFeed& f, bool linkUp, i
   if (*cydStateWord(f.state)) return CydBoardStatus{cydStateWord(f.state), CYD_MARK_RING, 3};
   if (!w) return CydBoardStatus{"IDLE", CYD_MARK_RING, 3};
   if (w->pct >= 100) return CydBoardStatus{"CLOSED", CYD_MARK_BARRED, 2};
+  if (*cydFaceEta(f) && f.em >= 0) {
+    static const char* const KEYS[] = {"H", "5H", "D", "W", "M"};
+    static const char* const LONG[] = {"H OUT IN", "5H OUT IN", "D OUT IN", "W OUT IN", "M OUT IN"};
+    static const char* const SHORT[] = {"H OUT", "5H OUT", "D OUT", "W OUT", "M OUT"};
+    char key[6];
+    cydEtaKey(key, sizeof(key), f.eta);
+    const char* word = "OUT IN";
+    for (int i = 0; i < 5; i++)
+      if (!strcmp(key, KEYS[i])) word = cells >= 9 ? LONG[i] : SHORT[i];
+    return CydBoardStatus{word, (uint8_t)(f.ol >= 2 ? CYD_MARK_DIAMOND : CYD_MARK_TRIANGLE), (uint8_t)(f.ol >= 2 ? 2 : 1)};
+  }
   if (w->lv >= 2) return CydBoardStatus{cells >= 9 ? "LAST CALL" : "CLOSING", CYD_MARK_DIAMOND, 2};
-  if (w->lv == 1 || (f.eta && *f.eta)) return CydBoardStatus{"BUSY", CYD_MARK_TRIANGLE, 1};
+  if (w->lv == 1 || *cydFaceEta(f)) return CydBoardStatus{"BUSY", CYD_MARK_TRIANGLE, 1};
   return CydBoardStatus{"ON TIME", CYD_MARK_DISC, 0};
 }
 static inline void cydBoardPut(char* row, const CydFlapGroup& g, const char* s, bool right) {
@@ -161,7 +173,9 @@ static inline void cydBoardText(const CydBoardRow& b, const CydFaceFeed& f, bool
   cydKitFitCells(f.name, b.g[CYD_FLAP_NAME].cells, s, sizeof(s));
   cydBoardPut(row, b.g[CYD_FLAP_NAME], s, false);
   if (w) cydBoardPut(row, b.g[CYD_FLAP_WIN], w->k, false);
-  cydKitNext(f, w, s, sizeof(s));
+  if (w && w->pct < 100) cydKitOut(f, s, sizeof(s));
+  else s[0] = 0;
+  if (!*s) cydKitNext(f, w, s, sizeof(s));
   if (*s == '$') {
     char m[24];
     cydKitMoneyCells(s, b.g[CYD_FLAP_NEXT].cells, m, sizeof(m));
@@ -354,7 +368,7 @@ static void cydBoardFeed(D& dev, const CydBoardRow& r, const CydFaceFeed& f, con
   const CydBoardStatus st = cydBoardStatus(f, ink.linkUp, r.g[CYD_FLAP_STATUS].cells);
   const uint16_t tone = st.tone == 3 ? ink.dim : cydFaceLevelInk(ink, st.tone, false);
   const uint16_t num = !w || muted ? ink.dim : w->lv ? cydFaceLevelInk(ink, w->lv, false) : text;
-  const uint16_t inks[CYD_FLAP_GROUPS] = {text, muted ? ink.dim : ink.accent, muted ? ink.dim : text, tone, num};
+  const uint16_t inks[CYD_FLAP_GROUPS] = {text, muted ? ink.dim : ink.accent, muted ? ink.dim : w && w->pct < 100 && f.em >= 0 && *cydFaceEta(f) ? tone : text, tone, num};
   for (int k = 0; k < CYD_FLAP_GROUPS; k++)
     cydFlapGroupDraw(dev, r.g[k], was, now, ms, k == CYD_FLAP_PCT ? CYD_DIGIT_DRUM : CYD_DRUM, inks[k], body, ink);
   if (w) cydKitText(dev, CYD_FONT_S, "%", r.signX, r.signY, num);
@@ -383,7 +397,7 @@ static void cydBoardFeed(D& dev, const CydBoardRow& r, const CydFaceFeed& f, con
     else snprintf(s, sizeof(s), "%d%%", cydKitPct(o.pct));
     put(o.k, muted ? ink.dim : ink.accent, s, o.idle || muted ? ink.dim : o.lv ? cydFaceLevelInk(ink, o.lv, false) : text);
   }
-  if (w && !*cydStateWord(f.state) && f.eta && *f.eta) put("", ink.dim, f.eta, ink.linkUp ? ink.warn : ink.dim);
+  if (w && *cydFaceEta(f)) put("", ink.dim, f.eta, cydFaceEtaInk(ink, f));
 }
 
 template <typename D>

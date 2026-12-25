@@ -55,9 +55,14 @@ void cydFaceSignalPlan(D& dev, const CydRect& box, const CydFaceFeed* feeds, int
     int row=0;
     auto detail = [&](const char* s,uint16_t fg){if (*s && row<g.rows) label(s,g.left,g.detailY+16*row++,2,fg);};
     if (f.state==CYD_STATE_TRACKED || f.state==CYD_STATE_STALE) detail(cydStateWord(f.state),ink.dim);
+    if (w && *cydFaceEta(f)) {
+      char out[24];
+      cydEtaFit(out,sizeof out,f.eta,width,[&](const char* t){return dev.textWidth(t,2);});
+      detail(out,cydFaceEtaInk(ink,f));
+    }
     if (w) {
       detail(*f.pd ? f.pd : w->disp,muted ? ink.dim : ink.text);
-      if (w->resetMin>=0 && strcmp(w->k,"BAL")) {cydDurShort(value,sizeof value,w->resetMin); detail(value,ink.dim);}
+      if (!*cydFaceEta(f) && w->resetMin>=0 && strcmp(w->k,"BAL")) {cydDurShort(value,sizeof value,w->resetMin); detail(value,ink.dim);}
     }
     for (int j=0;j<f.nW && row<g.rows;++j) if (j!=f.dial) {
       const auto& other=f.w[j];

@@ -750,9 +750,9 @@ static void emitGolden() {
     for (int i = 0; i < 6; i++) live[i] = &kLive[i];
     emitPage(kScreens[s], "live-6", live, 6);
     // Run-outs: a named window, today, a weekday, a date, and rows without one.
-    static const char* const kEtas[6] = {"W FULL ~SAT 11PM", "FULL ~8:52PM", "FULL ~SUN 4AM", "", "FULL ~JAN 12", ""};
+    static const char* const kEtas[6] = {"W OUT ~SAT 11PM", "OUT ~8:52PM", "OUT ~SUN 4AM", "", "OUT ~JAN 12", ""};
     emitPage(kScreens[s], "eta-6", live, 6, kEtas);
-    static const char* const kLongEtas[2] = {"5H FULL ~10:40PM", "5H FULL ~WED 12AM"};
+    static const char* const kLongEtas[2] = {"5H OUT ~10:40PM", "5H OUT ~WED 12AM"};
     emitPage(kScreens[s], "eta-2", live, 2, kLongEtas);
     const Fx* longPage[6] = {&kLong[0], &kShort[0], &kShort[1], &kShort[2], &kShort[3], &kShort[4]};
     emitPage(kScreens[s], "long-6", longPage, 6);

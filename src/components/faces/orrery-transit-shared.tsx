@@ -76,14 +76,13 @@ export function PercentPlate({ win, spec, muted, x, align, cy, digits, maxW, fon
   );
 }
 
-/** One line of small print; only the projection is inked in warn. */
+/** One line of small print; only the run-out is inked, in its badge's colour. */
 export function NoteLine({ notes, x, y, size, spec, offline, fontFamily, anchor }: { notes: readonly Note[]; x: number; y: number; size: number; spec: ThemeSpec; offline: boolean; fontFamily: string; anchor?: "end" }) {
   const quiet = groundInk(spec);
-  const warn = offline ? quiet : groundInk(spec, spec.warn);
   return (
     <text x={r2(x)} y={r2(y)} fontSize={r2(size)} fill={quiet} fontFamily={fontFamily} textAnchor={anchor} style={{ whiteSpace: "pre" }}>
       {notes.map((note, i) => (
-        <tspan key={i} fill={note.tone === "warn" ? warn : quiet}>
+        <tspan key={i} fill={note.tone === "quiet" || offline ? quiet : groundInk(spec, spec[note.tone])}>
           {i ? NOTE_JOIN : ""}
           {note.text}
         </tspan>

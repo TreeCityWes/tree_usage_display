@@ -75,6 +75,13 @@ export function cydFaceLevelInk(spec: ThemeSpec, lv: DeviceFeed["lv"], muted: bo
   return lv === "crit" ? spec.crit : lv === "warn" ? spec.warn : spec.glow;
 }
 
+/** cydFaceEta: the run-out to print in the reset's place; only a live reading has one. */
+export const cydFaceEta = (feed: DeviceFeed): string => (feed.w.length === 0 || feed.st === 1 || feed.g === 1 ? "" : (feed.eta ?? "").slice(0, 17));
+
+/** cydFaceEtaInk: crit within a day, else warn. */
+export const cydFaceEtaInk = (spec: ThemeSpec, feed: Pick<DeviceFeed, "ol">, offline: boolean): string =>
+  offline ? spec.dim : feed.ol === "crit" ? spec.crit : spec.warn;
+
 /** cydFaceTextInk: text, or dim while the link is lost. */
 export function cydFaceTextInk(spec: ThemeSpec, offline: boolean): string {
   return offline ? spec.dim : spec.text;

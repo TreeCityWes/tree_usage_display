@@ -1,7 +1,7 @@
 "use client";
 
 import { Icon, type IconName } from "@/components/ui";
-import { aroundWords, whenWords, type UpcomingReset } from "@/lib/insights";
+import { aroundWords, whenWords } from "@/lib/insights";
 import { cn } from "@/lib/utils";
 import { countdown, firstToRunOut, nextAnswer, type Answer, type Entry } from "./glance";
 import { PanelLink } from "./panel-link";
@@ -32,24 +32,23 @@ function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: Icon
         {answer.value && <p className={cn("t-num text-xl leading-tight sm:text-2xl whitespace-nowrap", TONE[answer.tone])}>{answer.value}</p>}
       </div>
       {/* On a phone the headline has just said this, and the card opens the feed with the rest. */}
-      <p className={cn("mt-1 text-sm text-pretty text-dim", answer.value && "max-sm:sr-only")}>{answer.text}</p>
+      <p className={cn("mt-1 text-sm text-pretty text-dim", (answer.value || answer.tone === "ok") && "max-sm:sr-only")}>{answer.text}</p>
     </section>
   );
 }
 
-function runOutAnswer(list: Entry[], resets: UpcomingReset[], now: number): Answer {
+function runOutAnswer(list: Entry[], now: number): Answer {
   const first = firstToRunOut(list);
   if (!first) {
     const counted = list.filter((e) => !e.feed.ghost);
     const known = counted.filter((e) => e.outlook.binding && e.outlook.binding.state !== "unknown");
     if (known.length === 0) return { feedId: null, title: "Cannot tell right now", tone: "none", text: "It takes a fresh reading to work this out." };
-    const [next] = resets;
     const none = known.length === counted.length ? "No limit is on course to run out early." : "No feed with a fresh reading is on course to run out early.";
     return {
       feedId: null,
       title: "Nothing in sight",
       tone: "ok",
-      text: next ? `${none} ${next.label} is the next to reset, in ${countdown(next.at - now)}.` : none,
+      text: none,
     };
   }
   const { entry, window: w, state } = first;
@@ -79,11 +78,11 @@ function runOutAnswer(list: Entry[], resets: UpcomingReset[], now: number): Answ
 }
 
 /** The two questions the headline leaves open. */
-export function Answers({ list, resets, now, onOpen, className }: { list: Entry[]; resets: UpcomingReset[]; now: number; onOpen: (href: string) => void; className?: string }) {
+export function Answers({ list, now, onOpen, className }: { list: Entry[]; now: number; onOpen: (href: string) => void; className?: string }) {
   return (
     <div className={cn("grid gap-2 sm:grid-cols-2 sm:gap-4", className)}>
       <AnswerCell label="Use next" icon="bolt" answer={nextAnswer(list, now)} onOpen={onOpen} />
-      <AnswerCell label="Runs out first" icon="stale" answer={runOutAnswer(list, resets, now)} onOpen={onOpen} />
+      <AnswerCell label="Runs out first" icon="stale" answer={runOutAnswer(list, now)} onOpen={onOpen} />
     </div>
   );
 }

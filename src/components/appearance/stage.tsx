@@ -15,7 +15,7 @@ import type { Readings } from "./use-readings";
 export type StageView = "landscape" | "portrait" | "cyd";
 
 /** Tallest the picture gets, so the gallery under it stays in reach. */
-const MAX_H: Record<StageView, number> = { landscape: 340, portrait: 420, cyd: 340 };
+const MAX_H: Record<StageView, number> = { landscape: 270, portrait: 400, cyd: 300 };
 
 /** Fits a true-size screen into the width there is. */
 function Fitted({ w, h, maxH, frame, label, children }: { w: number; h: number; maxH: number; frame: string; label: string; children: ReactNode }) {

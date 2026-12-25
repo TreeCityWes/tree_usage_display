@@ -7,6 +7,7 @@ import {
   clockWords,
   feedOutlook,
   runOutKind,
+  type FeedOutlook,
   type OutlookLevel,
   type OutlookState,
   type Suggestion,
@@ -16,6 +17,8 @@ import {
 import type { FeedSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DAY } from "./usage-stats";
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const LEVEL_STATUS: Record<OutlookLevel, StatusState> = { ok: "ok", warn: "warn", crit: "crit", unknown: "stale" };
 
@@ -30,7 +33,13 @@ export function FeedName({ color, children, className }: { color: string; childr
   );
 }
 
-export function UseNext({ list, feeds }: { list: Suggestion[]; feeds: FeedSnapshot[] }) {
+/** A plan with next to nothing left says when it is gone, in the same badge as everywhere else. */
+function LowPill({ feed, now }: { feed: FeedSnapshot | undefined; now: number }) {
+  const verdict = feed ? pill(feedOutlook(feed, now), now) : null;
+  return verdict?.state === "crit" || verdict?.state === "warn" ? <StatusPill state={verdict.state}>{verdict.word}</StatusPill> : <StatusPill state="warn">Nearly out</StatusPill>;
+}
+
+export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedSnapshot[]; now: number }) {
   const color = (id: string) => feeds.find((f) => f.id === id)?.color ?? "";
   const ready = list.some((s) => s.status === "ready");
   const roomy = list.some((s) => s.status === "ready" && !s.tight);
@@ -68,7 +77,7 @@ export function UseNext({ list, feeds }: { list: Suggestion[]; feeds: FeedSnapsh
                         {s.label}
                       </FeedName>
                       {s.expiring && <Badge tone="accent" icon="bolt">Expiring</Badge>}
-                      {s.status === "low" && <StatusPill state="warn">Nearly out</StatusPill>}
+                      {s.status === "low" && <LowPill feed={feeds.find((f) => f.id === s.feedId)} now={now} />}
                       {s.status === "out" && <StatusPill state="crit">Used up</StatusPill>}
                     </div>
                     <p className={cn("mt-0.5 text-pretty text-dim", top ? "text-base" : "text-sm")}>{s.reason}</p>
@@ -181,14 +190,22 @@ function outWord(at: number, now: number): string {
   return `Out in ${Math.floor((at - now) / DAY)} days`;
 }
 
-/** The state of a feed in one or two words, with its shape. Every page takes its verdict from here. */
-export function pill(binding: WindowOutlook | null, level: OutlookLevel, now: number): { state: StatusState; word: string } {
+/**
+ * The state of a feed in a few words, with its shape. Every page takes its verdict from here. The number beside it
+ * is the fullest limit's, so a run-out of another one is named: "5-hour out in 2 h", as on the screens.
+ */
+export function pill({ binding, level, windows }: Pick<FeedOutlook, "binding" | "level" | "windows">, now: number): { state: StatusState; word: string } {
   if (!binding) return { state: "off", word: "Waiting" };
   if (binding.state === "too-early" && level !== "ok") return { state: LEVEL_STATUS[level], word: "High early" };
   if (binding.state === "unknown" || binding.state === "too-early") return { state: "stale", word: STATE_WORD[binding.state] };
   if (runOutKind(binding) === "rough") return { state: LEVEL_STATUS[level], word: "May run out" };
   if (binding.state === "lasts" && level !== "ok") return { state: LEVEL_STATUS[level], word: "Tight" };
-  if (binding.state === "runs-out" && binding.runsOutAt !== null) return { state: LEVEL_STATUS[binding.level], word: outWord(binding.runsOutAt, now) };
+  if (binding.state === "runs-out" && binding.runsOutAt !== null) {
+    const word = outWord(binding.runsOutAt, now);
+    const fullest = Math.max(...windows.map((w) => Math.round(w.pct ?? 0)));
+    const named = Math.round(binding.pct ?? 0) < fullest;
+    return { state: LEVEL_STATUS[binding.level], word: named ? `${capital(binding.name.replace(/ limit$/, ""))} ${word.toLowerCase().replace(/(mon|tues|wednes|thurs|fri|satur|sun)day/, capital)}` : word };
+  }
   return { state: LEVEL_STATUS[level], word: STATE_WORD[binding.state] };
 }
 
@@ -200,8 +217,6 @@ function paceText(w: WindowOutlook): string {
   if (w.elapsed === null) return used;
   return `${used}, ${Math.round(w.elapsed * 100)}% of the time gone`;
 }
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number }) {
   const rank: Record<OutlookLevel, number> = { crit: 0, warn: 1, ok: 2, unknown: 3 };
@@ -215,7 +230,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
       />
       <ul className="grid gap-x-10 lg:grid-cols-2">
         {rows.map(({ feed, outlook }) => {
-          const { state, word } = pill(outlook.binding, outlook.level, now);
+          const { state, word } = pill(outlook, now);
           return (
             <li key={feed.id} className="border-t border-line py-4">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">

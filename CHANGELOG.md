@@ -25,7 +25,8 @@ A store from before this version shows the same feeds, order, face and palette o
 ### Changed
 
 - Sign-in, dashboard and settings are redrawn, follow the palette of the displays, and work with a keyboard and on a phone.
-- **One forecast everywhere**: the displays, the overlays and the dashboard name the same limit and the same time. The forecast now also uses the pace since the limit last reset, so `FULL ~THU` can appear where a screen used to be silent, and it counts as an alert there. When the time belongs to another limit than the large number's, it says which: `M FULL ~THU 12AM`.
+- **One forecast everywhere**: the displays, the overlays and the dashboard name the same limit and the same time. The forecast now also uses the pace since the limit last reset, so `OUT ~THU` can appear where a screen used to be silent, and it counts as an alert there. When the time belongs to another limit than the large number's, it says which: `M OUT ~THU 12AM`. The run-out stands where the reset would be, on every face. Red means soon, amber means later, and `1 TIGHT` at the foot of a screen counts feeds that will only just last.
+- Flood on the CYD is redrawn: the number stands in the tank, and changes colour where the level crosses it.
 - Alerts found at the same time are sent as one message, in new words. Generic webhooks still get `text`.
 - A failing provider is asked less and less often, up to every 30 minutes, and at once after a new key or sign-in.
 - **Firmware 0.8.0**: taps to open a feed and go back, the reason when the connection is lost, a 12-hour clock, limits on slow requests, and a watchdog. Firmware 0.6.0 and 0.7.0 keep working with this server.
@@ -34,6 +35,6 @@ A store from before this version shows the same feeds, order, face and palette o
 
 - The CYD painted every palette sent by the server in slightly wrong colours. This needs the new firmware.
 - A critical alert held back by the hourly limit was lost. It is now sent when the hour is over, if the feed is still critical.
-- `FULL ~5:00PM` could mean another day. A later day is now named, as in `FULL ~TUE 5PM`.
+- `OUT ~5:00PM` could mean another day. A later day is now named, as in `OUT ~TUE 5PM`.
 - The Docker image answered every API request with an error, because one of Next.js's files was missing from it.
 - Built firmware in `public/firmware/` could be downloaded by anyone on the network. It can contain a Wi-Fi password.

@@ -19,7 +19,7 @@ import { orreryLayout, orrerySingle, ringAt, type OrreryDial, type OrreryKey } f
 import { DEFAULT_CA, DEFAULT_WA, endWords, etaWords, feedNotes, fitLine, inkOver, packNotes, paceWords, sharedSize, shrinkTo, textW, windowClock, windowNoun, type Note } from "@/lib/faces/reading";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { dialWindow, feedState, isIdle } from "@/lib/tile-layout";
+import { dialWindow, etaTone, feedState, isIdle } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const SERIF = '"Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, "Times New Roman", serif';
@@ -318,7 +318,7 @@ export function OrrerySingleView({ feed, index, spec, width, height, offline, am
   const nameRoom = head.w - 2 * mark - 10 - backW;
   const nameSize = shrinkTo(feed.n, nameRoom, L.nameSize, 15, 1.04);
   const nameY = head.y + L.nameSize * 0.92;
-  const headNotes: Note[] = state ? feedNotes(feed, false).slice(0, 1) : [...(feed.eta ? [{ text: etaWords(feed.eta), tone: "warn" } as Note] : []), { text: `Warns at ${wa}%, critical at ${ca}%`, tone: "quiet" }];
+  const headNotes: Note[] = state ? feedNotes(feed, false).slice(0, 1) : [...(feed.eta ? [{ text: etaWords(feed.eta), tone: etaTone(feed) } as Note] : []), { text: `Warns at ${wa}%, critical at ${ca}%`, tone: "quiet" }];
   const headLine = packNotes(headNotes, head.w, 13, 1);
   const body = (
     <svg width={width} height={height} viewBox={`0 0 ${r2(width)} ${r2(height)}`} aria-hidden="true" style={{ display: "block", fontFamily: SERIF }}>

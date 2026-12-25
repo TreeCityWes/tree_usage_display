@@ -82,6 +82,7 @@ export function HistorySection({ history, days, range, onRangeChange, loading, e
   );
   const lines = useMemo(() => picked.map(({ window }) => historyLine(window)), [picked]);
   const facts = useMemo(() => picked.map(({ window }) => (window.code === "BAL" ? null : cycleFacts(window))), [picked]);
+  const counted = facts.some(Boolean);
   const week = useMemo(() => typicalWeek(picked.map(({ window }) => weekPattern(window))), [picked]);
 
   const firstAt = Math.min(...picked.map(({ window }) => window.points[0][0]));
@@ -191,7 +192,7 @@ export function HistorySection({ history, days, range, onRangeChange, loading, e
             <ChartKey forecast={rows.some((r) => r.forecast.length > 0)} resets={rows.some((r) => r.line.resets.length > 0)} />
           </Card>
 
-          <div className={cn("grid items-start gap-5", picked.length <= 2 && "lg:grid-cols-[3fr_2fr]")}>
+          <div className={cn("grid items-start gap-5", counted && picked.length <= 2 && "lg:grid-cols-[3fr_2fr]")}>
             <Card>
               <CardHeader
                 level={3}
@@ -221,38 +222,40 @@ export function HistorySection({ history, days, range, onRangeChange, loading, e
               )}
             </Card>
 
-            <Card>
-              <CardHeader level={3} title="How much you get out of it" description="From limits that started and reset within this range." />
-              <ul className={cn("grid gap-x-10", picked.length > 2 && "sm:grid-cols-2 lg:grid-cols-3")}>
-                {picked.map(({ feed, window }, i) => {
-                  const f = facts[i];
-                  const live = feeds.find((s) => s.id === feed.id)?.windows[window.key];
-                  const next = live && live.code === window.code && !live.idle && !live.noReset && live.resetAt > now ? live.resetAt : null;
-                  return (
-                    <li key={feed.id} className={cn("border-t border-line py-4", picked.length <= 2 && "first:border-t-0 first:pt-0 last:pb-0")}>
-                      <p className="flex items-baseline gap-2 text-sm">
-                        <FeedName color={feed.color} className="text-base font-medium">{feed.label}</FeedName>
-                        <span className="shrink-0 text-dim">{limitName(window.code)}</span>
-                      </p>
-                      {f ? (
-                        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
-                          <Fact name="Average peak" value={`${Math.round(f.averagePeak)}%`} />
-                          <Fact name="Left unused at the reset" value={`${Math.round(f.unused)}%`} />
-                          <Fact name="Hit the limit" value={f.hitLimit === 0 ? "Never" : `${f.hitLimit} of ${f.cycles}`} />
-                          <Fact name="Resets counted" value={String(f.cycles)} />
-                        </dl>
-                      ) : (
-                        <p className="mt-1.5 text-sm text-pretty text-dim">
-                          {window.code === "BAL"
-                            ? "A balance does not reset, so there is nothing to compare."
-                            : `No ${limitName(window.code).replace(/ limit$/, "")} period was recorded from start to end in this range. ${next === null || days < 30 ? "Try a longer range." : `The current one ends ${whenWords(next, now)}.`}`}
+            {counted && (
+              <Card>
+                <CardHeader level={3} title="How much you get out of it" description="From limits that started and reset within this range." />
+                <ul className={cn("grid gap-x-10", picked.length > 2 && "sm:grid-cols-2 lg:grid-cols-3")}>
+                  {picked.map(({ feed, window }, i) => {
+                    const f = facts[i];
+                    const live = feeds.find((s) => s.id === feed.id)?.windows[window.key];
+                    const next = live && live.code === window.code && !live.idle && !live.noReset && live.resetAt > now ? live.resetAt : null;
+                    return (
+                      <li key={feed.id} className={cn("border-t border-line py-4", picked.length <= 2 && "first:border-t-0 first:pt-0 last:pb-0")}>
+                        <p className="flex items-baseline gap-2 text-sm">
+                          <FeedName color={feed.color} className="text-base font-medium">{feed.label}</FeedName>
+                          <span className="shrink-0 text-dim">{limitName(window.code)}</span>
                         </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </Card>
+                        {f ? (
+                          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
+                            <Fact name="Average peak" value={`${Math.round(f.averagePeak)}%`} />
+                            <Fact name="Left unused at the reset" value={`${Math.round(f.unused)}%`} />
+                            <Fact name="Hit the limit" value={f.hitLimit === 0 ? "Never" : `${f.hitLimit} of ${f.cycles}`} />
+                            <Fact name="Resets counted" value={String(f.cycles)} />
+                          </dl>
+                        ) : (
+                          <p className="mt-1.5 text-sm text-pretty text-dim">
+                            {window.code === "BAL"
+                              ? "A balance does not reset, so there is nothing to compare."
+                              : `No ${limitName(window.code).replace(/ limit$/, "")} period was recorded from start to end in this range. ${next === null || days < 30 ? "Try a longer range." : `The current one ends ${whenWords(next, now)}.`}`}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Card>
+            )}
           </div>
 
           <ReadingsTable rows={rows} days={days} />

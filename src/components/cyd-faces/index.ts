@@ -1,8 +1,7 @@
 import type { ComponentType } from "react";
-import { CanopyCydFace, DeparturesCydFace, NumeralsCydFace } from "@/components/cyd-faces/scene";
+import { CanopyCydFace, DeparturesCydFace, FloodCydFace, NumeralsCydFace } from "@/components/cyd-faces/scene";
 import { DrawerMetersCydFace } from "@/components/cyd-faces/drawer-meters";
 import { FilamentBayCydFace } from "@/components/cyd-faces/filament-bay";
-import { FloodCydFace } from "@/components/cyd-faces/flood";
 import { SignalPlanCydFace } from "@/components/cyd-faces/signal-plan";
 import type { CydFacePreviewProps } from "@/lib/cyd-face";
 

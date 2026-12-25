@@ -169,7 +169,7 @@ export function Dashboard() {
       </Headline>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-x-6">
-        {!blind && <Answers list={list} resets={resets} now={now} onOpen={panel.open} className="self-start" />}
+        {!blind && <Answers list={list} now={now} onOpen={panel.open} className="self-start" />}
         {(beside || broken.length > 0) && (
           <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
             {!demo && <HealthNotice collectors={snapshot.collectors} now={now} onCheck={checks.checkOne} checking={checking} moreHref={HEALTH_HREF} />}

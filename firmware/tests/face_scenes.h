@@ -12,7 +12,8 @@
 
 struct SceneFeed {
   std::string name, pd, eta;
-  int state, wa, ca, nW;
+  int state, wa, ca, nW, ol;
+  long em;
   std::string k[3], disp[3];
   int pct[3], lv[3], idle[3];
   long reset[3];
@@ -46,7 +47,8 @@ static inline Scenes loadScenes() {
       assert(p.size() == 8);
       SceneFeed f{};
       f.name = p[1], f.state = atoi(p[2].c_str()), f.wa = atoi(p[3].c_str()), f.ca = atoi(p[4].c_str());
-      f.pd = p[5], f.eta = p[6];
+      const std::vector<std::string> run = sceneSplit(p[6], ',');
+      f.pd = p[5], f.eta = run[0], f.ol = run.size() > 1 ? atoi(run[1].c_str()) : 0, f.em = run.size() > 2 ? atol(run[2].c_str()) : -1;
       if (!p[7].empty())
         for (const std::string& w : sceneSplit(p[7], ' ')) {
           const std::vector<std::string> v = sceneSplit(w, ',');
@@ -79,7 +81,7 @@ static inline int sceneFeeds(const Scenes& s, const Scene& sc, CydFaceFeed* out)
   for (const std::string& id : sc.ids) {
     const SceneFeed& f = s.feeds.at(id);
     CydFaceFeed& x = out[n++];
-    x = CydFaceFeed{f.name.c_str(), (uint8_t)f.state, (uint8_t)f.nW, (int16_t)f.wa, (int16_t)f.ca, f.pd.c_str(), f.eta.c_str(), -1, {}, false, "", -1};
+    x = CydFaceFeed{f.name.c_str(), (uint8_t)f.state, (uint8_t)f.nW, (int16_t)f.wa, (int16_t)f.ca, f.pd.c_str(), f.eta.c_str(), -1, {}, false, "", -1, (uint8_t)f.ol, f.em};
     for (int k = 0; k < 3; k++) {
       const bool has = k < f.nW;
       x.w[k] = CydFaceWin{has ? f.k[k].c_str() : "", has ? f.pct[k] : 0, (uint8_t)(has ? f.lv[k] : 0), has ? f.reset[k] : -1,

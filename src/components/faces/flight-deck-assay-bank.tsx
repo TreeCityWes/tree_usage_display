@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import type { FaceProps } from "./types";
-import { dialWindow, feedState, fitText, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
+import { dialWindow, etaTone, feedState, fitText, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
 import { resetDuration } from "@/lib/display";
 import { readableOn } from "@/lib/contrast";
 import { bankShape } from "@/lib/faces/bank-shape";
@@ -66,7 +66,7 @@ export function InstrumentBank({ feeds, width, height, spec, offline, motion, Ga
         <span style={{ fontSize: 11, width: "100%", color: dim, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
           {[offline && "offline", state, selected ? feed.eta : feed.pd || feed.w.map(w => w.k + " " + (isIdle(w) ? "idle" : pctText(w.p))).join("  ")].filter(Boolean).join(" · ")}
         </span>
-        {!selected && !muted && feed.eta && <span style={{ fontSize: 11, fontWeight: 700, width: "100%", color: readableOn(spec.warn, spec.panel, spec.text), overflow: "hidden", whiteSpace: "nowrap" }}>{fitText(feed.eta, (width / cols - 20) * 1.1, 11)}</span>}
+        {!selected && !muted && feed.eta && <span style={{ fontSize: 11, fontWeight: 700, width: "100%", color: readableOn(spec[etaTone(feed)], spec.panel, spec.text), overflow: "hidden", whiteSpace: "nowrap" }}>{fitText(feed.eta, (width / cols - 20) * 1.1, 11)}</span>}
       </button>;
     })}
   </div>;

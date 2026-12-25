@@ -83,7 +83,7 @@ function feed(id: string, overrides: Partial<DeviceFeed> = {}): DeviceFeed {
     wa: 50,
     ca: 100,
     pd: "$12.40",
-    eta: "FULL ~12:40PM",
+    eta: "OUT ~12:40PM",
     w: [
       { k: "5H", u: 999, l: 100, p: 1200, lv: "crit", r: 50, d: "$12.40" },
       { k: "W", u: 41, l: 100, p: 41, lv: "ok", r: 6000 },

@@ -178,21 +178,21 @@ const ETA_WEEKDAY_MS = 6 * 24 * 60 * 60_000;
 
 /**
  * When a window fills, in local server time, 14 chars at most (the payload allows 16):
- * "FULL ~3:40PM" today or within 12 hours, "FULL ~TUE 5PM" within six days (to the
- * nearest hour), then "FULL ~JAN 12".
+ * "OUT ~3:40PM" today or within 12 hours, "OUT ~TUE 5PM" within six days (to the
+ * nearest hour), then "OUT ~JAN 12".
  */
 export function formatEta(at: number, now = at): string {
   const d = new Date(at);
   const clock = (hours: number, minutes: string) =>
     `${hours % 12 === 0 ? 12 : hours % 12}${minutes}${hours < 12 ? "AM" : "PM"}`;
   if (at - now < ETA_TIME_ONLY_MS || d.toDateString() === new Date(now).toDateString()) {
-    return `FULL ~${clock(d.getHours(), `:${d.getMinutes().toString().padStart(2, "0")}`)}`;
+    return `OUT ~${clock(d.getHours(), `:${d.getMinutes().toString().padStart(2, "0")}`)}`;
   }
   // To the nearest hour, but never into the next day: 11:40PM on Monday is MON 11PM, as the dashboard says "late Monday".
   const r = new Date(at + 30 * 60_000);
   const hour = r.getDay() === d.getDay() ? r.getHours() : d.getHours();
-  if (at - now < ETA_WEEKDAY_MS) return `FULL ~${ETA_DAYS[d.getDay()]} ${clock(hour, "")}`;
-  return `FULL ~${ETA_MONTHS[d.getMonth()]} ${d.getDate()}`;
+  if (at - now < ETA_WEEKDAY_MS) return `OUT ~${ETA_DAYS[d.getDay()]} ${clock(hour, "")}`;
+  return `OUT ~${ETA_MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
 /** Records when each window is projected to fill at the rate of its last readings (`fullAt`). */
@@ -206,7 +206,7 @@ function markFullAt(windows: Record<WindowKey, WindowSnapshot>, state: FeedState
 
 /**
  * The run-out as the screens print it. They lead with the fullest window, so a
- * time that belongs to another one carries that window's code: "M FULL ~THU 12AM".
+ * time that belongs to another one carries that window's code: "M OUT ~THU 12AM".
  * 17 chars at most, which is what the firmware holds.
  */
 function etaText(windows: Record<WindowKey, WindowSnapshot>, { at, code }: { at: number; code: string }, now: number): string {
@@ -338,8 +338,12 @@ export function feedSnapshot(
     ...(feed.source ? { source: feed.source } : {}),
     ...thresholds,
   };
-  const projection = feedForecast(snapshot, now);
-  return projection ? { ...snapshot, projection, eta: etaText(windows, projection, now) } : snapshot;
+  const { runOut, level: outlook } = feedForecast(snapshot, now);
+  return {
+    ...snapshot,
+    ...(outlook ? { outlook } : {}),
+    ...(runOut ? { projection: runOut, eta: etaText(windows, runOut, now) } : {}),
+  };
 }
 
 export function formatClock(now: number) {
@@ -654,7 +658,8 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
       ...(f.stale && config?.source && source.collectors?.health?.[config.source]?.code === "login-expired"
         ? { login: 1 as const } : {}),
       ...(runway?.feed === f ? { rw: { k: runway.code, m: Math.ceil((runway.at - now) / 60_000) } } : {}),
-      ...(f.eta ? { eta: f.eta } : {}),
+      ...(f.eta && f.projection ? { eta: f.eta, em: Math.max(0, Math.floor((f.projection.at - now) / 60_000)) } : {}),
+      ...(f.outlook ? { ol: f.outlook } : {}),
       w: metered.map((key) => {
         const w = f.windows[key];
         return {

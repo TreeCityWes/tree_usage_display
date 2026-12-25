@@ -55,7 +55,7 @@ export function ReadAFeed() {
   const { feed, device } = exampleReading([{ code, used, gone }], now);
   const outlook = feedOutlook(feed, now);
   const verdict = outlook.binding;
-  const badge = pill(verdict, outlook.level, now);
+  const badge = pill(outlook, now);
 
   return (
     <Section
@@ -124,7 +124,7 @@ export function ReadAFeed() {
 
       <ol className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
         <Legend n={1} title="Name and colour">Each feed keeps its own colour on every display.</Legend>
-        <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as FULL.</Legend>
+        <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as OUT.</Legend>
         <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, and you can change both marks for each feed.</Legend>
         <Legend n={4} title="Bar">The two small ticks under it are those two marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
         <Legend n={5} title="Reset">When the limit starts over at zero.</Legend>

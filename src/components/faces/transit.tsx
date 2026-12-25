@@ -20,7 +20,7 @@ import { between, DEFAULT_CA, DEFAULT_WA, endWords, etaWords, feedNotes, fitLine
 import { routeAt, trainHalf, transitLayout, transitSingle, type Marks, type Route, type TransitLayout } from "@/lib/faces/transit-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { dialWindow, feedState, isIdle, type Box } from "@/lib/tile-layout";
+import { dialWindow, etaTone, feedState, isIdle, type Box } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const PULSE = "transit-pulse";
@@ -298,7 +298,7 @@ export function TransitSingleView({ feed, index, spec, width, height, offline, a
   const nameRoom = head.w - nameX - backW;
   const nameSize = shrinkTo(feed.n, nameRoom, L.nameSize, 15, 1.08);
   const nameY = head.y + L.nameSize * 0.9;
-  const headNotes: Note[] = state ? feedNotes(feed, false).slice(0, 1) : [...(feed.eta ? [{ text: etaWords(feed.eta), tone: "warn" } as Note] : []), { text: `Warns at ${marks.wa}%, critical at ${marks.ca}%`, tone: "quiet" }];
+  const headNotes: Note[] = state ? feedNotes(feed, false).slice(0, 1) : [...(feed.eta ? [{ text: etaWords(feed.eta), tone: etaTone(feed) } as Note] : []), { text: `Warns at ${marks.wa}%, critical at ${marks.ca}%`, tone: "quiet" }];
   const headLine = packNotes(headNotes, head.w - nameX, 13, 1);
   const body = (
     <svg width={width} height={height} viewBox={`0 0 ${r2(width)} ${r2(height)}`} aria-hidden="true" style={{ display: "block", fontFamily: SANS }}>

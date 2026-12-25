@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CYD_FACE_PREVIEWS } from "@/components/cyd-faces";
-import { cydFaceLevelInk, cydFaceTextInk, panelSize } from "@/lib/cyd-face";
+import { cydFaceEtaInk, cydFaceLevelInk, cydFaceTextInk, panelSize } from "@/lib/cyd-face";
 import {
   contentBottom,
   DETAIL_BLOCK,
@@ -132,7 +132,7 @@ function RosterRowMarks({ geom, page, spec, scrW, offline }: { geom: RosterRowGe
     <g>
       {geom.sepY >= 0 && <rect x={CYD_EDGE} y={geom.sepY} width={scrW - 2 * CYD_EDGE} height={1} fill={spec.panel} />}
       <TftText x={page.nameX} y={geom.nameY} font={page.font} ink={cydFaceTextInk(spec, offline)} text={geom.name} />
-      <TftText x={geom.statusX} y={geom.statusY} ink={geom.statusKind === "eta" && !muted ? spec.warn : spec.dim} text={geom.status} />
+      <TftText x={geom.statusX} y={geom.statusY} ink={geom.statusKind === "eta" && !muted ? cydFaceEtaInk(spec, geom.feed, offline) : spec.dim} text={geom.status} />
       {geom.slots.map((slot, j) => {
         const ink = cydFaceLevelInk(spec, slot.win?.lv ?? "ok", muted || slot.idle || slot.waiting);
         const y = geom.top + slot.textDy;
@@ -273,7 +273,7 @@ function DetailPage({ device, spec, landscape, offline }: { device: DeviceFeed; 
       ) : (
         <TftText x={g.cx} y={g.wordCy - 8} ink={code} text={v.word} align="center" />
       )}
-      <TftText x={g.cx} y={g.statusCy - 8} ink={v.statusTone === "warn" && !offline ? spec.warn : spec.dim} text={v.status} align="center" />
+      <TftText x={g.cx} y={g.statusCy - 8} ink={v.statusTone === "eta" ? cydFaceEtaInk(spec, device, offline) : spec.dim} text={v.status} align="center" />
       {landscape ? (
         <TftText x={DETAIL_BLOCK.x} y={DETAIL_BLOCK.top} ink={spec.dim} text={v.usedLimit} />
       ) : (

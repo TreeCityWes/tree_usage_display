@@ -244,7 +244,7 @@ export function windowWord(code: string, maxW: number, px: number = TEXT.word): 
 export function fitText(text: string, maxW: number, px: number, tracking = TRACKING): string {
   if (textWidth(text, px, tracking) <= maxW) return text;
   // A forecast that names its limit keeps its time and drops a word: `M ~THU 12AM`.
-  const forecast = text.replace(/^(\w+) FULL ~/, "$1 ~");
+  const forecast = text.replace(/^(\w+) OUT ~/, "$1 ~");
   if (forecast !== text) return fitText(forecast, maxW, px, tracking);
   for (let n = text.length - 1; n > 0; n -= 1) {
     const cut = `${text.slice(0, n).trimEnd()}…`;
@@ -259,7 +259,19 @@ export function pctText(p: number): string {
   return v > 999 ? "999+" : `${v}%`;
 }
 
-export type StatusItem = { text: string; tone: "dim" | "warn" };
+export type StatusItem = { text: string; tone: "dim" | "warn" | "crit" };
+
+/** The colour of a feed's run-out time, the same as the dashboard's badge. */
+export const etaTone = (feed: DeviceFeed): "warn" | "crit" => (feed.ol === "crit" ? "crit" : "warn");
+
+/** A limit that lasts, but only just: no alert, and still worth an amber lamp. */
+export const isTight = (feed: DeviceFeed): boolean => feed.g !== 1 && feedState(feed) === null && feed.lv === "ok" && !feed.eta && feed.ol === "warn";
+
+/** What a lamp shows: the worse of how full the feed is and how it is going. A run-out lights it however low the needle still is. */
+export function lampLevel(feed: DeviceFeed): AlertLevel {
+  if (feed.lv === "crit" || feed.ol === "crit") return "crit";
+  return feed.lv === "warn" || feed.ol === "warn" || feed.eta ? "warn" : "ok";
+}
 
 /**
  * The status slot under the window word (spec §1): one item, in priority order:
@@ -269,7 +281,7 @@ export type StatusItem = { text: string; tone: "dim" | "warn" };
 export function statusItem(feed: DeviceFeed): StatusItem | null {
   const state = feedState(feed);
   if (state) return { text: stateText(feed), tone: "dim" };
-  if (feed.eta) return { text: feed.eta, tone: "warn" };
+  if (feed.eta) return { text: feed.eta, tone: etaTone(feed) };
   const dial = dialWindow(feed);
   if (dial && dial.k !== "BAL" && hasReset(dial)) return { text: `RESET ${resetDuration(dial.r)}`, tone: "dim" };
   if (feed.pd) return { text: `${feed.pd} ${dial?.k === "BAL" ? "LEFT" : "SPENT"}`, tone: "dim" };

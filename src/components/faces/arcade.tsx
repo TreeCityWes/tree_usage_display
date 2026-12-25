@@ -19,9 +19,9 @@ import {
   nextReset,
 } from "@/lib/faces/arcade-layout";
 import { fitLetters, LETTER_H, letterPath, letterWidth, scorePath, scoreWidth, SCORE_H, sprite, SPRITE_H, SPRITE_KEYS, SPRITE_W, spriteFor } from "@/lib/faces/arcade-pixels";
-import { headlineWindow, isMuted, otherWindows, severity, windowName } from "@/lib/faces/plain-words";
+import { etaBare, headlineWindow, isMuted, otherWindows, severity, windowName } from "@/lib/faces/plain-words";
 import type { ThemeSpec } from "@/lib/theme";
-import { hasReset, isIdle, pctText, tileDescription, type Box } from "@/lib/tile-layout";
+import { etaTone, hasReset, isIdle, pctText, tileDescription, type Box } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 /** One beat of the cabinet's clock. Two repaints a second instead of a running animation. */
@@ -173,7 +173,11 @@ function Card({ box, extra, feed, ink, unit, offline, snap, onOpen }: CardProps)
   const g = arcadeCard(box.w, box.h, extra);
   const paint = r.muted ? "dim" : r.tone;
   const strong = r.muted ? ink.dim : ink.text;
-  const clock = r.muted ? "" : clockText(win);
+  // The run-out takes the status line, else a line of its own under the player, else the reset's place.
+  const early = !r.muted && feed.eta ? etaBare(feed.eta).map((t) => t.toUpperCase()) : null;
+  const said = letterWidth(r.words[0]) <= g.status.w;
+  const note = early && !said && g.note ? ([r.words[0], ...early].find((t) => letterWidth(t) <= g.note!.w) ?? "") : "";
+  const clock = r.muted || (early && (said || note)) ? "" : early ? (early.find((t) => letterWidth(feed.n) + 5 + letterWidth(t) <= g.name.w) ?? early.at(-1)!) : clockText(win);
   const clockW = clock ? letterWidth(clock) + 5 : 0;
   const name = fitLetters(feed.n, g.name.w - clockW);
   const full = r.left === null ? "--" : `${r.left}%`;
@@ -193,7 +197,7 @@ function Card({ box, extra, feed, ink, unit, offline, snap, onOpen }: CardProps)
           {name}
         </Letters>
         {clock && (
-          <LettersEnd x={g.name.x + g.name.w} y={g.name.y} fill={ink.dim}>
+          <LettersEnd x={g.name.x + g.name.w} y={g.name.y} fill={early ? ink[etaTone(feed)] : ink.dim}>
             {clock}
           </LettersEnd>
         )}
@@ -207,6 +211,11 @@ function Card({ box, extra, feed, ink, unit, offline, snap, onOpen }: CardProps)
         <Letters x={g.status.x} y={g.status.y} fill={ink[r.tone]} className={r.tone === "crit" ? "arcade-blink" : undefined}>
           {firstFitting(r.words, g.status.w)}
         </Letters>
+        {note && g.note && (
+          <Letters x={g.note.x} y={g.note.y} fill={ink[etaTone(feed)]}>
+            {note}
+          </Letters>
+        )}
         <Energy box={g.bar} left={r.left} fill={ink.fill[paint]} frame={strong} unlit={ink.unlit} snap={snap} />
         {g.extras.map((slot, i) => (others[i] ? <Extra key={`${others[i].k}-${i}`} box={others.length === 1 ? { ...slot, w: g.bar.w } : slot} w={others[i]} ink={ink} muted={r.muted} snap={snap} /> : null))}
       </Screen>
@@ -301,7 +310,6 @@ export function ArcadeSingleView({ feed, spec, width, height, dpr, offline, snap
   const lines = [
     { text: fitLetters(feed.n, p.w - 8), fill: r.muted ? ink.dim : ink.text, blink: false },
     { text: firstFitting(r.words, p.w - 8), fill: ink[r.tone], blink: r.tone === "crit" },
-    { text: !r.muted && feed.eta ? fitLetters(feed.eta.replace(/~(?=\d)/, "AT ").replace("~", ""), p.w - 8) : "", fill: ink.dim, blink: false },
   ].filter((l) => l.text);
   const linesH = lines.length * (LETTER_H + 4) - 4;
   // The name doubles where the card has the room.

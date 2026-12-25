@@ -133,7 +133,14 @@ describe("LcdScreen", () => {
   it("draws every face at both orientations, live and with the link lost", () => {
     for (const fc of [undefined, "signal-plan", "drawer-meters", "filament-bay", "flood"])
       for (const o of [0, 1] as const)
-        for (const status of ["live", "error"] as const) expect(draw(payload(three, { fc, o }), { status })).toContain(">CLAUDE<");
+        for (const status of ["live", "error"] as const) expect(draw(payload(three, { fc, o }), { status })).toContain(fc === "flood" ? "Flood face, 3 plans" : ">CLAUDE<");
+  });
+
+  it("says how many plans only just last, after a lost link and the alerts", () => {
+    const tight = three.map((f, i) => (i === 0 ? { ...f, lv: "ok" as const, ol: "warn" as const } : f));
+    expect(footerView(payload(tight, { a: 0 }), false, "")).toMatchObject({ text: "1 TIGHT", ink: "warn" });
+    expect(footerView(payload(tight, { a: 1 }), false, "")).toMatchObject({ text: "1 ALERT" });
+    expect(footerView(payload(tight, { a: 0 }), true, "14:05")).toMatchObject({ text: "LINK LOST 14:05" });
   });
 
   it("goes dark in quiet hours until it is woken", () => {

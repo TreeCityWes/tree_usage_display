@@ -30,6 +30,7 @@ import {
   windowWord,
   WINDOW_WORDS,
   stateText,
+  etaTone,
 } from "@/lib/tile-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
@@ -422,7 +423,7 @@ const HaloCell = memo(function HaloCell({ plan, feed, spec, offline, ambient, mo
               </span>
             ))}
             {status && (
-              <span style={{ display: "block", marginTop: 4, fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone === "warn" ? spec.warn : dim }}>
+              <span style={{ display: "block", marginTop: 4, fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone !== "dim" ? spec[status.tone] : dim }}>
                 {status.text}
               </span>
             )}
@@ -435,7 +436,7 @@ const HaloCell = memo(function HaloCell({ plan, feed, spec, offline, ambient, mo
             <WindowLine key={`${w.k}-${i}`} w={w} ink={inks[i + 1] ?? dim} dim={dim} size={plan.labelSize} />
           ))}
           {status && windows.length <= 2 && (
-            <span style={{ display: "block", fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone === "warn" ? spec.warn : dim, whiteSpace: "nowrap", overflow: "hidden" }}>
+            <span style={{ display: "block", fontFamily: MONO, fontSize: plan.labelSize, color: !muted && status.tone !== "dim" ? spec[status.tone] : dim, whiteSpace: "nowrap", overflow: "hidden" }}>
               {status.text}
             </span>
           )}
@@ -451,7 +452,7 @@ const HaloCell = memo(function HaloCell({ plan, feed, spec, offline, ambient, mo
             textAlign: "center",
             fontFamily: MONO,
             fontSize: plan.labelSize,
-            color: !muted && status.tone === "warn" ? spec.warn : dim,
+            color: !muted && status.tone !== "dim" ? spec[status.tone] : dim,
             whiteSpace: "nowrap",
             overflow: "hidden",
           }}
@@ -615,7 +616,7 @@ export function HaloSingleView({
           {feed.pd && !drawn.some((w) => w.d === feed.pd) && <span style={{ color: dim }}> {feed.pd}</span>}
         </span>
         {feed.eta && (
-          <span style={{ position: "absolute", right: 12, top: 34, fontFamily: MONO, fontSize: 11, color: muted ? dim : spec.warn }}>{feed.eta}</span>
+          <span style={{ position: "absolute", right: 12, top: 34, fontFamily: MONO, fontSize: 11, color: muted ? dim : spec[etaTone(feed)] }}>{feed.eta}</span>
         )}
       </span>
       {(drawn.length ? drawn : [undefined]).slice(0, plan.rows.length).map((w, i) => {

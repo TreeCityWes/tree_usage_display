@@ -60,7 +60,7 @@ function heat(spec: ThemeSpec, w: DeviceWindow, wa: number): { base: string; mix
   return t > 0 ? { base: spec.glow, mix: `color-mix(in srgb, ${spec.warn} ${t}%, ${spec.glow})` } : { base: spec.glow };
 }
 
-type Inks = { text: string; quiet: string; fill: (w: DeviceWindow) => { base: string; mix?: string }; pace: string; label: string; warn: string };
+type Inks = { text: string; quiet: string; fill: (w: DeviceWindow) => { base: string; mix?: string }; pace: string; label: string; warn: string; crit: string };
 
 function inksFor(spec: ThemeSpec, muted: boolean, offline: boolean, wa: number): Inks {
   const quiet = groundInk(spec);
@@ -71,6 +71,7 @@ function inksFor(spec: ThemeSpec, muted: boolean, offline: boolean, wa: number):
     pace: muted ? spec.dim : spec.accent,
     label: muted ? quiet : groundInk(spec, spec.accent),
     warn: offline ? quiet : groundInk(spec, spec.warn),
+    crit: offline ? quiet : groundInk(spec, spec.crit),
   };
 }
 
@@ -163,7 +164,7 @@ function CellImpl({ feed, spec, x, y, w, h, offline, ambient, snap, onOpen }: Ce
   const note = noteItem(feed, !(L.rows.tail && rowWins.length > 0));
   const codeW = Math.max(26, L.rows.size * 2.6);
   const crit = !muted && feed.lv === "crit";
-  // The name shrinks a little before it is cut; the note drops its first word ("RESET", "FULL") before it is cut.
+  // The name shrinks a little before it is cut; the note drops its first word ("RESET", "OUT") before it is cut.
   let nameSize = L.name.size;
   while (nameSize > Math.max(11, L.name.size * 0.72) && estW(feed.n, nameSize, 0.66, nameSize * 0.04) > L.name.w) nameSize -= 0.5;
   const noteFits = (text: string) => (L.note ? estW(text, L.note.size, 0.64, L.note.size * 0.08) <= L.note.w : false);
@@ -208,7 +209,7 @@ function CellImpl({ feed, spec, x, y, w, h, offline, ambient, snap, onOpen }: Ce
           {fitEst(feed.n, L.name.w, nameSize, 0.66, nameSize * 0.04)}
         </text>
         {L.note && note && noteText && (
-          <text x={r2(L.note.x)} y={r2(L.note.y)} fill={note.tone === "warn" ? ink.warn : ink.quiet} fontSize={L.note.size} fontWeight={500} letterSpacing="0.08em">
+          <text x={r2(L.note.x)} y={r2(L.note.y)} fill={note.tone === "dim" ? ink.quiet : ink[note.tone]} fontSize={L.note.size} fontWeight={500} letterSpacing="0.08em">
             {noteText}
           </text>
         )}
@@ -411,7 +412,7 @@ export function MeridianSingleView({ feed, spec, width, height, offline, ambient
           {fitEst(feed.n, L.head.w - noteW, nameSize, 0.64, nameSize * 0.02)}
         </text>
         {noteText && note && (
-          <text x={r2(L.head.x + L.head.w)} y={r2(nameY)} textAnchor="end" fill={note.tone === "warn" ? ink.warn : ink.quiet} fontSize={r2(noteSize)} fontWeight={500} letterSpacing="0.1em">
+          <text x={r2(L.head.x + L.head.w)} y={r2(nameY)} textAnchor="end" fill={note.tone === "dim" ? ink.quiet : ink[note.tone]} fontSize={r2(noteSize)} fontWeight={500} letterSpacing="0.1em">
             {noteText}
           </text>
         )}

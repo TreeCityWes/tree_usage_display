@@ -367,9 +367,9 @@ describe("LCD preview stale and tracked cues", () => {
   /** The fill of the text that prints exactly `text`. */
   const inkOf = (html: string, text: string) => new RegExp(`fill="(#[0-9a-f]{6})"[^>]*>${text.replace(/[.$%]/g, "\\$&")}</text>`).exec(html)?.[1];
 
-  const stale = feed("KIMI", [win("5H", 80, 50), win("W", 5, 4000)], { st: 1, eta: "FULL ~3:40PM" });
+  const stale = feed("KIMI", [win("5H", 80, 50), win("W", 5, 4000)], { st: 1, eta: "OUT ~3:40PM" });
   const tracked = feed("GROK", [win("W", 41, 4000)], { g: 1 });
-  const fresh = feed("CLAUDE", [win("5H", 10, 50), win("W", 40, 4000)], { eta: "FULL ~9:15PM" });
+  const fresh = feed("CLAUDE", [win("5H", 10, 50), win("W", 40, 4000)], { eta: "OUT ~9:15PM" });
   const feeds = [stale, tracked, fresh];
 
   it.each([0, 1] as const)("roster (o=%i): stale and tracked names stay in `text`; the status word and dim numbers carry the cue", (o) => {
@@ -393,7 +393,7 @@ describe("LCD preview stale and tracked cues", () => {
     // In the ETA's place with where to look, and on the other window's row, as the CYD's status slot and rows print it.
     expect(staleHtml).toContain(">STALE, see /config<");
     expect(staleHtml.split(">STALE<")).toHaveLength(1 + 1);
-    expect(staleHtml).not.toContain("FULL ~3:40PM");
+    expect(staleHtml).not.toContain("OUT ~3:40PM");
     expect(staleHtml).not.toContain("RESET");
 
     const trackedHtml = render(feeds, o, 2);
@@ -403,7 +403,7 @@ describe("LCD preview stale and tracked cues", () => {
 
     // A fresh feed still shows its ETA and resets.
     const freshHtml = render(feeds, o, 3);
-    expect(freshHtml).toContain("FULL ~9:15PM");
+    expect(freshHtml).toContain("OUT ~9:15PM");
     expect(freshHtml).toContain(">50M<");
     expect(freshHtml).not.toContain(">STALE<");
     expect(freshHtml).not.toContain(">TRACKED<");

@@ -88,6 +88,8 @@ export type ArcadeCard = {
   stacked: boolean;
   status: Box;
   bar: Box;
+  /** A line between the player and the bar, where the card is tall enough for one. */
+  note: Box | null;
   /** Slots for the other windows. */
   extras: Box[];
 };
@@ -151,7 +153,9 @@ export function arcadeCard(w: number, h: number, extra: number): ArcadeCard {
     const half = Math.floor((inner - 5) / 2);
     extras.push(shared ? { x: PAD + i * (half + 5), y: extrasY, w: half, h: LETTER_H } : { x: PAD, y: extrasY + i * extraRow, w: inner, h: LETTER_H });
   }
+  const slack = bar.y - heroY - fit.heroH;
   return {
+    note: slack >= LETTER_H + 6 ? { x: PAD, y: heroY + fit.heroH + Math.floor((slack - LETTER_H) / 2), w: inner, h: LETTER_H } : null,
     name: { x: PAD, y: top, w: inner, h: LETTER_H },
     sprite,
     score,
@@ -224,8 +228,10 @@ export function arcadeStatus(feed: DeviceFeed, w: DeviceWindow | undefined, offl
   if (state) return { words: [stateText(feed)], tone: "dim" };
   const level = severity(w);
   if (level === "full") return { words: ["GAME OVER", "K.O."], tone: "crit" };
-  if (level === "crit") return { words: ["DANGER!"], tone: "crit" };
-  if (level === "warn" || feed.eta) return { words: ["HURRY!"], tone: "warn" };
+  // `OUT 2:20AM`, `OUT SUN 4AM`, `5H OUT 3:40AM`: when the energy is gone, if that comes before the refill.
+  const out = feed.eta ? [feed.eta.toUpperCase().replace("~", "")] : [];
+  if (level === "crit" || (feed.eta && feed.ol === "crit")) return { words: [...out, level === "crit" ? "DANGER!" : "HURRY!"], tone: "crit" };
+  if (level === "warn" || feed.eta) return { words: [...out, "HURRY!"], tone: "warn" };
   return { words: ["READY!"], tone: "ok" };
 }
 

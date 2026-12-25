@@ -17,6 +17,7 @@ import {
   DM_GAP,
   DM_IT_WIN,
   dmCardLayout,
+  dmEta,
   dmFeedIn,
   dmItemText,
   dmNameText,
@@ -45,7 +46,7 @@ const FIXTURES: Fx[] = [
   { id: "F5", name: "CURSOR", stale: false, ghost: true, wa: 70, ca: 90, pd: "", eta: "", w: [["M", 55, 20000, false, ""]] },
   { id: "F6", name: "Z.AI", stale: false, ghost: false, wa: 70, ca: 90, pd: "", eta: "", w: [] },
   {
-    id: "F7", name: "CODEX", stale: false, ghost: false, wa: 70, ca: 90, pd: "", eta: "FULL ~3:40PM",
+    id: "F7", name: "CODEX", stale: false, ghost: false, wa: 70, ca: 90, pd: "", eta: "OUT ~3:40PM",
     w: [["W", 72, 2374, false, ""], ["5H", 30, 45, false, ""]],
   },
 ];
@@ -94,11 +95,12 @@ function goldenTable(): string[] {
       out.push(
         `page ${landscape ? "landscape" : "portrait"} n=${n} box=${box.x},${box.y},${box.w},${box.h} grid=${g.cols}x${g.rows} cell=${g.cellW}x${g.cellH}`,
       );
+      const keep = feeds.slice(0, n).some((f) => dmEta(f) !== "");
       for (let i = 0; i < n; i++) {
         const f = feeds[i];
         const cell = cydFaceCell(box, g, i);
         const want = dmWantLines(f, cell);
-        const c = dmCardLayout(cell, want);
+        const c = dmCardLayout(cell, want, keep);
         const nm = dmNameText(c, f.name);
         const wt = dmWinText(c, f);
         out.push(
@@ -177,7 +179,7 @@ describe("drawer meters CYD preview", () => {
     expect(draw()).toContain(">SIGN IN<");
     expect(draw(true)).not.toContain(">~1H 22M<");
     feeds[2].rw.m = 0;
-    expect(draw()).toContain(">FULL<");
+    expect(draw()).toContain(">OUT<");
     feeds[2].st = 1;
     expect(draw()).toContain(">NONE DUE<");
     expect(draw(true)).toContain(">---<");

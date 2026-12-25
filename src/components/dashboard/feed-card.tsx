@@ -3,7 +3,7 @@
 import { useUiTheme } from "@/components/display-theme";
 import { FeedName, pill } from "@/components/insights/outlook";
 import { Card, Icon, Meter, Sparkline, StatusPill } from "@/components/ui";
-import type { WindowOutlook } from "@/lib/insights";
+import { runOutKind, type WindowOutlook } from "@/lib/insights";
 import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { countdown, freshnessNote, mainWindow, windowText, type Entry } from "./glance";
@@ -53,7 +53,7 @@ function Title({ entry: { feed }, onOpen, className }: Omit<FeedProps, "now"> & 
 export function FeedState({ entry: { feed, outlook }, now }: { entry: Entry; now: number }) {
   if (feed.ghost) return <StatusPill state="off">Dimmed</StatusPill>;
   if (feed.stale && outlook.binding) return <StatusPill state="stale">Old reading</StatusPill>;
-  const { state, word } = pill(outlook.binding, outlook.level, now);
+  const { state, word } = pill(outlook, now);
   return <StatusPill state={state}>{word}</StatusPill>;
 }
 
@@ -65,7 +65,9 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
   const quiet = feed.stale || feed.ghost || main?.idle;
   const spark = main?.spark ?? [];
   const drawn = spark.filter((v) => v !== null).length > 1;
-  const note = freshnessNote(feed, now);
+  // An old reading's sentence already says when it was taken.
+  const note = feed.stale && outlook.binding ? null : freshnessNote(feed, now);
+  const early = !quiet && outlook.windows.length > 1 && outlook.binding && runOutKind(outlook.binding) === "sound" ? outlook.windows.find((w) => w.key === outlook.binding!.key) : undefined;
   return (
     <Card as="li" className={cn("@container relative flex flex-col transition-colors hover:border-edge", className)}>
       <div className="flex items-start justify-between gap-3">
@@ -79,11 +81,10 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
           Waiting for the first reading.
         </p>
       ) : (
-        <div className="mt-2 flex flex-1 flex-col @2xl:grid @2xl:grid-cols-[2fr_3fr] @2xl:gap-x-10">
-          {/* A card beside a taller one gives the spare height to its trend. */}
-          <div className="flex flex-1 items-stretch gap-5">
+        <div className="mt-2 flex flex-col @[36rem]:grid @[36rem]:grid-cols-[2fr_3fr] @[36rem]:gap-x-10">
+          <div className="flex items-start gap-5">
             <div className="shrink-0">
-              <p className={cn("t-num leading-none", lone ? "text-7xl" : "text-5xl @[38rem]:text-7xl", quiet ? "text-dim" : LEVEL_INK[main.level])}>
+              <p className={cn("t-num leading-none", lone ? "text-7xl" : "text-5xl", quiet ? "text-dim" : LEVEL_INK[main.level])}>
                 {main.idle ? "0" : Math.round(main.pct)}
                 <span className="text-[0.55em]">%</span>
               </p>
@@ -91,9 +92,9 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
             </div>
             {drawn && (
               <div className="flex min-w-0 flex-1 flex-col">
-                {/* The dashed line is 100%, so a taller card's trend still has a scale. */}
-                <div className="relative min-h-12 flex-1 border-t border-dashed border-line">
-                  <Sparkline className="absolute inset-0" values={spark} max={Math.max(100, ...spark.map((v) => v ?? 0))} height="100%" color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} label={`${feed.label}, last 24 hours, highest ${Math.round(Math.max(...spark.map((v) => v ?? 0)))}%`} />
+                {/* The dashed line is 100%. The same height on every card, so equal readings stand equally high. */}
+                <div className="h-12 border-t border-dashed border-line">
+                  <Sparkline values={spark} max={Math.max(100, ...spark.map((v) => v ?? 0))} height="100%" color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} label={`${feed.label}, last 24 hours, highest ${Math.round(Math.max(...spark.map((v) => v ?? 0)))}%`} />
                 </div>
                 <p aria-hidden="true" className="mt-1 text-right text-[0.8125rem] text-dim">last 24 hours</p>
               </div>
@@ -106,7 +107,8 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
                 <li key={w.key}>
                   <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[0.8125rem]">
                     <span className="text-text">
-                      {capital(w.name)}
+                      {/* The limit the badge is about, in the badge's colour. */}
+                      <span className={cn(w === early && (w.level === "crit" ? "font-medium text-crit" : "font-medium text-warn"))}>{capital(w.name)}</span>
                       {/* A single percent is the big number already. */}
                       {(outlook.windows.length > 1 || feed.unit === "usd" || w.code === "BAL") && <span className="t-num ml-2 text-dim">{window.idle ? "idle" : windowText(feed, window)}</span>}
                     </span>

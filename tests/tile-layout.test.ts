@@ -39,7 +39,7 @@ function fixture(id: string, overrides: Partial<DeviceFeed> = {}): DeviceFeed {
     wa: 50,
     ca: 100,
     pd: "$12.40",
-    eta: "FULL ~12:40PM",
+    eta: "OUT ~12:40PM",
     w: [
       { k: "5H", u: 999, l: 100, p: 999, lv: "crit", r: 50, d: "$12.40" },
       { k: "W", u: 41, l: 100, p: 41, lv: "ok", r: 6000 },
@@ -442,7 +442,7 @@ describe("tile content", () => {
     expect(statusItem(fixture("a", { w: [] }))).toEqual({ text: "WAITING", tone: "dim" });
     expect(statusItem(fixture("a", { st: 1 }))).toEqual({ text: "STALE", tone: "dim" });
     expect(statusItem(fixture("a", { g: 1 }))).toEqual({ text: "TRACKED", tone: "dim" });
-    expect(statusItem(fixture("a"))).toEqual({ text: "FULL ~12:40PM", tone: "warn" });
+    expect(statusItem(fixture("a"))).toEqual({ text: "OUT ~12:40PM", tone: "warn" });
     expect(statusItem(fixture("a", { eta: undefined }))).toEqual({ text: "RESET 50M", tone: "dim" });
     const bal = fixture("a", { eta: undefined, pd: "$8.10", w: [{ k: "BAL", u: 20, l: 100, p: 80, lv: "warn", r: 0 }] });
     expect(statusItem(bal)).toEqual({ text: "$8.10 LEFT", tone: "dim" });
@@ -467,7 +467,7 @@ describe("tile content", () => {
   it("describes a tile in words, with every window and its level", () => {
     const text = tileDescription(fixture("a"));
     expect(text).toBe(
-      "ANTIGRAVITY GEMINI. 5 HOUR 999 percent, critical, resets in 50 minutes. FULL ~12:40PM. $12.40 spent. BALANCE 80 percent, warning, $8.10 left. WEEK 41 percent, ok, resets in 4 days 4 hours",
+      "ANTIGRAVITY GEMINI. 5 HOUR 999 percent, critical, resets in 50 minutes. OUT ~12:40PM. $12.40 spent. BALANCE 80 percent, warning, $8.10 left. WEEK 41 percent, ok, resets in 4 days 4 hours",
     );
     expect(spokenDuration(1)).toBe("1 minute");
     expect(spokenDuration(60)).toBe("1 hour");

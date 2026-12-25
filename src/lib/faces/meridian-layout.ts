@@ -6,7 +6,7 @@
  */
 
 import { resetDuration } from "@/lib/display";
-import { detailWindows, dialWindow, feedState, hasReset, type Box, type StatusItem, stateText } from "@/lib/tile-layout";
+import { detailWindows, dialWindow, etaTone, feedState, hasReset, type Box, type StatusItem, stateText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -96,7 +96,7 @@ export function numText(p: number): string {
 export function noteItem(feed: DeviceFeed, withReset: boolean): StatusItem | null {
   const state = feedState(feed);
   if (state) return { text: stateText(feed), tone: "dim" };
-  if (feed.eta) return { text: feed.eta, tone: "warn" };
+  if (feed.eta) return { text: feed.eta, tone: etaTone(feed) };
   const dial = dialWindow(feed);
   if (withReset && dial && dial.k !== "BAL" && hasReset(dial)) return { text: `RESET ${resetDuration(dial.r)}`, tone: "dim" };
   if (feed.pd) return { text: `${feed.pd} ${dial?.k === "BAL" ? "LEFT" : "SPENT"}`, tone: "dim" };

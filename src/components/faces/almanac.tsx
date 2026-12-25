@@ -16,6 +16,7 @@ import {
   SEVERITY_WORDS,
   windowName,
   windowSentence,
+  outWords,
   type Severity,
 } from "@/lib/faces/plain-words";
 import type { ThemeSpec } from "@/lib/theme";
@@ -138,12 +139,14 @@ function Entry({ cell, feed, win, title, table, eta, ink, offline, print }: Entr
   const muted = isMuted(feed, offline);
   const level = win ? severity(win) : "ok";
   const state = feedState(feed);
-  const note = state === "tracked" ? "Tracked only" : muted ? "" : SEVERITY_WORDS[level];
+  const out = eta && !muted ? outWords(feed) : null;
+  const note = state === "tracked" ? "Tracked only" : muted ? "" : cell.large || !out ? SEVERITY_WORDS[level] : out.text;
+  const alarm = !muted && level === "ok" && out ? out.tone : out?.tone === "crit" ? "crit" : level;
   const color = muted || !win || isIdle(win) ? ink.dim : severityInk(ink, level);
   return (
     <span style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <span style={{ display: "block", height: cell.nameH, flexShrink: 0, overflow: "hidden" }}>
-        <Name level={level} size={cell.nameSize} ink={ink} muted={muted}>
+        <Name level={alarm} size={cell.nameSize} ink={ink} muted={muted}>
           {title}
         </Name>
       </span>
@@ -163,8 +166,8 @@ function Entry({ cell, feed, win, title, table, eta, ink, offline, print }: Entr
         }}
       >
         {windowSentence(feed, win, { offline, brief: !cell.large })}.
-        {note && <em style={{ color: muted ? ink.dim : severityInk(ink, level) }}> {note.replace(" ", "\u00a0")}.</em>}
-        {cell.large && eta && !muted && <em style={{ color: ink.dim }}> {eta}.</em>}
+        {note && <em style={{ color: muted ? ink.dim : severityInk(ink, cell.large || !out ? level : out.tone) }}> {out ? note : note.replace(" ", "\u00a0")}.</em>}
+        {cell.large && out && <em style={{ color: severityInk(ink, out.tone) }}> {eta}.</em>}
       </span>
       {cell.rows > 0 && (
         <span style={{ display: "flex", flexDirection: cell.shared ? "row" : "column", gap: cell.shared ? 14 : 0, marginTop: "auto", flexShrink: 0 }}>
@@ -178,7 +181,8 @@ function Entry({ cell, feed, win, title, table, eta, ink, offline, print }: Entr
 }
 
 function sentenceChars(feed: DeviceFeed, w: DeviceWindow | undefined, offline: boolean, brief: boolean): number {
-  const note = w && !isMuted(feed, offline) ? SEVERITY_WORDS[severity(w)] : feedState(feed) === "tracked" ? "Tracked only" : "";
+  const out = brief && !isMuted(feed, offline) ? outWords(feed) : null;
+  const note = out ? out.text : w && !isMuted(feed, offline) ? SEVERITY_WORDS[severity(w)] : feedState(feed) === "tracked" ? "Tracked only" : "";
   return windowSentence(feed, w, { offline, brief }).length + 1 + (note ? note.length + 2 : 0);
 }
 

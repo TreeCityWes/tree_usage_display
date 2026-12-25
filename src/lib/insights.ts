@@ -8,7 +8,7 @@ import { WINDOW_KEYS, type AlertLevel, type FeedSnapshot, type FeedSource, type 
  * Two estimates exist. One fits the last half hour of readings (projectFullAt
  * in quotas.ts) and arrives here as `window.fullAt`; when it is present it wins.
  * Otherwise the average since the window started is used. Anything neither can
- * support is "unknown". The screens' "FULL ~3:40PM" is this module's own answer
+ * support is "unknown". The screens' "OUT ~3:40PM" is this module's own answer
  * (`feedForecast`), so no screen can be calmer than the dashboard, or name
  * another time.
  */
@@ -407,10 +407,20 @@ export function feedOutlook(feed: FeedSnapshot, now: number): FeedOutlook {
   };
 }
 
-/** The run-out every screen shows: the window that stops this feed, and when. Null while it lasts, or is too early to say. */
-export function feedForecast(feed: FeedSnapshot, now: number): { at: number; code: string } | null {
-  const { binding } = feedOutlook({ ...feed, enabled: true, configured: true }, now);
-  return binding && binding.runsOutAt !== null && runOutKind(binding) === "sound" ? { at: binding.runsOutAt, code: binding.code } : null;
+/**
+ * What every screen shows of the outlook. `runOut` is the window that stops this feed, and when; null while it
+ * lasts, or is too early to say. `level` is the badge's colour, null when there is no badge to colour: "warn"
+ * without a run-out means a limit that only just lasts.
+ */
+export function feedForecast(feed: FeedSnapshot, now: number): { runOut: { at: number; code: string } | null; level: "warn" | "crit" | null } {
+  const { binding, level } = feedOutlook({ ...feed, enabled: true, configured: true }, now);
+  if (!binding) return { runOut: null, level: null };
+  const runs = binding.runsOutAt !== null && runOutKind(binding) === "sound";
+  const shown = runs || binding.state === "used-up" ? binding.level : binding.state === "lasts" ? level : null;
+  return {
+    runOut: runs ? { at: binding.runsOutAt!, code: binding.code } : null,
+    level: shown === "warn" || shown === "crit" ? shown : null,
+  };
 }
 
 // ---- The roster
@@ -484,7 +494,9 @@ export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
       const until = (r: Room) => (r.w.resetAt === null ? "" : ` until it resets ${whenWords(r.w.resetAt, now)}`);
       if (out) return [{ ...shared, ...of(out), status: "out", expiring: false, reason: `${capital(named(out))} is used up${until(out)}.` }];
       if (fullest.left < NEARLY_OUT_PCT) {
-        return [{ ...shared, ...of(fullest), status: "low", expiring: false, reason: `Only ${pctWords(fullest.left)} of ${named(fullest)} is left${until(fullest)}.` }];
+        return [{ ...shared, ...of(fullest), status: "low", expiring: false, reason: stops
+          ? `Only ${pctWords(fullest.left)} of ${named(fullest)} is left, and ${stops === fullest ? "it" : named(stops)} runs out ${aroundWords(stops.w.runsOutAt ?? now, now)}.`
+          : `Only ${pctWords(fullest.left)} of ${named(fullest)} is left${until(fullest)}.` }];
       }
       const lost = rooms.map((r) => ({ r, unused: goesUnused(r, now) })).filter((l) => l.unused !== null).sort((a, b) => (b.unused ?? 0) - (a.unused ?? 0))[0];
       // Not worth pushing when another limit is in the way.

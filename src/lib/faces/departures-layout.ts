@@ -96,7 +96,9 @@ export function boardStatus(feed: DeviceFeed, win: DeviceWindow | null, offline:
   if (win.lv === "crit") return { word: "LAST CALL", mark: "diamond", tone: "crit" };
   // A plan that runs out before its reset is not on time, however little is used.
   const early = feed.eta ? (etaParts(feed.eta)?.window ?? dialWindow(feed)?.k) : undefined;
-  if (win.lv === "warn" || (early !== undefined && (win.k === early || win.k === dialWindow(feed)?.k))) return { word: "BUSY", mark: "triangle", tone: "warn" };
+  const goes = early !== undefined && (win.k === early || win.k === dialWindow(feed)?.k);
+  if (goes && feed.ol === "crit") return { word: "LAST CALL", mark: "diamond", tone: "crit" };
+  if (win.lv === "warn" || goes) return { word: "BUSY", mark: "triangle", tone: "warn" };
   return { word: "ON TIME", mark: "disc", tone: "ok" };
 }
 
@@ -139,7 +141,7 @@ export function asides(feed: DeviceFeed, w: number, size: number): Aside[] {
 export function etaPrinted(feed: DeviceFeed, w: number, size: number): string {
   if (!feed.eta || feedState(feed)) return "";
   const words = etaForms(feed.eta);
-  const forms = words.length > 1 ? [...words, words[1].replace(/^Full /, "").replace(" full ", " ")] : words;
+  const forms = words.length > 1 ? [...words, words[1].replace(/^Out /, "").replace(" out ", " ")] : words;
   return forms.find((t) => estW(t, size, 0.58) <= w) ?? "";
 }
 
@@ -152,6 +154,16 @@ export function routeCaption(feed: DeviceFeed, win: DeviceWindow, w: number, siz
   });
   const left = singleLines(feed, win, w, size).lines[0]?.text ?? "";
   return forms.find((t) => estW(t, size, 0.56) <= w) ?? left;
+}
+
+/** The same line for a feed that runs out early and has no room to say so by its flaps: the run-out, then the pace. */
+export function routeRunOut(feed: DeviceFeed, win: DeviceWindow, w: number, size: number): { out: string; rest: string } {
+  const out = etaPrinted(feed, w, size);
+  if (!out) return { out, rest: "" };
+  const short = etaForms(feed.eta ?? "").at(-1) ?? out;
+  const pace = singleLines(feed, win, 125, 14).lines.at(-1)?.text ?? "";
+  const rest = /pace$/i.test(pace) ? `, ${pace.charAt(0).toLowerCase()}${pace.slice(1)}` : "";
+  return estW(short + rest, size, 0.56) <= w ? { out: short, rest } : { out, rest: "" };
 }
 
 // ---------------------------------------------------------------- geometry

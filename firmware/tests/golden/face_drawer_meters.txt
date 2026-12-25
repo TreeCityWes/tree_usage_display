@@ -8,7 +8,7 @@ fixture F3 "GROK API" st=0 g=0 wa=70 ca=90 pd="$8.85" eta="" | BAL p=89 r=-1 i=0
 fixture F4 "KIMI CODE" st=1 g=0 wa=70 ca=90 pd="" eta="" | W p=93 r=600 i=0 d=""
 fixture F5 "CURSOR" st=0 g=1 wa=70 ca=90 pd="" eta="" | M p=55 r=20000 i=0 d=""
 fixture F6 "Z.AI" st=0 g=0 wa=70 ca=90 pd="" eta=""
-fixture F7 "CODEX" st=0 g=0 wa=70 ca=90 pd="" eta="FULL ~3:40PM" | W p=72 r=2374 i=0 d="" | 5H p=30 r=45 i=0 d=""
+fixture F7 "CODEX" st=0 g=0 wa=70 ca=90 pd="" eta="OUT ~3:40PM" | W p=72 r=2374 i=0 d="" | 5H p=30 r=45 i=0 d=""
 page portrait n=1 box=2,28,236,264 grid=1x1 cell=236x264
 card 0 F0 cell=2,28,236,264 big=1 plate=5,58,230,214 lamp=218,37,12 name=10,31,204,f4,"CLAUDE"
   dial=120,187,96 side=0 label=1 win=75,193,91,46 kind=3 seg=40 f0,"" want=1 lines=1 cap=6,273,228
@@ -125,7 +125,7 @@ card 5 F5 cell=122,162,116,63 big=0 plate=125,180,110,42 lamp=226,167,8 name=126
 card 6 F6 cell=2,229,116,63 big=0 plate=5,247,110,42 lamp=106,234,8 name=6,231,96,f2,"Z.AI"
   dial=32,280,28 side=1 label=1 win=60,254,52,28 kind=2 seg=0 f2,"WAITING" want=0 lines=0 cap=6,290,108
 card 7 F7 cell=122,229,116,63 big=0 plate=125,247,110,42 lamp=226,234,8 name=126,231,96,f2,"CODEX"
-  dial=152,280,28 side=1 label=1 win=180,254,52,28 kind=2 seg=0 f2,"W 72%" want=3 lines=0 cap=126,290,108
+  dial=152,280,28 side=1 label=1 win=180,254,52,28 kind=2 seg=0 f2,"W 72%" want=2 lines=0 cap=126,290,108
 page landscape n=1 box=2,28,316,184 grid=1x1 cell=316x184
 card 0 F0 cell=2,28,316,184 big=1 plate=5,58,310,134 lamp=298,37,12 name=10,31,284,f4,"CLAUDE"
   dial=113,171,96 side=1 label=1 win=221,102,91,46 kind=3 seg=40 f0,"" want=1 lines=1 cap=6,193,308
@@ -212,19 +212,30 @@ card 6 F6 cell=162,122,76,90 big=0 plate=165,140,70,69 lamp=226,127,8 name=166,1
   dial=200,182,39 side=0 label=1 win=168,188,64,18 kind=1 seg=0 f2,"WAITING" want=0 lines=0 cap=166,210,68
 empty 7 cell=242,122,76,90
 page landscape n=8 box=2,28,316,184 grid=4x2 cell=76x90
-card 0 F0 cell=2,28,76,90 big=0 plate=5,46,70,69 lamp=66,33,8 name=6,30,56,f2,"CLAUDE"
-  dial=40,88,39 side=0 label=1 win=8,94,64,18 kind=1 seg=0 f2,"W 47%" want=2 lines=0 cap=6,116,68
-card 1 F1 cell=82,28,76,90 big=0 plate=85,46,70,69 lamp=146,33,8 name=86,30,56,f2,"ANTIGR."
-  dial=120,88,39 side=0 label=1 win=88,94,64,18 kind=1 seg=0 f2,"W 150%" want=2 lines=0 cap=86,116,68
-card 2 F2 cell=162,28,76,90 big=0 plate=165,46,70,69 lamp=226,33,8 name=166,30,56,f2,"OPENCO."
-  dial=200,88,39 side=0 label=1 win=168,94,64,18 kind=1 seg=0 f2,"M 64%" want=3 lines=0 cap=166,116,68
-card 3 F3 cell=242,28,76,90 big=0 plate=245,46,70,69 lamp=306,33,8 name=246,30,56,f2,"GROK A."
-  dial=280,88,39 side=0 label=1 win=248,94,64,18 kind=1 seg=0 f2,"BAL 89%" want=1 lines=0 cap=246,116,68
-card 4 F4 cell=2,122,76,90 big=0 plate=5,140,70,69 lamp=66,127,8 name=6,124,56,f2,"KIMI CO."
-  dial=40,182,39 side=0 label=1 win=8,188,64,18 kind=1 seg=0 f2,"STALE" want=2 lines=0 cap=6,210,68
-card 5 F5 cell=82,122,76,90 big=0 plate=85,140,70,69 lamp=146,127,8 name=86,124,56,f2,"CURSOR"
-  dial=120,182,39 side=0 label=1 win=88,188,64,18 kind=1 seg=0 f2,"M 55%" want=2 lines=0 cap=86,210,68
+card 0 F0 cell=2,28,76,90 big=0 plate=5,46,70,52 lamp=66,33,8 name=6,30,56,f2,"CLAUDE"
+  dial=40,71,22 side=0 label=0 win=8,77,64,18 kind=1 seg=0 f2,"47%" want=2 lines=1 cap=6,99,68
+  cap 0 kind=0 win=1 line=0 x=0 "W" ""
+  cap 1 kind=2 win=0 line=0 x=18 "5H" "idle"
+card 1 F1 cell=82,28,76,90 big=0 plate=85,46,70,52 lamp=146,33,8 name=86,30,56,f2,"ANTIGR."
+  dial=120,71,22 side=0 label=0 win=88,77,64,18 kind=1 seg=0 f2,"150%" want=2 lines=1 cap=86,99,68
+  cap 0 kind=0 win=1 line=0 x=0 "W" ""
+card 2 F2 cell=162,28,76,90 big=0 plate=165,46,70,52 lamp=226,33,8 name=166,30,56,f2,"OPENCO."
+  dial=200,71,22 side=0 label=0 win=168,77,64,18 kind=1 seg=0 f2,"64%" want=3 lines=1 cap=166,99,68
+  cap 0 kind=0 win=2 line=0 x=0 "M" ""
+  cap 1 kind=2 win=0 line=0 x=18 "5H" "0%"
+card 3 F3 cell=242,28,76,90 big=0 plate=245,46,70,52 lamp=306,33,8 name=246,30,56,f2,"GROK A."
+  dial=280,71,22 side=0 label=0 win=248,77,64,18 kind=1 seg=0 f2,"89%" want=1 lines=1 cap=246,99,68
+  cap 0 kind=0 win=0 line=0 x=0 "BAL" ""
+  cap 1 kind=4 win=0 line=0 x=31 "$8.85" ""
+card 4 F4 cell=2,122,76,90 big=0 plate=5,140,70,52 lamp=66,127,8 name=6,124,56,f2,"KIMI CO."
+  dial=40,165,22 side=0 label=0 win=8,171,64,18 kind=1 seg=0 f2,"STALE" want=2 lines=1 cap=6,193,68
+  cap 0 kind=0 win=0 line=0 x=0 "W" ""
+  cap 1 kind=1 win=0 line=0 x=18 "STALE" ""
+card 5 F5 cell=82,122,76,90 big=0 plate=85,140,70,52 lamp=146,127,8 name=86,124,56,f2,"CURSOR"
+  dial=120,165,22 side=0 label=0 win=88,171,64,18 kind=1 seg=0 f2,"55%" want=2 lines=1 cap=86,193,68
+  cap 0 kind=0 win=0 line=0 x=0 "M" ""
 card 6 F6 cell=162,122,76,90 big=0 plate=165,140,70,69 lamp=226,127,8 name=166,124,56,f2,"Z.AI"
   dial=200,182,39 side=0 label=1 win=168,188,64,18 kind=1 seg=0 f2,"WAITING" want=0 lines=0 cap=166,210,68
-card 7 F7 cell=242,122,76,90 big=0 plate=245,140,70,69 lamp=306,127,8 name=246,124,56,f2,"CODEX"
-  dial=280,182,39 side=0 label=1 win=248,188,64,18 kind=1 seg=0 f2,"W 72%" want=3 lines=0 cap=246,210,68
+card 7 F7 cell=242,122,76,90 big=0 plate=245,140,70,52 lamp=306,127,8 name=246,124,56,f2,"CODEX"
+  dial=280,165,22 side=0 label=0 win=248,171,64,18 kind=1 seg=0 f2,"72%" want=2 lines=1 cap=246,193,68
+  cap 0 kind=5 win=1 line=0 x=0 "~3:40PM" ""

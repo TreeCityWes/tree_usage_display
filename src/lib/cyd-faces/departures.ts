@@ -4,9 +4,10 @@
  */
 import type { CydRect } from "@/lib/cyd-face";
 import {
-  clampInt, CydScene, glyphOf, idiv, INK, kitDisc, kitFitCells, kitGlyph, kitInkW, kitLead, kitLevelInk, kitLevelMark, kitMoneyCells,
-  kitMuted, kitNext, kitPct, kitStateWord, kitText, kitWidth, L, M, S, XN, type KitFeed,
+  clampInt, CydScene, glyphOf, idiv, INK, kitDisc, kitEta, kitEtaInk, kitFitCells, kitGlyph, kitInkW, kitLead, kitLevelInk, kitLevelMark, kitMoneyCells,
+  kitMuted, kitNext, kitOut, kitPct, kitStateWord, kitText, kitWidth, L, M, S, XN, type KitFeed,
 } from "@/lib/cyd-faces/kit";
+import { etaKey } from "@/lib/roster-layout";
 
 export const FLAP_STEP_MS = 33;
 const FLIPS = 3;
@@ -56,10 +57,10 @@ export function boardRow(box: CydRect, n: number, i: number): BoardRow {
     const y = y0 + idiv(rh - 21, 2);
     const s = y + 3;
     g[NAME] = flapGroup(NAME, 0, x, s, 11);
-    g[NEXT] = flapGroup(NEXT, 0, x + 124, s, 4);
-    g[STATUS] = flapGroup(STATUS, 0, x + 182, s, 7);
+    g[NEXT] = flapGroup(NEXT, 0, x + 216, s, 4);
+    g[STATUS] = flapGroup(STATUS, 0, x + 135, s, 7);
     g[PCT] = { x: x + 262, y, cells: 3, w: 13, h: 21, gap: 1, kind: 1, first: FIRST[PCT] };
-    return { ...base, markX: x + 171, markY: s + 3, signX: x + 305, signY: y + 2 };
+    return { ...base, markX: x + 124, markY: s + 3, signX: x + 305, signY: y + 2 };
   }
   if (rh < 60) {
     const note = rh >= 47;
@@ -114,8 +115,13 @@ export function boardStatus(f: KitFeed, linkUp: boolean, cells: number): { word:
   if (state) return { word: state, mark: "ring", tone: 3 };
   if (!w) return { word: "IDLE", mark: "ring", tone: 3 };
   if (w.pct >= 100) return { word: "CLOSED", mark: "barred", tone: 2 };
+  if (kitOut(f)) {
+    const key = etaKey(f.eta);
+    const known = ["H", "5H", "D", "W", "M"].includes(key);
+    return { word: !known ? "OUT IN" : cells >= 9 ? `${key} OUT IN` : `${key} OUT`, mark: f.ol >= 2 ? "diamond" : "triangle", tone: f.ol >= 2 ? 2 : 1 };
+  }
   if (w.lv >= 2) return { word: cells >= 9 ? "LAST CALL" : "CLOSING", mark: "diamond", tone: 2 };
-  if (w.lv === 1 || f.eta) return { word: "BUSY", mark: "triangle", tone: 1 };
+  if (w.lv === 1 || kitEta(f)) return { word: "BUSY", mark: "triangle", tone: 1 };
   return { word: "ON TIME", mark: "disc", tone: 0 };
 }
 
@@ -131,7 +137,7 @@ export function boardText(b: BoardRow, f: KitFeed, linkUp: boolean): string {
   const w = kitLead(f);
   put(b.g[NAME], kitFitCells(f.name, b.g[NAME].cells), false);
   if (w) put(b.g[WIN], w.k, false);
-  let next = kitNext(f, w);
+  let next = (w && w.pct < 100 && kitOut(f)) || kitNext(f, w);
   if (next[0] === "$") next = kitMoneyCells(next, b.g[NEXT].cells);
   if (next.length <= b.g[NEXT].cells) put(b.g[NEXT], next, true);
   put(b.g[STATUS], boardStatus(f, linkUp, b.g[STATUS].cells).word, false);
@@ -239,7 +245,7 @@ function drawFeed(d: CydScene, r: BoardRow, f: KitFeed, was: string | null, now:
   const st = boardStatus(f, d.linkUp, r.g[STATUS].cells);
   const tone = st.tone === 3 ? INK.dim : kitLevelInk(st.tone, false);
   const num = !w || muted ? INK.dim : w.lv ? kitLevelInk(w.lv, false) : text;
-  const inks = [text, muted ? INK.dim : INK.accent, muted ? INK.dim : text, tone, num];
+  const inks = [text, muted ? INK.dim : INK.accent, muted ? INK.dim : w && w.pct < 100 && kitOut(f) ? tone : text, tone, num];
   r.g.forEach((g, k) => drawGroup(d, g, was, now, ms, k === PCT ? DIGIT_DRUM : DRUM, inks[k], body));
   if (w) kitText(d, S, "%", r.signX, r.signY, num);
   drawMark(d, st.mark, r.markX, r.markY, tone);
@@ -264,7 +270,7 @@ function drawFeed(d: CydScene, r: BoardRow, f: KitFeed, was: string | null, now:
     if (o === w) continue;
     put(o.k, muted ? INK.dim : INK.accent, o.idle ? "IDLE" : `${kitPct(o.pct)}%`, o.idle || muted ? INK.dim : o.lv ? kitLevelInk(o.lv, false) : text);
   }
-  if (w && !kitStateWord(f.state) && f.eta) put("", INK.dim, f.eta, d.linkUp ? INK.warn : INK.dim);
+  if (w && kitEta(f)) put("", INK.dim, f.eta, kitEtaInk(f, d.linkUp));
 }
 
 /** The rows' characters: what a turn starts from. */

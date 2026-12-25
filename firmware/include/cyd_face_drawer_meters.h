@@ -127,7 +127,8 @@ static inline int dmFitBest(const CydRect& p, DmCard* c) {
 
 // One can's geometry. wantLines: caption lines the feed could fill at this width (dmPack). A caption line is
 // kept only while the dial keeps at least 70 % of the radius it has with no captions (and DM_R_MIN).
-static inline DmCard dmCardLayout(const CydRect& cell, int wantLines) {
+// keep: a feed on the page runs out, so a card that gave up every caption gives the dial's height for one after all.
+static inline DmCard dmCardLayout(const CydRect& cell, int wantLines, bool keep = false) {
   DmCard c;
   memset(&c, 0, sizeof(c));
   c.cell = cell;
@@ -147,8 +148,9 @@ static inline DmCard dmCardLayout(const CydRect& cell, int wantLines) {
   const int r0 = dmFitBest(plate, &c);
   c.plate = plate;
   c.lines = 0;
-  const int need = dmMax(DM_R_MIN, r0 * 70 / 100);
-  for (int lines = dmMin(wantLines, DM_CAP_MAX); lines >= 1; lines--) {
+  const int want = dmMin(wantLines, DM_CAP_MAX);
+  for (int lines = want; lines >= 1; lines--) {
+    const int need = lines == 1 && keep ? DM_R_MIN : dmMax(DM_R_MIN, r0 * 70 / 100);
     const int ph = base - lines * DM_CAP_H - 1;
     if (ph < 22) continue;
     DmCard t = c;
@@ -200,7 +202,10 @@ void dmItemText(const CydFaceFeed& f, const DmCap& it, int maxW, M m2, char* out
   if (it.kind == DM_IT_LEAD) snprintf(raw, sizeof(raw), "%s", f.w[it.win].k);
   else if (it.kind == DM_IT_STATE) snprintf(raw, sizeof(raw), "%s", cydStateWord(f.state));
   else if (it.kind == DM_IT_DOLLAR) snprintf(raw, sizeof(raw), "%s", dmDollar(f));
-  else if (it.kind == DM_IT_ETA) snprintf(raw, sizeof(raw), "%s", f.eta ? f.eta : "");
+  else if (it.kind == DM_IT_ETA) {  // win: without its word, to leave room for the other window
+    if (it.win) cydEtaShort(raw, sizeof(raw), f.eta);
+    else cydEtaFit(raw, sizeof(raw), f.eta, maxW, m2);
+  }
   else if (it.kind == DM_IT_RESET) {
     char d[16];
     cydDurFull(d, sizeof(d), f.w[f.dial].resetMin);
@@ -228,10 +233,25 @@ int dmPack(const CydFaceFeed& f, int capW, int maxLines, bool lead, M m2, DmCap*
   const bool hasDial = f.dial >= 0 && f.dial < f.nW;
   if (lead && hasDial) cand[nc++] = DmCap{DM_IT_LEAD, (uint8_t)f.dial, 0, 0};
   if (f.state == CYD_STATE_STALE || f.state == CYD_STATE_TRACKED) cand[nc++] = DmCap{DM_IT_STATE, 0, 0, 0};
+  // The run-out comes first and takes the reset's place.
+  const bool runs = hasDial && *cydFaceEta(f);
+  if (runs) {
+    bool brief = false;
+    if (maxLines == 1) {  // one line: the run-out loses its word before the first other window or the lead code goes
+      const int k = f.dial ? 0 : 1;
+      char cut[24];
+      cydEtaShort(cut, sizeof(cut), f.eta);
+      const int full = m2(f.eta), less = m2(cut);
+      int room = capW - (nc ? m2(f.w[f.dial].k) + DM_ITEM_GAP : 0);
+      if (less > room) nc = 0, room = capW;
+      const int rest = room - (k < f.nW ? DM_ITEM_GAP + dmWinItemW(f.w[k], m2) : 0);
+      brief = (full > rest && less <= rest) || (full > room && less <= room);
+    }
+    cand[nc++] = DmCap{DM_IT_ETA, (uint8_t)brief, 0, 0};
+  }
   for (int k = 0; k < f.nW && k < 3; k++)
     if (k != f.dial) cand[nc++] = DmCap{DM_IT_WIN, (uint8_t)k, 0, 0};
-  if (f.eta && f.eta[0]) cand[nc++] = DmCap{DM_IT_ETA, 0, 0, 0};
-  if (dmLeadReset(f)) cand[nc++] = DmCap{DM_IT_RESET, 0, 0, 0};
+  if (!runs && dmLeadReset(f)) cand[nc++] = DmCap{DM_IT_RESET, 0, 0, 0};
   if (dmDollar(f)[0]) cand[nc++] = DmCap{DM_IT_DOLLAR, 0, 0, 0};
   int n = 0, line = 0, x = 0;
   *used = 0;
@@ -399,8 +419,7 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
   }
   uint16_t lampCol = ink.bg;
   if (muted || !hasDial) lampCol = ink.dim;
-  else if (f.w[f.dial].lv >= 2) lampCol = ink.crit;
-  else if (f.w[f.dial].lv == 1) lampCol = ink.warn;
+  else if (cydFaceLamp(f)) lampCol = cydFaceLamp(f) >= 2 ? ink.crit : ink.warn;
   dev.fillRect(c.lamp.x, c.lamp.y, c.lamp.w, c.lamp.h, ink.line);
   dev.fillRect(c.lamp.x + 1, c.lamp.y + 1, c.lamp.w - 2, c.lamp.h - 2, lampCol);
 
@@ -489,7 +508,7 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
     dmItemText(f, it, c.capW, m2, buf, sizeof(buf));
     uint16_t col = ink.dim;
     if (it.kind == DM_IT_LEAD) col = muted ? ink.dim : ink.accent;
-    else if (it.kind == DM_IT_ETA && !muted) col = ink.warn;
+    else if (it.kind == DM_IT_ETA) col = cydFaceEtaInk(ink, f);
     dev.setTextColor(col, ink.panel);
     dev.drawString(buf, x, y, 2);
   }
@@ -510,7 +529,7 @@ void dmDrawRunway(D& dev, const CydRect& b, const CydFaceFeed* feeds, int n, con
   uint16_t col = ink.dim;
   if (next) {
     snprintf(title, sizeof(title), "RUNWAY %.3s", next->runwayKey);
-    if (next->runwayMin == 0) strcpy(value, "FULL");
+    if (next->runwayMin == 0) strcpy(value, "OUT");
     else {
       value[0] = '~';
       cydDurFull(value + 1, sizeof(value) - 1, next->runwayMin);
@@ -554,9 +573,11 @@ void cydFaceDrawerMeters(D& dev, const CydRect& box, const CydFaceFeed* f, int n
   if (n > 8) n = 8;
   const CydFaceGrid g = cydFaceGrid(box, n, DM_GAP);
   auto m2 = [&dev](const char* s) { return (int)dev.textWidth(s, 2); };
+  bool keep = false;
+  for (int i = 0; i < n; i++) keep = keep || (f[i].dial >= 0 && *cydFaceEta(f[i]));
   for (int i = 0; i < n; i++) {
     const CydRect cell = cydFaceCell(box, g, i);
-    const DmCard c = dmCardLayout(cell, dmWantLines(f[i], cell, m2));
+    const DmCard c = dmCardLayout(cell, dmWantLines(f[i], cell, m2), keep);
     dmDrawCard(dev, c, f[i], ink);
   }
   if (n < g.cols * g.rows) dmDrawRunway(dev, cydFaceCell(box, g, n), f, n, ink);

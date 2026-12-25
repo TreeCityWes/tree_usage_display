@@ -39,10 +39,10 @@
  */
 
 import { resetDuration } from "@/lib/display";
-import { etaForms, etaParts } from "@/lib/faces/plain-words";
+import { etaBare, etaForms, etaParts } from "@/lib/faces/plain-words";
 import { clamp, estW, fitEst, numText, orderedWindows, paceText, windowElapsed } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
-import { feedState, hasReset, IDLE_WORD, isIdle, pctText, type Box } from "@/lib/tile-layout";
+import { etaTone, feedState, hasReset, IDLE_WORD, isIdle, pctText, type Box } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
 /** Atkinson Hyperlegible Next, bold: advance of the percent sign, in em, and the height of a digit. */
@@ -53,6 +53,8 @@ export const PERCENT_SCALE = 0.4;
 /** Estimated advance of the small text, em: capitals, and sentence-case lines. */
 const CAPS_W = 0.62;
 const LINE_W = 0.53;
+/** A run-out is mostly capitals and figures, in a heavier cut. */
+const ETA_W = 0.62;
 
 const MONTH_MIN = 30 * 1440;
 
@@ -266,9 +268,9 @@ export function treeWindow(feed: DeviceFeed): DeviceWindow | null {
 }
 
 /** The first of `options` that fits `w`, else the last one cut to fit. */
-export function firstFit(options: string[], w: number, size: number): string {
+export function firstFit(options: string[], w: number, size: number, em = LINE_W): string {
   const kept = options.filter(Boolean);
-  return kept.find((t) => estW(t, size, LINE_W) <= w) ?? fitEst(kept[kept.length - 1] ?? "", w, size, LINE_W);
+  return kept.find((t) => estW(t, size, em) <= w) ?? fitEst(kept[kept.length - 1] ?? "", w, size, em);
 }
 
 export const fitName = (name: string, w: number, size: number) => fitEst(name, w, size, CAPS_W);
@@ -298,7 +300,7 @@ export function rosterLines(feed: DeviceFeed, w: number, size: number): { first:
   const state = stateWord(feed);
   if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(/[, ]/)[0]], w, size), level: "quiet" }, others };
   if (isIdle(win)) return { first: { text: firstFit([`${win.k}, not running`, win.k], w, size), level: "quiet" }, others };
-  if (feed.eta) return { first: { text: firstFit([...etaForms(feed.eta).map((t) => (etaParts(feed.eta)?.window ? t : `${win.k} · ${t}`)), etaForms(feed.eta).at(-1) ?? "", (etaForms(feed.eta).at(-1) ?? "").replace(/full /i, "")], w, size), level: "note" }, others };
+  if (feed.eta) return { first: { text: firstFit([...etaForms(feed.eta).map((t) => (etaParts(feed.eta)?.window ? t : `${win.k} · ${t}`)), etaForms(feed.eta).at(-1) ?? "", ...etaBare(feed.eta)], w - 6, size, ETA_W), level: etaTone(feed) }, others };
   if (win.k !== "BAL" && hasReset(win)) {
     const left = softDuration(win.r);
     return { first: { text: firstFit([`${win.k} · resets in ${left}`, `${win.k} · ${left}`, left], w, size), level: "quiet" }, others };
@@ -335,7 +337,7 @@ export function headNote(feed: DeviceFeed, offline: boolean, w: number, size: nu
   const state = stateWord(feed);
   if (state) return { text: firstFit([state], w, size), level: "quiet" };
   if (offline) return { text: firstFit(["Last reading, link lost", "Link lost"], w, size), level: "quiet" };
-  if (feed.eta) return { text: firstFit(etaForms(feed.eta), w, size), level: "note" };
+  if (feed.eta) return { text: firstFit(etaForms(feed.eta), w, size), level: etaTone(feed) };
   if (feed.w.length > 0 && feed.w.every(isIdle)) return { text: "Idle", level: "quiet" };
   if (feed.p >= 100) return { text: firstFit(["At the limit"], w, size), level: "crit" };
   if (feed.lv === "crit") return { text: firstFit(["Nearly used up"], w, size), level: "crit" };

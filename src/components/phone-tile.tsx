@@ -354,7 +354,7 @@ function PhoneTileImpl({ geom, feed, spec, offline = false, ambient = "off", mot
             y={status.y + status.h / 2}
             textAnchor="middle"
             dominantBaseline="central"
-            fill={status1.tone === "warn" && !offline ? spec.warn : quiet}
+            fill={status1.tone !== "dim" && !offline ? spec[status1.tone] : quiet}
             fontSize={geom.statusSize}
             letterSpacing="0.1em"
             style={lcd}

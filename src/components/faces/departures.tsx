@@ -28,6 +28,7 @@ import {
   pctCells,
   resetText,
   routeCaption,
+  routeRunOut,
   runWidth,
   toCells,
   windowTitle,
@@ -38,7 +39,7 @@ import {
 } from "@/lib/faces/departures-layout";
 import { clamp, orderedWindows, r2 } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
-import { feedState, isIdle, tileDescription, type Box } from "@/lib/tile-layout";
+import { etaTone, feedState, isIdle, tileDescription, type Box } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const SANS = "var(--font-body), 'Atkinson Hyperlegible Next', 'Helvetica Neue', Helvetica, Arial, sans-serif";
@@ -249,10 +250,10 @@ function MarkShape({ mark, x, y, size, color }: { mark: Mark; x: number; y: numb
   return <path d={MARKS[mark]} transform={transform} fill={color} fillRule="evenodd" />;
 }
 
-type RouteProps = { box: Box; feed: DeviceFeed; win: DeviceWindow | null; ink: string; spec: ThemeSpec; muted: boolean; snap: boolean };
+type RouteProps = { box: Box; feed: DeviceFeed; win: DeviceWindow | null; ink: string; spec: ThemeSpec; muted: boolean; snap: boolean; early: boolean };
 
 /** The allowance as a line with stops at 0, the warn and crit marks, and 100. */
-function Route({ box, feed, win, ink, spec, muted, snap }: RouteProps) {
+function Route({ box, feed, win, ink, spec, muted, snap, early }: RouteProps) {
   const live = win !== null && !isIdle(win);
   const share = live ? clamp(win.p, 0, 100) / 100 : 0;
   const clock = live ? clockShare(win) : null;
@@ -265,7 +266,8 @@ function Route({ box, feed, win, ink, spec, muted, snap }: RouteProps) {
   const quiet = groundInk(spec);
   const track = blend(spec.line, spec.dim, 0.35);
   const size = clamp(box.h * 0.24, 12, 15);
-  const text = win ? routeCaption(feed, win, box.w, size) : "";
+  const { out, rest } = win && early ? routeRunOut(feed, win, box.w, size) : { out: "", rest: "" };
+  const text = out || !win ? rest : routeCaption(feed, win, box.w, size);
   return (
     <g>
       <line x1={r2(x0)} x2={r2(x0 + len)} y1={r2(y)} y2={r2(y)} stroke={track} strokeWidth={2} />
@@ -285,8 +287,13 @@ function Route({ box, feed, win, ink, spec, muted, snap }: RouteProps) {
         />
       )}
       {clock !== null && <path d={`M${r2(x0 + len * clock)} ${r2(y + s * 0.85)}v${r2(s * 0.75)}`} stroke={muted ? quiet : groundInk(spec, spec.accent)} strokeWidth={2.5} strokeLinecap="round" />}
-      {text && box.h >= 34 && (
+      {(out || text) && box.h >= 34 && (
         <text x={r2(box.x)} y={r2(y + s * 1.7 + size)} fontSize={r2(size)} fontWeight={500} fill={quiet}>
+          {out && (
+            <tspan fontWeight={600} fill={groundInk(spec, spec[etaTone(feed)])}>
+              {out}
+            </tspan>
+          )}
           {text}
         </text>
       )}
@@ -356,11 +363,11 @@ function RowBody({ row, feed, win, title, spec, offline, snap, startAt, arrive, 
           </text>
         )}
         {row.eta && eta && (
-          <text x={r2(row.oneLine && row.aside && side.length === 0 ? row.aside.x : row.eta.x)} y={r2(row.eta.y)} fontSize={row.eta.size} fontWeight={600} fill={groundInk(spec, spec.warn)}>
+          <text x={r2(row.oneLine && row.aside && side.length === 0 ? row.aside.x : row.eta.x)} y={r2(row.eta.y)} fontSize={row.eta.size} fontWeight={600} fill={groundInk(spec, spec[etaTone(feed)])}>
             {eta}
           </text>
         )}
-        {row.route && <Route box={row.route} feed={feed} win={win} ink={big} spec={spec} muted={muted} snap={snap} />}
+        {row.route && <Route box={row.route} feed={feed} win={win} ink={big} spec={spec} muted={muted} snap={snap} early={!detail && !muted && Boolean(feed.eta) && !eta} />}
       </svg>
     </>
   );
@@ -410,7 +417,7 @@ export function DeparturesSingleView({ feed, spec, width, height, offline, snap,
           />
         )}
         {head.note && note && !offline && (
-          <text x={r2(head.note.x)} y={r2(head.note.y)} textAnchor="end" fontSize={head.note.size} fontWeight={600} fill={groundInk(spec, spec.warn)}>
+          <text x={r2(head.note.x)} y={r2(head.note.y)} textAnchor="end" fontSize={head.note.size} fontWeight={600} fill={groundInk(spec, spec[etaTone(feed)])}>
             {note}
           </text>
         )}

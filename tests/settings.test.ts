@@ -28,10 +28,10 @@ function metered(): Store {
   return applyCollectorWindows(s, "openai", { day: { used: 3.5 } }, T0);
 }
 const CONFIGURED = new Set(["cursor", "claude", "claude-fable", "openai"] as const);
-/** Without `eta`, which now also carries the average pace and is worded in the server's own time zone. */
+/** Without the forecast: `eta` is worded in the server's own time zone, and `em` and `ol` came with it later. */
 const wire = (s: Store, configured?: Parameters<typeof toDevicePayload>[2]) => {
   const payload = withoutClock({ ...toDevicePayload(s, T0, configured), t: "T" });
-  return JSON.stringify({ ...payload, f: payload.f.map((f) => ({ ...f, eta: undefined })) });
+  return JSON.stringify({ ...payload, f: payload.f.map((f) => ({ ...f, eta: undefined, em: undefined, ol: undefined })) });
 };
 
 describe("a default store's device payload", () => {

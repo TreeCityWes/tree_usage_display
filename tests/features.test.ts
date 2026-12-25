@@ -98,27 +98,27 @@ describe("burn-rate ETA", () => {
     // 10 -> 50 over 20 minutes = 2/min, 50 left, so full 25 minutes after T0 (15:40).
     const at = projectFullAt(samples([[20, 10], [0, 50]]), 100, T0 + 30 * MINUTE, T0);
     expect(at).toBe(T0 + 25 * MINUTE);
-    expect(formatEta(at!)).toBe("FULL ~3:40PM");
+    expect(formatEta(at!)).toBe("OUT ~3:40PM");
   });
 
   it("formats midnight and noon without a leading zero", () => {
-    expect(formatEta(new Date(2026, 0, 15, 0, 5).getTime())).toBe("FULL ~12:05AM");
-    expect(formatEta(new Date(2026, 0, 15, 12, 0).getTime())).toBe("FULL ~12:00PM");
+    expect(formatEta(new Date(2026, 0, 15, 0, 5).getTime())).toBe("OUT ~12:05AM");
+    expect(formatEta(new Date(2026, 0, 15, 12, 0).getTime())).toBe("OUT ~12:00PM");
     expect(formatEta(new Date(2026, 0, 15, 9, 7).getTime()).length).toBeLessThanOrEqual(16);
   });
 
   it("names the day once a bare time could be read as today", () => {
     const now = new Date(2026, 0, 15, 14, 0).getTime(); // a Thursday
     const eta = (...at: [number, number, number, number, number]) => formatEta(new Date(...at).getTime(), now);
-    expect(eta(2026, 0, 15, 23, 50)).toBe("FULL ~11:50PM"); // today
-    expect(eta(2026, 0, 16, 1, 30)).toBe("FULL ~1:30AM"); // tonight, under 12 hours away
-    expect(eta(2026, 0, 16, 17, 10)).toBe("FULL ~FRI 5PM");
-    expect(eta(2026, 0, 19, 23, 40)).toBe("FULL ~MON 11PM"); // Monday 11:40PM rounds into Tuesday
-    expect(eta(2026, 0, 21, 13, 0)).toBe("FULL ~WED 1PM");
-    expect(eta(2026, 0, 22, 14, 0)).toBe("FULL ~JAN 22"); // a week out: THU would read as today
+    expect(eta(2026, 0, 15, 23, 50)).toBe("OUT ~11:50PM"); // today
+    expect(eta(2026, 0, 16, 1, 30)).toBe("OUT ~1:30AM"); // tonight, under 12 hours away
+    expect(eta(2026, 0, 16, 17, 10)).toBe("OUT ~FRI 5PM");
+    expect(eta(2026, 0, 19, 23, 40)).toBe("OUT ~MON 11PM"); // Monday 11:40PM rounds into Tuesday
+    expect(eta(2026, 0, 21, 13, 0)).toBe("OUT ~WED 1PM");
+    expect(eta(2026, 0, 22, 14, 0)).toBe("OUT ~JAN 22"); // a week out: THU would read as today
     // Early morning to late evening is over 12 hours, but it is still today.
     const early = new Date(2026, 0, 15, 6, 0).getTime();
-    expect(formatEta(new Date(2026, 0, 15, 21, 5).getTime(), early)).toBe("FULL ~9:05PM");
+    expect(formatEta(new Date(2026, 0, 15, 21, 5).getTime(), early)).toBe("OUT ~9:05PM");
   });
 
   it("puts the day in the payload for a weekly window", () => {
@@ -130,7 +130,7 @@ describe("burn-rate ETA", () => {
     });
     const eta = toDevicePayload(makeStore({ feeds: [makeFeed()], state: { "feed-a": state } }), T0).f[0].eta!;
     expect(eta).toBe(formatEta(T0 + 50 * 60 * MINUTE, T0));
-    expect(eta).toMatch(/^FULL ~(SUN|MON|TUE|WED|THU|FRI|SAT) \d{1,2}[AP]M$/);
+    expect(eta).toMatch(/^OUT ~(SUN|MON|TUE|WED|THU|FRI|SAT) \d{1,2}[AP]M$/);
   });
 
   it("stays silent on flat, falling, thin, or short history", () => {
@@ -150,8 +150,8 @@ describe("burn-rate ETA", () => {
   it("reaches the device payload as `eta` on the soonest window", () => {
     const state = makeState(50, { samples: { hour: samples([[20, 10], [0, 50]]) } });
     const store = makeStore({ feeds: [makeFeed()], state: { "feed-a": state } });
-    expect(toDevicePayload(store, T0).f[0].eta).toBe("FULL ~3:40PM");
-    expect(feedSnapshot(makeFeed(), state, T0).eta).toBe("FULL ~3:40PM");
+    expect(toDevicePayload(store, T0).f[0].eta).toBe("OUT ~3:40PM");
+    expect(feedSnapshot(makeFeed(), state, T0).eta).toBe("OUT ~3:40PM");
   });
 
   it("omits `eta` when there is no history", () => {

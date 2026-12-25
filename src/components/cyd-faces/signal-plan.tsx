@@ -1,6 +1,6 @@
-import { cydFaceBox, cydFaceClampPct, cydFaceLevelInk, cydFaceMuted, cydFaceTextInk, panelSize, type CydFacePreviewProps } from "@/lib/cyd-face";
+import { cydFaceBox, cydFaceClampPct, cydFaceEta, cydFaceEtaInk, cydFaceLevelInk, cydFaceMuted, cydFaceTextInk, panelSize, type CydFacePreviewProps } from "@/lib/cyd-face";
 import { signalPlanLayout } from "@/lib/cyd-faces/signal-plan-layout";
-import { dialWindow, durShort, feedStateWord, fitTft, pctText, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
+import { dialWindow, durShort, etaFit, feedStateWord, fitTft, pctText, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
 
 export function SignalPlanCydFace({ feeds: all, spec, offline, landscape }: CydFacePreviewProps) {
   const feeds = all.slice(0, 8);  // cydFaceSignalPlan draws at most eight
@@ -28,8 +28,10 @@ export function SignalPlanCydFace({ feeds: all, spec, offline, landscape }: CydF
       };
       const detail: [string,string][] = [];
       if (f.stale || f.ghost) { if (w || f.w.length) detail.push([feedStateWord(f),spec.dim]); }
+      const eta = w ? cydFaceEta(feed) : "";
+      if (eta) detail.push([etaFit(eta,width,(s) => tftWidth(s,2)),cydFaceEtaInk(spec,feed,offline)]);
       if (w && (f.pd || w.disp)) detail.push([f.pd || w.disp,muted ? spec.dim : spec.text]);
-      if (w && w.resetMin>=0 && w.k!=="BAL") detail.push([durShort(w.resetMin),spec.dim]);
+      if (w && !eta && w.resetMin>=0 && w.k!=="BAL") detail.push([durShort(w.resetMin),spec.dim]);
       f.w.forEach((v,j) => {if (j!==dial) detail.push([v.k+"  "+pctText(v.pct,v.idle,false),color(j)]);});
       const rect = (x:number,y:number,width:number,height:number,fill:string) => <rect {...{x,y,width,height,fill}}/>;
       return <g key={feed.id}>

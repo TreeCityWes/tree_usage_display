@@ -34,6 +34,8 @@ import {
   statusItem,
   tileDescription,
   windowWord,
+  etaTone,
+  lampLevel,
 } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
@@ -101,19 +103,20 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
       ? { text: `${windowLabel(w.k, wide)} ${IDLE_WORD}`, lv: "ok", dim: true }
       : { text: `${windowLabel(w.k, wide)} ${pctText(w.p)}`, lv: w.lv, dim: false },
   );
-  const extra: Caption[] = [];
+  // When it runs out comes before when it resets.
+  const extra: Caption[] = feed.eta && !state ? [{ text: feed.eta, lv: etaTone(feed), dim: false }] : [];
   for (const w of windows) {
     if (isIdle(w)) continue;
     if (hasReset(w)) extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
     if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
   }
-  if (feed.eta) extra.push({ text: feed.eta, lv: "ok", dim: true });
-  if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });
+    if (feed.pd && !windows.some((w) => w.d)) extra.push({ text: feed.pd, lv: "ok", dim: true });
   const worst = primary.reduce<AlertLevel>((lv, line) => (line.lv === "crit" || lv === "crit" ? "crit" : line.lv === "warn" || lv === "warn" ? "warn" : "ok"), "ok");
   if (lines <= 1) {
     return [{ text: [state, primary.map((line) => line.text).join("  ")].filter(Boolean).join("  "), lv: state ? "ok" : worst, dim: Boolean(state) || primary.every((line) => line.dim) }];
   }
-  const out = [...primary, ...extra];
+  // Two lines and three things to say: the run-out outranks the second window, which has its own bar beside it.
+  const out = extra.length && feed.eta && !state && primary.length >= lines ? [...primary.slice(0, lines - 1), extra[0]] : [...primary, ...extra];
   if (state && out.length + 1 > lines && out.length > 0) out[0] = { ...out[0], text: `${state}  ${out[0].text}`, dim: true };
   else if (state) out.unshift({ text: state, lv: "ok", dim: true });
   return out.slice(0, lines);
@@ -227,8 +230,7 @@ const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, off
   const sideWin = !detail ? rows.find((row) => !isIdle(row)) : undefined;
   const side = sideWin && chrome.foot.w >= 80 && chrome.foot.h >= 8 ? Math.min(120, Math.floor(chrome.foot.w * 0.42)) : 0;
   const dormant = !primary || isIdle(primary);
-  const dial = dialWindow(feed);
-  const lamp = lampVisual(lampKind(quiet, windows.length === 0 || windows.every(isIdle), dial?.lv ?? feed.lv), spec, ambient, snap);
+  const lamp = lampVisual(lampKind(quiet, windows.length === 0 || windows.every(isIdle), lampLevel(feed)), spec, ambient, snap);
   const chars = !primary ? [" ", " "] : isIdle(primary) ? [...IDLE_TUBES] : percentTubes(primary.p);
   const on = filamentOn(spec, primary?.lv ?? "ok", role, quiet || !primary || isIdle(primary));
   const ca = Number.isFinite(feed.ca) ? (feed.ca as number) : 90;
@@ -309,14 +311,14 @@ function EmptyBay({ spec, box }: { spec: ThemeSpec; box: Box }) {
   );
 }
 
-function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; warn: boolean }[] {
+function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; tone: "warn" | "crit" | "dim" }[] {
   const state = feedState(feed);
-  const bits: { text: string; warn: boolean }[] = [];
-  if (state) bits.push({ text: state, warn: false });
-  if (feed.eta) bits.push({ text: feed.eta, warn: !quiet });
-  if (feed.pd) bits.push({ text: feed.pd, warn: false });
+  const bits: { text: string; tone: "warn" | "crit" | "dim" }[] = [];
+  if (state) bits.push({ text: state, tone: "dim" });
+  if (feed.eta) bits.push({ text: feed.eta, tone: quiet ? "dim" : etaTone(feed) });
+  if (feed.pd) bits.push({ text: feed.pd, tone: "dim" });
   const status = statusItem(feed);
-  if (status && !bits.some((bit) => bit.text.toLowerCase() === status.text.toLowerCase())) bits.push({ text: status.text, warn: status.tone === "warn" && !quiet });
+  if (status && !bits.some((bit) => bit.text.toLowerCase() === status.text.toLowerCase())) bits.push({ text: status.text, tone: quiet ? "dim" : status.tone });
   return bits;
 }
 
@@ -378,7 +380,7 @@ export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, 
           <span style={{ position: "absolute", left: 8, top: 0, right: 8, height: detail.header.h, display: "flex", alignItems: "center", gap: 8, overflow: "hidden" }}>
             <strong style={{ fontSize: Math.max(14, Math.min(22, Math.round(detail.header.h * 0.55))), letterSpacing: "0.08em", fontWeight: 650, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{selected.n}</strong>
             {headerBits(selected, quietSelected).map((bit) => (
-              <span key={bit.text} style={{ fontSize: 12, color: bit.warn ? spec.warn : dimOn(spec, spec.bg), whiteSpace: "nowrap" }}>{bit.text}</span>
+              <span key={bit.text} style={{ fontSize: 12, color: bit.tone === "dim" ? dimOn(spec, spec.bg) : spec[bit.tone], whiteSpace: "nowrap" }}>{bit.text}</span>
             ))}
           </span>
           {(selected.w.length === 0 ? [undefined] : selected.w.slice(0, 3)).map((win, i) => {

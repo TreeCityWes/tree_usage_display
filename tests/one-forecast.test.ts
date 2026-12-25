@@ -28,7 +28,7 @@ describe("one forecast for every screen", () => {
     const snapshot = toSnapshot(s, NOW, on);
     const [grok] = snapshot.device.f.filter((f) => f.id === "grok-sub");
     expect(grok.lv).toBe("ok");
-    expect(grok.eta).toMatch(/^FULL ~/);
+    expect(grok.eta).toMatch(/^OUT ~/);
     expect(snapshot.device.a).toBe(1);
     expect(phoneAlerts(snapshot.device.f)).toBe(1);
     expect(summary(snapshot.feeds.filter((f) => f.configured), NOW).sentence).toMatch(/^SuperGrok.* is on course to run out/);
@@ -37,7 +37,7 @@ describe("one forecast for every screen", () => {
   it("names the window when the time is not the fullest one's", () => {
     const { store: s, on } = store({ opencode: { hour: { used: 61, resetAt: NOW + HOUR, code: "5H" }, week: { used: 57, resetAt: NOW + 17 * DAY, code: "M" } } });
     const { eta } = toDevicePayload(s, NOW, on).f[0];
-    expect(eta).toMatch(/^M FULL ~/);
+    expect(eta).toMatch(/^M OUT ~/);
     expect(eta!.length).toBeLessThanOrEqual(17);
   });
 
@@ -51,13 +51,13 @@ describe("one forecast for every screen", () => {
 
 describe("a forecast with its window", () => {
   it("reads in words", () => {
-    expect(etaParts("M FULL ~THU 12AM")).toEqual({ window: "M", day: "Thu", clock: "12", half: "AM" });
-    expect(etaForms("M FULL ~THU 12AM")).toEqual(["Month full about Thu 12AM", "M full ~Thu 12AM"]);
-    expect(etaSentence("5H FULL ~3:40PM")).toBe("At this pace, 5-hour limit full around 3:40 pm");
+    expect(etaParts("M OUT ~THU 12AM")).toEqual({ window: "M", day: "Thu", clock: "12", half: "AM" });
+    expect(etaForms("M OUT ~THU 12AM")).toEqual(["Month out about Thu 12AM", "M out ~Thu 12AM"]);
+    expect(etaSentence("5H OUT ~3:40PM")).toBe("At this pace, 5-hour limit out around 3:40 pm");
   });
   it("never loses the window when it is cut short", () => {
-    expect(shortNote("M FULL ~THU 12AM")).toBe("M ~THU 12AM");
-    expect(shortNote("FULL ~3:40PM")).toBe("~3:40PM");
+    expect(shortNote("M OUT ~THU 12AM")).toBe("M ~THU 12AM");
+    expect(shortNote("OUT ~3:40PM")).toBe("~3:40PM");
     expect(shortNote("RESET 3D 2H")).toBe("3D 2H");
   });
 });
@@ -75,7 +75,7 @@ describe("the dashboard's words", () => {
     const at = (used: number, left: number) => {
       const { store: s, on } = store({ claude: { week: week(used, left) } });
       const [{ outlook }] = entries(toSnapshot(s, NOW, on).feeds.filter((f) => f.configured), NOW);
-      return pill(outlook.binding, outlook.level, NOW);
+      return pill(outlook, NOW);
     };
     expect(at(95, 3 * DAY)).toEqual({ state: "crit", word: "Out in 5 h" });
     expect(at(60, 4 * DAY).word).toBe("Out Friday");

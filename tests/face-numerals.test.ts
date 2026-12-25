@@ -90,7 +90,7 @@ describe("numerals face", () => {
   it("gives a single plan the whole screen with its windows in the strip", () => {
     const html = paint({ feeds: [EVERY_STATE[1]] });
     expect(html).not.toContain("<button");
-    for (const s of [">62<", "5 hours", "Week", "48%", "At this pace, full around 3:40 pm"]) expect(html).toContain(s);
+    for (const s of [">62<", "5 hours", "Week", "48%", "At this pace, out around 3:40 pm"]) expect(html).toContain(s);
     expect(paint({ feeds: [EVERY_STATE[3]] })).toContain("Nothing used yet");
     expect(paint({ feeds: [EVERY_STATE[7]] })).toContain("Waiting for the first reading");
     expect(paint({ feeds: [] })).toContain("No plans to show");

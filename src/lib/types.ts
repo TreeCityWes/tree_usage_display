@@ -260,9 +260,11 @@ export type FeedSnapshot = {
   configured: boolean;
   /** Snapshots keep disabled feeds so /config and the bench can show them; the device payload drops them. */
   enabled: boolean;
-  /** "FULL ~3:40PM" (or "FULL ~TUE 5PM", "FULL ~JAN 12" further out) when a metered window is projected to hit its limit before it resets. */
+  /** "OUT ~3:40PM" (or "OUT ~TUE 5PM", "OUT ~JAN 12" further out) when a metered window is projected to hit its limit before it resets. */
   eta?: string;
   projection?: { at: number; code: string };
+  /** The colour of the dashboard's badge: a run-out's urgency, or "warn" for a limit that only just lasts. */
+  outlook?: "warn" | "crit";
   /** True when this feed's live collector has not succeeded for STALE_FEED_MS. */
   stale: boolean;
   /** The collector behind it; omitted on a feed without one. */
@@ -327,8 +329,16 @@ export type DeviceFeed = {
   login?: 1;
   /** Drawer Meters' first limit. Zero minutes means already full. */
   rw?: { k: string; m: number };
-  /** When a limit runs out before its reset, at most 17 chars ("FULL ~3:40PM", "FULL ~TUE 5PM", "FULL ~JAN 12"), with the window's code in front when it is not the fullest one ("M FULL ~THU 12AM"). Omitted while every limit lasts. */
+  /** When a limit runs out before its reset, at most 17 chars ("OUT ~3:40PM", "OUT ~TUE 5PM", "OUT ~JAN 12"), with the window's code in front when it is not the fullest one ("M OUT ~THU 12AM"). Omitted while every limit lasts. */
   eta?: string;
+  /** Whole minutes until that run-out. Sent with `eta`. */
+  em?: number;
+  /**
+   * The outlook's colour, the same as the dashboard's badge. With `eta`, how urgent the run-out is ("crit": within a
+   * day, and locked out for at least a tenth of the limit's length). Without it, "warn" means a limit only just lasts.
+   * Omitted when there is nothing to say; older firmware ignores it.
+   */
+  ol?: "warn" | "crit";
   /** Warn threshold, percent (the feed's warnAt; 70 by default). Drawn as a tick on dials and bars. */
   wa?: number;
   /** Crit threshold, percent (the feed's critAt; 90 by default). */

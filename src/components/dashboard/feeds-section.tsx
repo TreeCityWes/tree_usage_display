@@ -13,9 +13,12 @@ export const SORTS: { value: SortKey; label: string }[] = [
   { value: "reset", label: "Next reset" },
 ];
 
-/** The last card fills its row, so the grid never ends in a hole. */
-const LAST =
-  "@[41rem]:@max-[62rem]:last:odd:col-span-2 @[62rem]:last:nth-[3n+1]:col-span-3 @[62rem]:last:nth-[3n+2]:col-span-2";
+/** Every row is full: threes, and pairs at the end where the count does not divide (5 is 3 and 2, 4 is 2 and 2). */
+function span(i: number, n: number): string {
+  if (n === 1) return "@[41rem]:col-span-2 @[62rem]:col-span-6";
+  const pairs = n === 2 ? 2 : [0, 4, 2][n % 3];
+  return cn("@[41rem]:@max-[62rem]:last:odd:col-span-2", i >= n - pairs ? "@[62rem]:col-span-3" : "@[62rem]:col-span-2");
+}
 
 type Props = {
   list: Entry[];
@@ -78,9 +81,9 @@ export function FeedsSection({ list, now, prefs, onPrefs, onOpen, className }: P
               </div>
             ) : (
               <div className="@container">
-                <ul className="grid gap-4 @[41rem]:grid-cols-2 @[62rem]:grid-cols-3">
-                  {group.list.map((entry) => (
-                    <FeedCard key={entry.feed.id} entry={entry} now={now} onOpen={onOpen} lone={list.length === 1} className={LAST} />
+                <ul className="grid gap-4 @[41rem]:grid-cols-2 @[62rem]:grid-cols-6">
+                  {group.list.map((entry, i) => (
+                    <FeedCard key={entry.feed.id} entry={entry} now={now} onOpen={onOpen} lone={list.length === 1} className={span(i, group.list.length)} />
                   ))}
                 </ul>
               </div>

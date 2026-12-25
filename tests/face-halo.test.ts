@@ -268,7 +268,7 @@ describe("halo face", () => {
 
   it("shows every window's percent, reset, dollar text and the ETA on the single view", () => {
     const one = feed("CLAUDE", [win("5H", 62, 134, { d: "$4.00" }), win("W", 41, 4000), win("M", 12, 9000)], {
-      eta: "FULL ~3:40PM",
+      eta: "OUT ~3:40PM",
       pd: "$9.60",
     });
     const markup = html(
@@ -289,7 +289,7 @@ describe("halo face", () => {
     expect(markup).toContain("RESET");
     expect(markup).toContain("$4.00");
     expect(markup).toContain("$9.60");
-    expect(markup).toContain("FULL ~3:40PM");
+    expect(markup).toContain("OUT ~3:40PM");
     expect(markup).toContain("5 HOUR");
     expect(HALO_RETURN_MS).toBe(60_000);
   });

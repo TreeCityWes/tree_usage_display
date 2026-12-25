@@ -422,12 +422,20 @@ export function pctText(pct: number, idle: boolean, waiting: boolean): string {
   return p > 999 ? "999+" : `${p}%`;
 }
 
-/** cydDurFull, the phone's resetDuration: `32M`, `4H 59M`, `3D 13H`. */
 /** cydEtaShort: a run-out without its word, `~SUN 4AM`; a window's code stays, `W ~SAT 11PM`. */
-export const etaShort = (eta: string): string => eta.replace("FULL ", "");
+export const etaShort = (eta: string): string => eta.replace("OUT ", "");
 /** cydEtaBrief: where that is still too long, a later day keeps its day (`W ~SAT`) and a time today loses its `~` (`5H 10:40PM`). */
 export const etaBrief = (eta: string): string => etaShort(eta).replace(/~(\S+) \S+$|~/, (_, day?: string) => (day ? `~${day}` : ""));
 
+/** cydEtaHour: a time today without its minutes, `5H ~10PM`. */
+const etaHour = (eta: string): string => (etaShort(eta).includes(":") ? etaShort(eta).replace(/:\d+/, "") : etaBrief(eta));
+/** cydEtaFit: the longest form that fits maxW, else "". */
+export const etaFit = (eta: string, maxW: number, measure: (s: string) => number): string =>
+  [eta, etaShort(eta), etaBrief(eta), etaHour(eta)].find((t) => measure(t) <= maxW) ?? "";
+/** cydEtaKey: the code of the window it belongs to when that is not the fullest one. */
+export const etaKey = (eta: string): string => (eta.includes(" OUT ") ? eta.slice(0, eta.indexOf(" OUT ")) : "");
+
+/** cydDurFull, the phone's resetDuration: `32M`, `4H 59M`, `3D 13H`. */
 export function durFull(min: number): string {
   const m = Math.max(0, min);
   if (m >= 1440) return `${idiv(m, 1440)}D ${idiv(m % 1440, 60)}H`;
@@ -451,7 +459,7 @@ function dollarText(disp: string, pd: string, word: string): string | null {
 }
 
 /**
- * cydRaStatusText: the state word, the run-out (`FULL ~SUN 4AM`, `~SUN 4AM`), a live BAL window's dollar text, the
+ * cydRaStatusText: the state word, the run-out (`OUT ~SUN 4AM`, `~SUN 4AM`), a live BAL window's dollar text, the
  * soonest reset (idle and BAL skipped), then the spend. Forms longest first,
  * the first that fits the page's status room wins (`RESET 4H 59M`, `4H 59M`,
  * `4H`; `$8.85 LEFT`, `$8.85`; `$2.10 SPENT`, `$2.10`); short-form pages skip
@@ -545,8 +553,8 @@ export function rosterLayout(feeds: DeviceFeed[], landscape: boolean): RosterGeo
   const names = ins.map((f) => f.name);
   let statuses = ins.map((f) => rosterStatusText(p, f));
   const resets = () => statuses.filter((s) => s.kind === "reset" || s.kind === "eta");
-  const withWord = () => resets().filter((s) => /^RESET |FULL /.test(s.text)).length;
-  // The word (RESET, or a run-out's FULL) is all or nothing on a page: one reset too long for it (`RESET
+  const withWord = () => resets().filter((s) => /^RESET |OUT /.test(s.text)).length;
+  // The word (RESET, or a run-out's OUT) is all or nothing on a page: one reset too long for it (`RESET
   // 3D 13H` misses the 84 px landscape column, `RESET 32M` fits) drops it
   // from every row. cydRaLayout.
   if (withWord() > 0 && withWord() < resets().length) {

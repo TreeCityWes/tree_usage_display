@@ -7,6 +7,7 @@ import { CYD_FACE_PREVIEWS } from "@/components/cyd-faces";
 import { cydFaceBox, cydFaceHit, type CydRect } from "@/lib/cyd-face";
 import { canopyCell, drawCanopy } from "@/lib/cyd-faces/canopy";
 import { boardRow, boardTexts, drawDepartures, flapsMs } from "@/lib/cyd-faces/departures";
+import { drawFlood } from "@/lib/cyd-faces/flood";
 import * as glyphs from "@/lib/cyd-faces/glyphs";
 import { CydScene, inkColor, kitFeed, type KitFeed } from "@/lib/cyd-faces/kit";
 import { drawNumerals, numeralsPlan, numeralsStage } from "@/lib/cyd-faces/numerals";
@@ -32,7 +33,8 @@ for (const line of read("firmware/tests/golden/face_scenes.txt")) {
           return { k: v[0], pct: Number(v[1]), lv: Number(v[2]), resetMin: Number(v[3]), idle: v[4] === "1", disp: v[5] };
         })
       : [];
-    feedsById.set(p[0], { name: p[1], state: Number(p[2]), pd: p[5], eta: p[6], dial: dialWindow(w), w });
+    const [eta, ol = "0", em = "-1"] = p[6].split(",");
+    feedsById.set(p[0], { name: p[1], state: Number(p[2]), wa: Number(p[3]), ca: Number(p[4]), pd: p[5], eta, ol: Number(ol), em: Number(em), dial: dialWindow(w), w });
   } else if (line.startsWith("scene ")) {
     const dump = p[0].startsWith("*");
     scenes.push({ name: p[0].slice(dump ? 1 : 0), link: p[1] !== "0", day: p[1] === "L", dump, feeds: p[2].split(" ").map((id) => feedsById.get(id)!) });
@@ -50,6 +52,7 @@ const DRAW: Record<string, (d: CydScene, box: CydRect, feeds: readonly KitFeed[]
   canopy: drawCanopy,
   departures: (d, box, feeds) => drawDepartures(d, box, feeds),
   numerals: drawNumerals,
+  flood: drawFlood,
 };
 
 function table(face: string): string[] {
@@ -76,14 +79,14 @@ function table(face: string): string[] {
   return out;
 }
 
-describe.each(["canopy", "departures", "numerals"])("%s on the CYD", (face) => {
+describe.each(["canopy", "departures", "numerals", "flood"])("%s on the CYD", (face) => {
   it("draws the rectangles the firmware draws", () => {
     const golden = read(`firmware/tests/golden/face_${face}.txt`).filter((l) => l && !l.startsWith("#"));
     expect(table(face)).toEqual(golden);
   });
 
   const device: DeviceFeed[] = [
-    { id: "a", n: "Claude", u: "%", p: 93, lv: "crit", g: 0, wa: 70, ca: 90, eta: "FULL ~3:40PM", w: [{ k: "5H", u: 93, l: 100, p: 93, lv: "crit", r: 60 }] },
+    { id: "a", n: "Claude", u: "%", p: 93, lv: "crit", g: 0, wa: 70, ca: 90, eta: "OUT ~3:40PM", w: [{ k: "5H", u: 93, l: 100, p: 93, lv: "crit", r: 60 }] },
     { id: "b", n: "OPENAI API", u: "usd", p: 71, lv: "warn", g: 0, wa: 70, ca: 90, pd: "$184.08", w: [{ k: "BAL", u: 71, l: 100, p: 71, lv: "warn", r: Number.NaN, d: "$184.08" }] },
     { id: "c", n: "KIMI", u: "%", p: 0, lv: "ok", g: 0, wa: 70, ca: 90, w: [] },
     { id: "d", n: "GROK", u: "%", p: 12, lv: "ok", g: 1, wa: 70, ca: 90, w: [{ k: "W", u: 12, l: 100, p: 12, lv: "ok", r: 900 }] },
@@ -115,10 +118,10 @@ describe.each(["canopy", "departures", "numerals"])("%s on the CYD", (face) => {
 describe("the feed as the firmware holds it", () => {
   it("cuts and folds a payload's feed as the parser does", () => {
     const f = kitFeed({
-      id: "x", n: "A VERY LONG PLAN NAME INDEED", u: "%", p: 5, lv: "ok", g: 0, st: 1, wa: 70, ca: 90, pd: "$12345.678", eta: "FULL ~11:59PM TOMORROW",
+      id: "x", n: "A VERY LONG PLAN NAME INDEED", u: "%", p: 5, lv: "ok", g: 0, st: 1, wa: 70, ca: 90, pd: "$12345.678", eta: "OUT ~11:59PM TOMORROW",
       w: [{ k: "5H", u: 0, l: 0, p: 40, lv: "crit", r: 30, i: 1 }, { k: "W", u: 0, l: 0, p: 5, lv: "ok", r: 30 }],
     } as DeviceFeed);
-    expect(f).toMatchObject({ name: "A VERY LONG PLAN NA", state: 2, pd: "$12345.67", eta: "FULL ~11:59PM TOM", dial: 1 });
+    expect(f).toMatchObject({ name: "A VERY LONG PLAN NA", state: 2, pd: "$12345.67", eta: "OUT ~11:59PM TOMO", dial: 1 });
     expect(f.w[0]).toMatchObject({ pct: 0, lv: 0, resetMin: -1, idle: true });
   });
 });

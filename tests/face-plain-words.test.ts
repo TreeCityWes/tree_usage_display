@@ -62,13 +62,13 @@ describe("plain readings", () => {
   });
 
   it("turns the projection into a sentence and passes unknown text through", () => {
-    expect(etaSentence("FULL ~3:40PM").replace(/ /g, " ")).toBe("At this pace, full around 3:40 pm");
-    expect(etaSentence("FULL ~TUE 5PM").replace(/\u00a0/g, " ")).toBe("At this pace, full around Tue 5 pm");
-    expect(etaSentence("FULL ~JAN 12").replace(/\u00a0/g, " ")).toBe("At this pace, full around Jan 12");
-    expect(etaForms("FULL ~3:40PM")).toEqual(["Full at about 3:40PM", "Full ~3:40PM"]);
-    expect(etaForms("FULL ~TUE 5PM")).toEqual(["Full about Tue 5PM", "Full ~Tue 5PM"]);
-    expect(etaForms("FULL ~JAN 12")).toEqual(["Full about Jan 12", "Full ~Jan 12"]);
-    expect(etaForms("FULL NOW")).toEqual(["Full now"]);
+    expect(etaSentence("OUT ~3:40PM").replace(/ /g, " ")).toBe("At this pace, out around 3:40 pm");
+    expect(etaSentence("OUT ~TUE 5PM").replace(/\u00a0/g, " ")).toBe("At this pace, out around Tue 5 pm");
+    expect(etaSentence("OUT ~JAN 12").replace(/\u00a0/g, " ")).toBe("At this pace, out around Jan 12");
+    expect(etaForms("OUT ~3:40PM")).toEqual(["Out at about 3:40PM", "Out ~3:40PM"]);
+    expect(etaForms("OUT ~TUE 5PM")).toEqual(["Out about Tue 5PM", "Out ~Tue 5PM"]);
+    expect(etaForms("OUT ~JAN 12")).toEqual(["Out about Jan 12", "Out ~Jan 12"]);
+    expect(etaForms("OUT NOW")).toEqual(["Out now"]);
     expect(etaSentence("SOON")).toBe("SOON");
     expect(etaSentence(undefined)).toBe("");
   });
@@ -89,7 +89,7 @@ describe("plain readings", () => {
       feed("stale", [win("W", 98)], { st: 1 }),
       feed("idle", [idle("5H")]),
       feed("calm", [win("W", 60)]),
-      feed("calm-eta", [win("W", 20)], { eta: "FULL ~3:40PM" }),
+      feed("calm-eta", [win("W", 20)], { eta: "OUT ~3:40PM" }),
       feed("warn", [win("W", 75)]),
       feed("crit", [win("W", 95)]),
     ];

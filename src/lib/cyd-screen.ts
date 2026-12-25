@@ -178,7 +178,8 @@ export function footerView(payload: DevicePayload | null, offline: boolean, last
   const feeds = screenFeeds(payload);
   const { w } = panelSize(payload?.o === 1);
   const fresh = feeds.filter((f) => f.w.length > 0 && f.st !== 1 && f.g !== 1);
-  const crit = fresh.some((f) => f.lv === "crit");
+  const crit = fresh.some((f) => f.lv === "crit" || f.ol === "crit");
+  const tight = fresh.filter((f) => f.lv === "ok" && !f.eta && f.ol === "warn").length;
   const alerts = payload?.a ?? 0;
   const pips = offline || !fresh.length || feeds.length <= 1 ? 0 : Math.min(9, feeds.length + 1);
   const width = pips ? pips * PIP_W + (pips - 1) * PIP_GAP : 0;
@@ -186,7 +187,7 @@ export function footerView(payload: DevicePayload | null, offline: boolean, last
   const view = { pips, pipX: (i: number) => x0 + i * (PIP_W + PIP_GAP) };
   if (offline) return { ...view, text: `LINK LOST ${lastGood}`, ink: "warn" };
   if (!fresh.length) return { ...view, text: "NO FRESH DATA", ink: "dim" };
-  if (alerts <= 0) return { ...view, text: "NOMINAL", ink: "dim" };
+  if (alerts <= 0) return tight ? { ...view, text: `${tight} TIGHT`, ink: "warn" } : { ...view, text: "NOMINAL", ink: "dim" };
   const words = `${alerts} ALERT${alerts === 1 ? "" : "S"}`;
   const left = pips ? x0 + width + 6 : w / 2;
   return { ...view, text: tw2(words) <= w - CYD_EDGE - left ? words : `${alerts}`, ink: crit ? "crit" : "warn" };
@@ -228,7 +229,7 @@ export type DetailView = {
   word: string;
   wordIdle: boolean;
   status: string;
-  statusTone: "dim" | "warn";
+  statusTone: "dim" | "eta";
   /** `used / limit`, only for a feed with one live window. */
   usedLimit: string;
   rows: DetailRow[];
@@ -263,9 +264,9 @@ export function detailView(device: DeviceFeed, landscape: boolean): DetailView {
   const age = device.st === 1 && typeof device.age === "number" ? durShort(device.age) : "";
   const eta = (device.eta ?? "").slice(0, 17);
   let status = "";
-  let tone: "dim" | "warn" = "dim";
+  let tone: "dim" | "eta" = "dim";
   if (state) status = stateHelp(state, age, statusW);
-  else if (eta) [status, tone] = [eta, "warn"];
+  else if (eta) [status, tone] = [eta, "eta"];
   else if (dw && dw.k !== "BAL" && dw.resetMin >= 0) status = `RESET ${durFull(dw.resetMin)}`;
   else if (feed.pd) status = `${feed.pd} ${dw?.k === "BAL" ? "LEFT" : "SPENT"}`;
 

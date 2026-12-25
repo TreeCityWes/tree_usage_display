@@ -13,7 +13,7 @@
 
 "use client";
 
-import { shortNote } from "@/lib/faces/plain-words";
+import { etaParts, shortNote } from "@/lib/faces/plain-words";
 import { memo, useMemo, type ReactNode } from "react";
 import { BARE_BUTTON, Numerals, plateInk, SANS, sameCellProps, tweenOf, useFeedSelection, useTweenDelay } from "@/components/faces/meridian-tessera-shared";
 import type { FaceProps } from "@/components/faces/types";
@@ -23,7 +23,7 @@ import { arcPath, clamp, estW, faceGrid, fitEst, numText, numW, orderedWindows, 
 import { gaugeFor, tesseraSingle, tesseraTile, type TesseraGauge } from "@/lib/faces/tessera-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
+import { etaTone, feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const DEFAULT_WA = 70;
@@ -36,6 +36,7 @@ type Paint = {
   quiet: string;
   label: string;
   warnInk: string;
+  critInk: string;
   fill: (w: DeviceWindow) => string;
   track: string;
   warn: string;
@@ -51,6 +52,7 @@ function paintFor(spec: ThemeSpec, muted: boolean, offline: boolean): Paint {
     quiet,
     label: muted ? quiet : plateInk(spec, spec.accent),
     warnInk: offline ? quiet : plateInk(spec, spec.warn),
+    critInk: offline ? quiet : plateInk(spec, spec.crit),
     fill: (w) => (muted ? spec.dim : w.lv === "ok" ? spec.glow : levelColor(spec, w.lv)),
     track: spec.line,
     warn: muted ? spec.dim : spec.warn,
@@ -257,7 +259,7 @@ function Tubes({ b, wins, wa, ca, C, snap }: { b: Box; wins: DeviceWindow[]; wa:
   );
 }
 
-type Row = { kind: "strip"; win: DeviceWindow } | { kind: "note"; left: string; right: string; warn: boolean };
+type Row = { kind: "strip"; win: DeviceWindow } | { kind: "note"; left: string; right: string; tone?: "warn" | "crit" };
 
 const moneyText = (w: DeviceWindow) => (w.d ? `${w.d} ${w.k === "BAL" ? "LEFT" : "SPENT"}` : "");
 
@@ -270,13 +272,13 @@ function tileRows(feed: DeviceFeed, wins: DeviceWindow[], state: string | null, 
   else if (primary && !isIdle(primary)) {
     if (primary.k !== "BAL" && hasReset(primary)) notes.push(`RESETS ${resetDuration(primary.r)}`);
     const pace = paceText(primary);
-    if (pace && split) notes.push(`PACE ${pace}`);
+    if (pace && split && !etaParts(feed.eta)?.window) notes.push(`PACE ${pace}`);
     const money = feed.pd ? `${feed.pd} ${primary.k === "BAL" ? "LEFT" : "SPENT"}` : moneyText(primary);
     if (money) notes.push(money);
   }
   if (notes.length === 0 && primary) notes.push(WINDOW_WORDS[primary.k] ?? primary.k);
-  const eta: Row[] = !state && feed.eta ? [{ kind: "note", left: feed.eta, right: "", warn: true }] : [];
-  const rest: Row[] = split ? notes.map((left) => ({ kind: "note", left, right: "", warn: false })) : notes.length ? [{ kind: "note", left: notes[0], right: notes[1] ?? "", warn: false }] : [];
+  const eta: Row[] = !state && feed.eta ? [{ kind: "note", left: feed.eta, right: "", tone: etaTone(feed) }] : [];
+  const rest: Row[] = split ? notes.map((left) => ({ kind: "note", left, right: "" })) : notes.length ? [{ kind: "note", left: notes[0], right: notes[1] ?? "" }] : [];
   return [...eta, ...strips, ...rest].slice(0, Math.max(0, max));
 }
 
@@ -287,13 +289,13 @@ function Rows({ rows, area, size, pitch, C, snap }: { rows: Row[]; area: Box; si
       {rows.map((row, i) => {
         const by = r2(y0 + i * pitch + size * 0.84);
         if (row.kind === "note") {
-          // A note too long for its line drops its first word ("RESETS", "FULL") before it is cut.
+          // A note too long for its line drops its first word ("RESETS", "OUT") before it is cut.
           const whole = estW(row.left, size, 0.64, size * 0.04) <= area.w || !row.left.includes(" ");
           const left = fitEst(whole ? row.left : shortNote(row.left), area.w, size, 0.64, size * 0.04);
           const right = row.right && estW(left, size, 0.64, size * 0.04) + 10 + estW(row.right, size, 0.64, size * 0.04) <= area.w ? row.right : "";
           return (
             <g key={i}>
-              <text x={r2(area.x)} y={by} fill={row.warn ? C.warnInk : C.quiet} fontSize={size} fontWeight={row.warn ? 700 : 500} letterSpacing="0.04em">
+              <text x={r2(area.x)} y={by} fill={row.tone ? C[`${row.tone}Ink`] : C.quiet} fontSize={size} fontWeight={row.tone ? 700 : 500} letterSpacing="0.04em">
                 {left}
               </text>
               {right && (
@@ -483,7 +485,7 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
           {fitEst(feed.n, L.head.w - 2 * hp - 2 - noteW, nameSize, 0.68, nameSize * 0.03)}
         </text>
         {note && (
-          <text x={r2(L.head.x + L.head.w - hp)} y={r2(headY + noteSize * 0.34)} textAnchor="end" fill={!state && feed.eta ? C.warnInk : C.quiet} fontSize={noteSize} fontWeight={700} letterSpacing="0.06em">
+          <text x={r2(L.head.x + L.head.w - hp)} y={r2(headY + noteSize * 0.34)} textAnchor="end" fill={!state && feed.eta ? C[`${etaTone(feed)}Ink`] : C.quiet} fontSize={noteSize} fontWeight={700} letterSpacing="0.06em">
             {note}
           </text>
         )}

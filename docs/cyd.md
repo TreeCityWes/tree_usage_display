@@ -78,11 +78,11 @@ Reserve the server's address in your router, so it does not change.
 
 During quiet hours the screen is dark. A tap or a press wakes it for 30 seconds.
 
-`FULL ~3:40PM` means a limit will run out at that time if you keep up the pace. A later day is named, as in `FULL ~TUE 5PM`. If the time belongs to another limit than the large number's, it says which, as in `M FULL ~THU 12AM` for the month. `STALE` means the server has had no new reading for that feed, and its page says for how long. `SIGN IN`, on Drawer Meters, means a program on the server has to be signed in again. `2 ALERTS` counts feeds that are at or over a mark, or on course to run out early.
+`OUT ~3:40PM` means a limit will run out at that time if you keep up the pace. It stands where the reset would be. Departures and Numerals count down to it instead, as in `OUT IN 46M`. It is red when it is less than a day away and will lock you out for a good part of the limit, and amber otherwise. A later day is named, as in `OUT ~TUE 5PM`. If the time belongs to another limit than the large number's, it says which, as in `M OUT ~THU 12AM` for the month. `STALE` means the server has had no new reading for that feed, and its page says for how long. `SIGN IN`, on Drawer Meters, means a program on the server has to be signed in again. `2 ALERTS` counts feeds that are at or over a mark, or on course to run out early. With no alerts, `1 TIGHT` counts feeds that will only just last, and `NOMINAL` means all is well.
 
 ### Runway on Drawer Meters
 
-With three, five or seven feeds, Drawer Meters has a spare gauge, and firmware 0.7.0 or newer uses it for **Runway**: the first limit expected to fill before it resets, and about how long that takes. It can be another limit than the highest one on the dials. `FULL` means a limit is already reached. `NONE DUE` means no limit is on course to fill before it resets. `---` means there is no live reading to forecast from. Dimmed and idle feeds do not count.
+With three, five or seven feeds, Drawer Meters has a spare gauge, and firmware 0.7.0 or newer uses it for **Runway**: the first limit expected to fill before it resets, and about how long that takes. It can be another limit than the highest one on the dials. `OUT` means a limit is already reached. `NONE DUE` means no limit is on course to fill before it resets. `---` means there is no live reading to forecast from. Dimmed and idle feeds do not count.
 
 ### The light
 

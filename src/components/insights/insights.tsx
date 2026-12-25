@@ -70,7 +70,7 @@ export function Insights() {
       )}
       <Headline summary={headline}>{next && <p>Next to reset: {next.label}, {next.name}, {whenWords(next.at, now)}.</p>}</Headline>
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        <UseNext list={list} feeds={snapshot.feeds} />
+        <UseNext list={list} feeds={snapshot.feeds} now={now} />
         <ResetTimeline resets={resets} now={now} />
       </div>
       <PaceList feeds={roster} now={now} />

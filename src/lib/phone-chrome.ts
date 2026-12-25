@@ -5,7 +5,7 @@
  */
 
 import { clockFace, type ClockFormat } from "@/lib/clock";
-import { feedState, textWidth } from "@/lib/tile-layout";
+import { feedState, isTight, textWidth } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed } from "@/lib/types";
 
 export const HEADER_H = 36;
@@ -131,7 +131,7 @@ export function fitTitle(
   return { text: "", px };
 }
 
-/** The footer's right item, by priority: CACHED, NO FRESH DATA, N ALERTS, NOMINAL. */
+/** The footer's right item, by priority: CACHED, NO FRESH DATA, N ALERTS, N TIGHT, NOMINAL. */
 export function footerRight(
   linkLost: boolean,
   feeds: readonly DeviceFeed[],
@@ -140,7 +140,13 @@ export function footerRight(
   if (linkLost) return { text: "CACHED", tone: "dim" };
   const worst = worstLevel(feeds);
   if (worst === null) return { text: "NO FRESH DATA", tone: "dim" };
-  if (alerts > 0) return { text: `${alerts} ALERT${alerts === 1 ? "" : "S"}`, tone: worst === "ok" ? "warn" : worst };
+  if (alerts > 0) {
+    const urgent = eligibleFeeds(feeds).some((f) => f.lv === "crit" || f.ol === "crit");
+    return { text: `${alerts} ALERT${alerts === 1 ? "" : "S"}`, tone: urgent ? "crit" : "warn" };
+  }
+  // The dashboard's own word for a limit that only just lasts.
+  const tight = feeds.filter(isTight).length;
+  if (tight > 0) return { text: `${tight} TIGHT`, tone: "warn" };
   return { text: "NOMINAL", tone: "dim" };
 }
 

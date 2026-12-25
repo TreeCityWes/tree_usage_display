@@ -4,9 +4,10 @@
  */
 import type { CydRect } from "@/lib/cyd-face";
 import {
-  clampPct, CydScene, idiv, INK, isBal, kitFigure, kitFit, kitInkW, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitPct,
+  clampPct, CydScene, idiv, INK, isBal, kitEta, kitEtaInk, kitFigure, kitFit, kitInkW, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitOut, kitPct,
   kitStateWord, kitText, kitWidth, L, M, S, XN, XW, type KitFeed, type KitWin,
 } from "@/lib/cyd-faces/kit";
+import { etaKey } from "@/lib/roster-layout";
 
 export type NumeralsCydPlan = {
   land: boolean;
@@ -58,7 +59,9 @@ export function numeralsUrgency(f: KitFeed): number {
   if (f.state === 3) return 1000 + p;
   if (f.state === 2) return 2000 + p;
   if (!w) return 3000;
-  return 10000 * (w.lv + 1) + (f.eta ? 2000 : 0) + p;
+  if (w.pct >= 100) return 70000 + p;
+  if (f.ol >= 2 && kitEta(f)) return 50000 + 10 * (1440 - (f.em < 0 || f.em > 1440 ? 1440 : f.em)) + idiv(p, 100);
+  return 10000 * (w.lv + 1) + (kitEta(f) ? 2000 : 0) + p;
 }
 export function numeralsStage(feeds: readonly KitFeed[]): number {
   let best = 0;
@@ -178,13 +181,16 @@ function drawStage(d: CydScene, p: NumeralsCydPlan, f: KitFeed): void {
   const nf = kitWidth(M, f.name) <= p.nameW ? M : S;
   kitText(d, nf, kitFit(nf, f.name, p.nameW), p.nameX, p.nameY + (17 - nf.cap), text);
 
-  const state = kitStateWord(f.state);
   const say = numeralsSay(f, d.linkUp);
   const sayInk = w && !muted && w.lv ? level : INK.dim;
-  const next = kitNext(f, w);
-  const what = next[0] !== "$" ? "RESETS IN" : isBal(w) ? "LEFT" : "SPENT";
-  const nextInk = muted ? INK.dim : text;
-  const etaInk = d.linkUp ? INK.warn : INK.dim;
+  // The run-out before the reset: a plan that stops first is not helped by one that comes later.
+  const left = w && w.pct < 100 ? kitOut(f) : "";
+  const next = left || kitNext(f, w);
+  const out = etaKey(f.eta) ? `${etaKey(f.eta)} OUT` : "OUT";
+  const what = left ? `${out} IN` : next[0] !== "$" ? "RESETS IN" : isBal(w) ? "LEFT" : "SPENT";
+  const etaInk = kitEtaInk(f, d.linkUp);
+  const nextInk = left ? etaInk : muted ? INK.dim : text;
+  const whatInk = left ? etaInk : INK.dim;
   if (p.land) {
     let y = p.wordY;
     const line = (t: string, ink: number) => {
@@ -194,9 +200,9 @@ function drawStage(d: CydScene, p: NumeralsCydPlan, f: KitFeed): void {
     };
     if (w) line(limit(w.k), muted ? INK.dim : INK.accent);
     line(say, sayInk);
-    if (w && !state) line(f.eta, etaInk);
+    if (w) line(kitEta(f), etaInk);
     if (!next) return;
-    kitText(d, S, what, p.nextX, p.nextY - 15, INK.dim);
+    kitText(d, S, what, p.nextX, p.nextY - 15, whatInk);
     const big = kitWidth(L, next) <= p.wordW ? L : M;
     kitText(d, big, next, p.nextX, p.nextY + 27 - big.cap, nextInk);
     return;
@@ -207,17 +213,19 @@ function drawStage(d: CydScene, p: NumeralsCydPlan, f: KitFeed): void {
     right -= kitWidth(big, next);
     kitText(d, big, next, right, p.nextY + 27 - big.cap, nextInk);
     const two = next[0] !== "$";
-    const lw = kitWidth(S, two ? "RESETS" : what);
+    const head = left ? out : "RESETS";
+    const lw = kitWidth(S, two ? head : what);
     right -= lw + 6;
-    if (two) kitText(d, S, "RESETS", right, p.nextY, INK.dim);
+    if (two) kitText(d, S, head, right + lw - kitWidth(S, head), p.nextY, whatInk);
     const foot = two ? "IN" : what;
-    kitText(d, S, foot, right + lw - kitWidth(S, foot), p.nextY + 16, INK.dim);
+    kitText(d, S, foot, right + lw - kitWidth(S, foot), p.nextY + 16, whatInk);
     right -= 8;
   }
   const top = w ? limit(w.k) : say;
-  const low = !w ? "" : say || f.eta;
+  const eta = w ? kitEta(f) : "";
+  const low = !w ? "" : eta || say;
   kitText(d, S, kitFit(S, top, right - p.wordX), p.wordX, p.wordY, w && !muted ? INK.accent : INK.dim);
-  kitText(d, S, kitFit(S, low, right - p.wordX), p.wordX, p.wordY + 16, say ? sayInk : etaInk);
+  kitText(d, S, kitFit(S, low, right - p.wordX), p.wordX, p.wordY + 16, eta ? etaInk : sayInk);
 }
 
 /** cydFaceNumerals. */

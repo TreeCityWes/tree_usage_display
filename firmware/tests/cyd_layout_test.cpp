@@ -92,8 +92,8 @@ static void rowText() {
   cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "", "5H", 1440, "");
   assert(!strcmp(s1, "RESET 23H 59M") && !strcmp(s2, "RESET 1D 0H"));
   // An ETA hides the reset, so a minute changes nothing there.
-  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "FULL ~3:40PM", "5H", 239, "");
-  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "FULL ~3:40PM", "5H", 238, "");
+  cydStatusText(s1, sizeof(s1), CYD_STATE_NONE, "OUT ~3:40PM", "5H", 239, "");
+  cydStatusText(s2, sizeof(s2), CYD_STATE_NONE, "OUT ~3:40PM", "5H", 238, "");
   assert(!strcmp(s1, s2));
 }
 
@@ -137,6 +137,22 @@ static void footer() {
   assert(cydFooterKind(false, false, 0, 2) == CYD_FOOT_NO_FRESH);
   assert(cydFooterKind(false, false, 2, 1) == CYD_FOOT_ALERTS);
   assert(cydFooterKind(false, false, 2, 0) == CYD_FOOT_NOMINAL);
+  assert(cydFooterKind(false, false, 2, 0, 1) == CYD_FOOT_TIGHT);
+  assert(cydFooterKind(false, false, 2, 1, 1) == CYD_FOOT_ALERTS);
+  assert(cydFooterKind(false, true, 2, 0, 1) == CYD_FOOT_LINK_LOST);
+  {  // a run-out loses its words, never its time, as the room shrinks
+    char t[18];
+    const auto cells = [](const char* s) { return (int)strlen(s); };
+    for (int room = 0; room <= 17; room++) {
+      cydEtaFit(t, sizeof(t), "5H OUT ~3:44AM", room, cells);
+      assert((int)strlen(t) <= room);
+      assert(!*t || strchr(t, '3'));
+    }
+    cydEtaKey(t, sizeof(t), "5H OUT ~3:44AM");
+    assert(!strcmp(t, "5H"));
+    cydEtaKey(t, sizeof(t), "OUT ~3:44AM");
+    assert(!*t);
+  }
   char buf[16];
   cydAlertText(buf, sizeof(buf), 1, true);
   assert(!strcmp(buf, "1 ALERT"));
@@ -269,13 +285,13 @@ static void durations() {
 static void status() {
   char b[32];
   // The state word outranks everything.
-  assert(cydStatusText(b, sizeof(b), CYD_STATE_STALE, "FULL ~12:40PM", "5H", 30, "$1.00") == CYD_STATUS_STATE);
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_STALE, "OUT ~12:40PM", "5H", 30, "$1.00") == CYD_STATUS_STATE);
   assert(!strcmp(b, "STALE"));
   assert(cydStatusText(b, sizeof(b), CYD_STATE_WAITING, "", nullptr, -1, "") == CYD_STATUS_STATE);
   assert(!strcmp(b, "WAITING"));
   // Then the ETA, then the full reset, then the dollar text.
-  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "FULL ~12:40PM", "5H", 134, "$1.00") == CYD_STATUS_ETA);
-  assert(!strcmp(b, "FULL ~12:40PM"));
+  assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "OUT ~12:40PM", "5H", 134, "$1.00") == CYD_STATUS_ETA);
+  assert(!strcmp(b, "OUT ~12:40PM"));
   assert(cydStatusText(b, sizeof(b), CYD_STATE_NONE, "", "5H", 134, "$12.40") == CYD_STATUS_RESET);
   assert(!strcmp(b, "RESET 2H 14M"));
   // A missing reset falls through to the dollar text; so does a BAL window, which reads LEFT.
@@ -617,9 +633,9 @@ static void detailFonts() {
   const CydDetail p = cydDetail(false), l = cydDetail(true);
   // Status slot: the full reset forms, the showreel ETA and the dollar text fit the 152 px landscape slot.
   assert(kFont2("RESET 2H 14M") <= l.statusW && kFont2("RESET 23H 59M") <= l.statusW);
-  assert(kFont2("RESET 99D 23H") <= l.statusW && kFont2("FULL ~12:40PM") <= l.statusW);
+  assert(kFont2("RESET 99D 23H") <= l.statusW && kFont2("OUT ~12:40PM") <= l.statusW);
   // The ETA forms that name a day (formatEta in quotas.ts), at their widest.
-  assert(kFont2("FULL ~WED 12AM") <= l.statusW && kFont2("FULL ~MAR 30") <= l.statusW);
+  assert(kFont2("OUT ~WED 12AM") <= l.statusW && kFont2("OUT ~MAR 30") <= l.statusW);
   assert(kFont2("$1234.56 SPENT") <= l.statusW && kFont2("$99.99 LEFT") <= l.statusW);
   assert(l.statusW < p.statusW && p.statusW == 224);
   // Window words fit their 60 px slot, so the full word always shows.

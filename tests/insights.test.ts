@@ -217,7 +217,7 @@ describe("feedOutlook", () => {
     // One point every 3 minutes, 40 to go.
     expect(snap.windows.hour.fullAt).toBe(NOW + 2 * HOUR);
     expect(snap.eta).toBe(formatEta(NOW + 2 * HOUR));
-    expect(snap.eta).toBe("FULL ~12:00PM");
+    expect(snap.eta).toBe("OUT ~12:00PM");
     const o = feedOutlook(snap, NOW);
     expect(o.sentence).toBe("At the current rate the 5-hour limit runs out around 12 PM, an hour before it resets.");
     expect(snap).toMatchObject({ source: "claude", warnAt: 70, critAt: 90 });

@@ -17,9 +17,11 @@ import {
   windowName,
   windowSentence,
   type Severity,
+  etaBare,
+  outWords,
 } from "@/lib/faces/plain-words";
 import type { ThemeSpec } from "@/lib/theme";
-import { feedState, hasReset, isIdle, pctText, tileDescription, type Box } from "@/lib/tile-layout";
+import { etaTone, feedState, hasReset, isIdle, pctText, tileDescription, type Box } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const FONT = "var(--font-numerals), 'Archivo', 'Roboto', 'Helvetica Neue', Arial, sans-serif";
@@ -120,17 +122,17 @@ function Bar({ w, ink, muted, snap }: { w: DeviceWindow | undefined; ink: Inks; 
   );
 }
 
-type ItemProps = { box: Box; title: string; aside: string; w: DeviceWindow | undefined; ink: Inks; muted: boolean; current: boolean; snap: boolean };
+type ItemProps = { box: Box; title: string; aside: string; asideInk?: string; w: DeviceWindow | undefined; ink: Inks; muted: boolean; current: boolean; snap: boolean };
 
 /** One strip cell: name over percent over a thin bar. */
-function StripItem({ box, title, aside, w, ink, muted, current, snap }: ItemProps) {
+function StripItem({ box, title, aside, asideInk, w, ink, muted, current, snap }: ItemProps) {
   const size = box.w >= 88 ? 18 : 16;
   return (
     <span style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "0 5px 3px", boxSizing: "border-box", borderTop: `3px solid ${current ? ink.text : ink.line}` }}>
       <span style={{ ...ONE_LINE, paddingTop: 3, fontSize: 12, fontWeight: 600, fontStretch: box.w >= 88 ? "88%" : "72%", lineHeight: 1.15, color: current && !muted ? ink.text : ink.dim }}>{title}</span>
       <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
         <Value w={w} ink={ink} muted={muted} size={size} />
-        {aside && box.w >= 120 && <span style={{ ...ONE_LINE, fontSize: 13, fontWeight: 500, color: ink.dim }}>{aside}</span>}
+        {aside && box.w >= 120 && <span style={{ ...ONE_LINE, fontSize: 13, fontWeight: 500, color: asideInk ?? ink.dim }}>{aside}</span>}
       </span>
       <Bar w={w} ink={ink} muted={muted} snap={snap} />
     </span>
@@ -142,10 +144,13 @@ const PlanItem = memo(function PlanItem({
 }: { x: number; y: number; w: number; h: number; feed: DeviceFeed; ink: Inks; offline: boolean; current: boolean; snap: boolean; onOpen: (id: string) => void }) {
   const win = headlineWindow(feed);
   const muted = isMuted(feed, offline);
-  const aside = !muted && win && hasReset(win) && win.k !== "BAL" ? plainDuration(win.r, true) : "";
+  // A plan that runs out early says when, where the others print their reset.
+  const early = !muted && feed.eta ? etaBare(feed.eta) : null;
+  const room = w - 10 - 6 - (win ? pctText(win.p).length * 11 + 8 : 0);
+  const aside = early ? (early.find((t) => t.length * 8.6 <= room) ?? "") : !muted && win && hasReset(win) && win.k !== "BAL" ? plainDuration(win.r, true) : "";
   return (
     <button type="button" aria-label={tileDescription(feed)} aria-current={current || undefined} onClick={() => onOpen(feed.id)} style={{ ...BARE_BUTTON, left: x, top: y, width: w, height: h }}>
-      <StripItem box={{ x, y, w, h }} title={feed.n} aside={aside} w={win} ink={ink} muted={muted} current={current} snap={snap} />
+      <StripItem box={{ x, y, w, h }} title={feed.n} aside={aside} asideInk={early ? levelInk(ink, etaTone(feed), ink.text) : undefined} w={win} ink={ink} muted={muted} current={current} snap={snap} />
     </button>
   );
 }, sameCellProps);
@@ -164,7 +169,9 @@ function Words({ feed, win, box, size, nameSize, showName, sign, ink, offline }:
 }) {
   const muted = isMuted(feed, offline);
   const level = win ? severity(win) : "ok";
-  const note = feedState(feed) === "tracked" ? "Tracked only" : muted ? "" : SEVERITY_WORDS[level];
+  const out = muted ? null : outWords(feed);
+  const note = out ? out.text : feedState(feed) === "tracked" ? "Tracked only" : muted ? "" : SEVERITY_WORDS[level];
+  const chip = out ? out.tone : level;
   const eta = muted ? "" : etaSentence(feed.eta);
   const pct = sign && win && !isIdle(win) && pctText(win.p).endsWith("%") ? "% " : "";
   return (
@@ -178,11 +185,11 @@ function Words({ feed, win, box, size, nameSize, showName, sign, ink, offline }:
         <span style={{ fontSize: size, fontWeight: 800, lineHeight: 1.2 }}>
           <span
             style={{
-              padding: level === "ok" ? 0 : "1px 8px",
+              padding: chip === "ok" ? 0 : "1px 8px",
               borderRadius: 3,
-              color: muted ? ink.dim : level === "warn" ? ink.warn : ink.ground,
-              background: !muted && (level === "crit" || level === "full") ? ink.crit : undefined,
-              boxShadow: !muted && level === "warn" ? `inset 0 0 0 2px ${ink.warn}` : undefined,
+              color: muted ? ink.dim : chip === "warn" ? ink.warn : ink.ground,
+              background: !muted && (chip === "crit" || chip === "full") ? ink.crit : undefined,
+              boxShadow: !muted && chip === "warn" ? `inset 0 0 0 2px ${ink.warn}` : undefined,
             }}
           >
             {note}
@@ -218,7 +225,7 @@ function WindowTable({ feed, box, size, showName, nameSize, ink, offline }: { fe
         ))}
       </span>
       <span style={{ display: "flex", alignItems: "baseline", gap: 12, fontSize: 14, lineHeight: 1.3, color: ink.dim }}>
-        <span style={{ flex: 1, minWidth: 0 }}>{state || eta}</span>
+        <span style={{ flex: 1, minWidth: 0 }}>{state || (eta && <span style={{ color: levelInk(ink, etaTone(feed), ink.text) }}>{eta}</span>)}</span>
         <span style={{ flexShrink: 0, color: ink.text, textDecoration: "underline", textUnderlineOffset: 3 }}>All plans</span>
       </span>
     </span>

@@ -150,7 +150,7 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("signal-plan", "graphite", "Graphite", "201F1B 2C2B25 555444 B6B69C F3F0D6 D7DAA8 ABC6EE F3C569 FF9F9D"),
   colorway("drawer-meters", "ivory", "Ivory Card", "181008 282018 483420 887048 F0E0B8 F0A020 984018 F07818 E03020"),
   colorway("drawer-meters", "amber", "Amber Card", "180800 301808 583010 A07840 E8A028 F8D078 801010 F86820 E02018"),
-  colorway("filament-bay", "numitron", "Numitron", "100808 201010 402018 886050 F8E0C0 F86818 F0A040 F0C020 F02818"),
+  colorway("filament-bay", "numitron", "Numitron", "100808 201010 402018 886050 F8E0C0 F0D0A8 C09870 F8A018 F02818"),
   colorway("filament-bay", "vfd", "VFD Phosphor", "000808 081810 103028 308070 C0F8E0 20F090 68D8F0 E0C020 F04048"),
   colorway("halo", "dusk", "Dusk", "100819 210C31 42186B 9C71AD FFDFFF FF28CE 21E7FF FFAE21 FF284A"),
   colorway("halo", "acid", "Acid", "080C10 101829 29394A 73929C E6FFEF C5FF3A FF2894 FF9A21 FF315A"),

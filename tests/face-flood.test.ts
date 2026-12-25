@@ -255,7 +255,7 @@ describe("flood face", () => {
     const one = feed(
       "CLAUDE",
       [win("5H", 62, 134, { d: "$4.00" }), win("W", 41, 4000), win("M", 118, 9000, { d: "$1.25" })],
-      { eta: "FULL ~3:40PM", pd: "$4.00" },
+      { eta: "OUT ~3:40PM", pd: "$4.00" },
     );
     const markup = html(
       createElement(FloodSingleView, {
@@ -276,7 +276,7 @@ describe("flood face", () => {
     expect(markup).toContain("RESET");
     expect(markup).toContain("$4.00");
     expect(markup).toContain("$1.25");
-    expect(markup).toContain("FULL ~3:40PM");
+    expect(markup).toContain("OUT ~3:40PM");
     expect(markup).not.toMatch(/linear-gradient|radial-gradient/);
     expect(FLOOD_RETURN_MS).toBe(60_000);
   });

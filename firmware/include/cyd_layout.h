@@ -89,11 +89,13 @@ static inline int cydPipX(int w, int pips, int i) { return (w - cydPipsWidth(pip
 #define CYD_FOOT_NO_FRESH 2
 #define CYD_FOOT_ALERTS 3
 #define CYD_FOOT_NOMINAL 4
-static inline uint8_t cydFooterKind(bool coldStart, bool linkLost, int eligibleFeeds, int alerts) {
+#define CYD_FOOT_TIGHT 5
+static inline uint8_t cydFooterKind(bool coldStart, bool linkLost, int eligibleFeeds, int alerts, int tight = 0) {
   if (coldStart) return CYD_FOOT_EMPTY;
   if (linkLost) return CYD_FOOT_LINK_LOST;
   if (eligibleFeeds <= 0) return CYD_FOOT_NO_FRESH;
   if (alerts > 0) return CYD_FOOT_ALERTS;
+  if (tight > 0) return CYD_FOOT_TIGHT;
   return CYD_FOOT_NOMINAL;
 }
 // `3 ALERTS`, `1 ALERT`, or just the number when the words do not fit.
@@ -117,9 +119,9 @@ struct CydFooterView {
 };
 template <typename Measure>
 CydFooterView cydFooterView(bool coldStart, bool linkLost, int severity, int alerts, const char* hhmm, int scrW,
-                            int screens, int feeds, Measure measure) {
+                            int screens, int feeds, Measure measure, int tight = 0) {
   CydFooterView v;
-  v.kind = cydFooterKind(coldStart, linkLost, severity >= 0 ? 1 : 0, alerts);
+  v.kind = cydFooterKind(coldStart, linkLost, severity >= 0 ? 1 : 0, alerts, tight);
   const bool takesCentre = v.kind == CYD_FOOT_LINK_LOST || v.kind == CYD_FOOT_NO_FRESH || v.kind == CYD_FOOT_EMPTY;
   v.pips = (uint8_t)(takesCentre ? 0 : cydPipCount(screens, feeds));
   v.ink = CYD_FOOT_INK_DIM;
@@ -135,6 +137,9 @@ CydFooterView cydFooterView(bool coldStart, bool linkLost, int severity, int ale
     cydAlertText(v.text, sizeof(v.text), alerts, true);
     if (measure(v.text) > scrW - CYD_EDGE - left) cydAlertText(v.text, sizeof(v.text), alerts, false);
     v.ink = severity >= 2 ? CYD_FOOT_INK_CRIT : CYD_FOOT_INK_WARN;
+  } else if (v.kind == CYD_FOOT_TIGHT) {  // no limit runs out, but `tight` of the feeds only just last
+    snprintf(v.text, sizeof(v.text), "%d TIGHT", tight);
+    v.ink = CYD_FOOT_INK_WARN;
   } else if (v.kind == CYD_FOOT_NOMINAL) {
     snprintf(v.text, sizeof(v.text), "NOMINAL");
   }
@@ -223,11 +228,11 @@ static inline void cydDurShort(char* out, size_t n, long min) {
   else if (min < 6000) snprintf(out, n, "%ldH", min / 60);
   else snprintf(out, n, "%ldD", min / 1440);
 }
-// A run-out (FeedData.eta) without its word: `FULL ~SUN 4AM` as `~SUN 4AM`. A window's code in front stays:
-// `W FULL ~SAT 11PM` as `W ~SAT 11PM`.
+// A run-out (FeedData.eta) without its word: `OUT ~SUN 4AM` as `~SUN 4AM`. A window's code in front stays:
+// `W OUT ~SAT 11PM` as `W ~SAT 11PM`.
 static inline void cydEtaShort(char* out, size_t n, const char* eta) {
-  const char* word = strstr(eta, "FULL ");
-  if (word) snprintf(out, n, "%.*s%s", (int)(word - eta), eta, word + 5);
+  const char* word = strstr(eta, "OUT ");
+  if (word) snprintf(out, n, "%.*s%s", (int)(word - eta), eta, word + 4);
   else snprintf(out, n, "%s", eta);
 }
 // Where that is still too long: a later day keeps its day (`W ~SAT`), a time today loses its `~` (`5H 10:40PM`).
@@ -237,6 +242,32 @@ static inline void cydEtaBrief(char* out, size_t n, const char* eta) {
   char* sp = strrchr(out, ' ');
   if (about && sp > about) *sp = 0;
   else if (about) memmove(about, about + 1, strlen(about));
+}
+// Shorter still, for a face's narrowest column: a time today without its minutes (`5H ~10PM`).
+static inline void cydEtaHour(char* out, size_t n, const char* eta) {
+  cydEtaShort(out, n, eta);
+  char* from = strchr(out, ':');
+  if (!from) { cydEtaBrief(out, n, eta); return; }
+  char* to = from + 1;
+  while (*to >= '0' && *to <= '9') to++;
+  memmove(from, to, strlen(to) + 1);
+}
+// The longest form of a run-out that fits maxW: whole, without its word, brief, by the hour; else "".
+template <typename Measure>
+void cydEtaFit(char* out, size_t n, const char* eta, int maxW, Measure measure) {
+  snprintf(out, n, "%s", eta);
+  if (measure(out) <= maxW) return;
+  cydEtaShort(out, n, eta);
+  if (measure(out) <= maxW) return;
+  cydEtaBrief(out, n, eta);
+  if (measure(out) <= maxW) return;
+  cydEtaHour(out, n, eta);
+  if (measure(out) > maxW) out[0] = 0;
+}
+// The code of the window a run-out belongs to when that is not the fullest one: `5H OUT ~3:44AM` gives `5H`, else "".
+static inline void cydEtaKey(char* out, size_t n, const char* eta) {
+  const char* word = strstr(eta, " OUT ");
+  snprintf(out, n, "%.*s", word ? (int)(word - eta) : 0, eta);
 }
 // The full reset form for the status slot (the phone's resetDuration): `2H 14M`, `3D 4H`, `32M`.
 static inline void cydDurFull(char* out, size_t n, long min) {

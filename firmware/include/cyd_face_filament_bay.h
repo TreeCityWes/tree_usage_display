@@ -86,6 +86,11 @@ void cydFaceFilamentBay(D& dev, const CydRect& box, const CydFaceFeed* feeds, in
     }
     if (*state && row < g.rows) cydFilamentText(dev, state, g.x, g.captionY + 16 * row++, g.frameW, ink.dim);
 
+    const bool runs = lead && *cydFaceEta(f);
+    if (runs && row < g.rows) {
+      cydEtaFit(caption, sizeof(caption), f.eta, g.frameW, [&](const char* s) { return dev.textWidth(s, 2); });
+      cydFilamentText(dev, caption, g.x, g.captionY + 16 * row++, g.frameW, cydFaceEtaInk(ink, f));
+    }
     for (int j = 0; j < f.nW && row < g.rows; ++j) {
       if (j == f.dial) continue;
       const auto& w = f.w[j];

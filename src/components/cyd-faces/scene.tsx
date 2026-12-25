@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { cydFaceBox, panelSize, type CydFacePreviewProps, type CydRect } from "@/lib/cyd-face";
 import { drawCanopy } from "@/lib/cyd-faces/canopy";
 import { boardTexts, drawDepartures, FLAP_STEP_MS, flapsMs } from "@/lib/cyd-faces/departures";
+import { drawFlood } from "@/lib/cyd-faces/flood";
 import { CydScene, inkColor, isDay, kitFeed, type KitFeed, type Prim } from "@/lib/cyd-faces/kit";
 import { drawNumerals } from "@/lib/cyd-faces/numerals";
 import type { ThemeSpec } from "@/lib/theme";
@@ -38,6 +39,7 @@ function sceneFace(name: string, draw: DrawFace) {
 }
 
 export const CanopyCydFace = sceneFace("Canopy", drawCanopy);
+export const FloodCydFace = sceneFace("Flood", drawFlood);
 export const NumeralsCydFace = sceneFace("Numerals", drawNumerals);
 
 type Turn = { was: readonly string[]; ms: number };

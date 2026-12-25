@@ -318,7 +318,9 @@ struct FeedData {
   int16_t ca;     // crit threshold tick, percent
   uint8_t nWins;  // 0..3 — only the windows the provider actually meters; 0 = no reading yet
   char worstDisp[10];  // dollar text for the WORST column; empty = draw worst%
-  char eta[18];   // soonest-full projection ("FULL ~3:40PM"); empty = none
+  char eta[18];   // soonest-full projection ("OUT ~3:40PM"); empty = none
+  uint8_t ol;     // how the forecast goes (`ol`): 0 it lasts, 1 only just or out later on, 2 out within a day
+  long em;        // minutes until the run-out in `eta`; -1 = none, or an older server
   char age[8];    // stale feeds: how long ago the last reading was ("45M"); empty = not sent, or fresh
   WinData w[3];
 };
@@ -932,7 +934,7 @@ int usageSeverity() {
     nWins[i] = feeds[i].nWins;
     stale[i] = feeds[i].stale;
     ghost[i] = feeds[i].ghost;
-    lv[i] = feeds[i].lv;
+    lv[i] = max(feeds[i].lv, feeds[i].ol);  // a plan about to run out is as urgent as a full one
   }
   return cydSeverity(nWins, stale, ghost, lv, feedCount);
 }
@@ -1255,13 +1257,18 @@ uint16_t bracketInk() {
 }
 
 // Footer: rule at H-25; on the left why the link is lost (a tap there explains it), else `DEMO` or `AUTO`; one pip per screen in the centre (none for a single feed);
-// on the right LINK LOST hh:mm, NO FRESH DATA (both also take the centre), N ALERTS or NOMINAL. On cold
+// on the right LINK LOST hh:mm, NO FRESH DATA (both also take the centre), N ALERTS, N TIGHT or NOMINAL. On cold
 // start the right is empty. The pips, text and ink are cydFooterView's (host-tested): only fresh, metered,
 // non-ghost feeds speak for the footer, and labelSig hashes the same view, so it repaints exactly when the
 // footer's pixels change (round-2 fix 5).
 CydFooterView footerView(bool coldStart) {
+  int tight = 0;  // limits that last, but only just
+  for (int i = 0; i < feedCount; i++) {
+    const FeedData &f = feeds[i];
+    if (f.nWins && !f.stale && !f.ghost && !f.lv && f.ol == 1 && !f.eta[0]) tight++;
+  }
   return cydFooterView(coldStart, !linkUp, usageSeverity(), alerts, lastGoodHhmm, scrW, pageCount + feedCount,
-                       feedCount, [](const char *s) { return (int)tft.textWidth(s, 2); });
+                       feedCount, [](const char *s) { return (int)tft.textWidth(s, 2); }, tight);
 }
 void footerLeft(char *out, size_t n) { cydFooterLeft(out, n, !linkUp, linkCause, demoMode, autoCycle); }
 template <typename D>
@@ -1396,7 +1403,10 @@ const CydRaPage &rosterLayout() {
   return raPage;
 }
 
-// The page from rosterLayout(): separators in `panel`, each name in the page's font, its status in `dim` (a run-out in `warn`), then
+// A run-out's colour: `crit` within a day, else `warn`.
+uint16_t etaColor(const FeedData &f) { return f.ol >= 2 ? COL_CRIT : COL_WARN; }
+
+// The page from rosterLayout(): separators in `panel`, each name in the page's font, its status in `dim` (a run-out in etaColor), then
 // per slot the code in `accent`, the bar (slot.cells, no ticks) and the percent in its window's level colour
 // (`dim` when idle, waiting or muted). The dial window's bar follows the tween and flashes; an idle window is an
 // empty track that never moves. On a transparent page (landscape stack-tight) the name and status are drawn
@@ -1418,7 +1428,7 @@ void drawRosterA(D &dev) {
     else dev.setTextColor(textInk(), COL_BG);
     dev.drawString(r.name, p.nameX, r.nameY, p.font);
     if (r.status[0]) {
-      const uint16_t statusInk = r.statusKind == CYD_RA_STATUS_ETA && !muted ? COL_WARN : COL_DIM;
+      const uint16_t statusInk = r.statusKind == CYD_RA_STATUS_ETA && !muted ? etaColor(feeds[i]) : COL_DIM;
       if (p.transparent) dev.setTextColor(statusInk);
       else dev.setTextColor(statusInk, COL_BG);
       dev.drawString(r.status, r.statusX, r.statusY, 2);
@@ -1462,6 +1472,8 @@ int faceFeeds(CydFaceFeed *out) {
     x.login = f.login;
     x.runwayKey = f.runwayKey;
     x.runwayMin = f.runwayMin;
+    x.ol = f.ol;
+    x.em = f.em;
     x.dial = (int8_t)dialIndex(f);
     for (int k = 0; k < 3; k++) {
       const bool has = k < x.nW;
@@ -1492,13 +1504,16 @@ uint32_t faceSig(uint32_t h, uint32_t *cells = nullptr) {
   char dur[16];
   for (int i = 0; i < n; i++) {
     const FeedData &f = feeds[i];
-    const int32_t fv[5] = {feedState(f), f.nWins, f.wa, f.ca, dialIndex(f)};
+    const int32_t fv[6] = {feedState(f), f.nWins, f.wa, f.ca, dialIndex(f), f.ol};
     if (cells) h = 2166136261u;
     h = cydFnv(h, fv, sizeof(fv));
     h = cydFnvStr(h, f.id);
     h = cydFnvStr(h, f.name);
     h = cydFnvStr(h, f.worstDisp);
     h = cydFnvStr(h, f.eta);
+    dur[0] = 0;
+    if (f.em >= 0) cydDurShort(dur, sizeof(dur), f.em);  // OUT IN 2H
+    h = cydFnvStr(h, dur);
     if (fullDur) {
       h = cydFnv(h, &f.login, sizeof(f.login));
       h = cydFnvStr(h, f.runwayKey);
@@ -1699,7 +1714,7 @@ void drawDetailScreen(D &dev, int idx) {
   }
   char status[32];
   const uint8_t kind = statusLine(status, sizeof(status), f, state, dw, d.statusW);
-  drawDetailStatus(dev, d, status, kind == CYD_STATUS_ETA && linkUp ? COL_WARN : COL_DIM);
+  drawDetailStatus(dev, d, status, kind == CYD_STATUS_ETA && linkUp ? etaColor(f) : COL_DIM);
 
   // `used / limit` only for a one-window feed whose window is live: an idle window's `0 / limit` is no reading.
   if (pick.usedLimit) {
@@ -2029,7 +2044,7 @@ uint32_t labelSig() {
       const bool muted = marksMuted(feedState(f));
       h = cydFnvStr(h, r.name);
       h = cydFnvStr(h, r.status);
-      const int32_t rv[2] = {muted, r.nSlots};
+      const int32_t rv[3] = {muted, r.nSlots, f.ol};
       h = cydFnv(h, rv, sizeof(rv));
       for (int k = 0; k < r.nSlots; k++) {
         const CydRaSlotOut &s = r.slot[k];
@@ -2059,7 +2074,7 @@ uint32_t labelSig() {
       statusLine(text, 32, f, state, dw, d.statusW);
   cydFitText(text, d.statusW, measure2, cut, sizeof(cut));
   h = cydFnvStr(h, cut);
-  const int32_t fv[7] = {nameFont,       kind == CYD_STATUS_ETA && linkUp,  // the status ink: `warn`, else `dim`
+  const int32_t fv[7] = {nameFont,       kind == CYD_STATUS_ETA && linkUp ? 1 + f.ol : 0,  // the status ink
                          muted,          state == CYD_STATE_WAITING || !dw, f.wa, f.ca,
                          pick.usedLimit};
   h = cydFnv(h, fv, sizeof(fv));
@@ -2989,6 +3004,8 @@ void parseFeeds(JsonDocument &doc) {
     f.worstDisp[sizeof(f.worstDisp) - 1] = 0;
     strncpy(f.eta, item["eta"] | "", sizeof(f.eta) - 1);
     f.eta[sizeof(f.eta) - 1] = 0;
+    f.ol = parseLevel(item["ol"] | "ok");
+    f.em = item["em"] | -1L;
     strlcpy(f.age, item["age"] | "", sizeof(f.age));  // a short duration by now (fetchWith), stale feeds only
     JsonArrayConst wins = item["w"].as<JsonArrayConst>();
     int wi = 0;

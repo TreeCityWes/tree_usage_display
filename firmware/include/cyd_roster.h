@@ -353,9 +353,9 @@ static inline bool cydRaDollarText(char* out, size_t n, const char* disp, const 
 #define CYD_RA_STATUS_BAL 2    // `$8.85 LEFT`
 #define CYD_RA_STATUS_RESET 3  // `RESET 4H 59M`: the soonest reset's full duration
 #define CYD_RA_STATUS_SPEND 4  // `$2.10 SPENT`: a dollar feed with no reset to show
-#define CYD_RA_STATUS_ETA 5    // `FULL ~SUN 4AM`, in `warn`: a limit runs out before it resets
-// One item, by priority: the state word, the run-out (`FULL ~SUN 4AM`, `~SUN 4AM`; the window code in front of
-// it, `W FULL ~SAT 11PM`, always stays), a live BAL window's dollar text, the soonest reset (idle and BAL
+#define CYD_RA_STATUS_ETA 5    // `OUT ~SUN 4AM`, in `warn`, or `crit` within a day: a limit runs out before it resets
+// One item, by priority: the state word, the run-out (`OUT ~SUN 4AM`, `~SUN 4AM`; the window code in front of
+// it, `W OUT ~SAT 11PM`, always stays), a live BAL window's dollar text, the soonest reset (idle and BAL
 // windows skipped), then the feed's spend. The forms are tried longest first and the first that fits
 // p.statusRoom wins: `RESET 4H 59M`, `4H 59M`, `4H` (the word, not the window code, which reads as another
 // label beside the rows' own 5H/W codes); `$8.85 LEFT`, `$8.85`. A short-form page (landscape short
@@ -468,12 +468,12 @@ CydRaPage cydRaLayout(int w, int h, int n, const CydRaFeedIn* feeds, CydRaRowOut
       rows[i].statusKind = cydRaStatusText(rows[i].status, sizeof(rows[i].status), p, f.state, f.w, f.nW, f.pd, tw2, f.eta);
       statusW[i] = rows[i].status[0] ? tw2(rows[i].status) : 0;
       if (rows[i].statusKind == CYD_RA_STATUS_RESET) seen |= !strncmp(rows[i].status, "RESET ", 6) ? 1 : 2;
-      if (rows[i].statusKind == CYD_RA_STATUS_ETA) seen |= strstr(rows[i].status, "FULL ") ? 1 : 2;
+      if (rows[i].statusKind == CYD_RA_STATUS_ETA) seen |= strstr(rows[i].status, "OUT ") ? 1 : 2;
     }
     return seen;
   };
   int seen = statuses();
-  // The word (RESET, or a run-out's FULL) is all or nothing on a page: one reset too long for it (`RESET 3D 13H` misses the 84 px landscape
+  // The word (RESET, or a run-out's OUT) is all or nothing on a page: one reset too long for it (`RESET 3D 13H` misses the 84 px landscape
   // column, `RESET 32M` fits) drops it from every row.
   if (seen == 3) {
     p.resetWord = false;

@@ -57,17 +57,17 @@ describe("words", () => {
     expect(endWords(win("BAL", 4))).toBeNull();
     expect(endWords(win("W", 4))).toBeNull();
     expect(endWords(win("W", 4, 60))).toEqual({ lead: "Resets", value: "1h 0m" });
-    expect(etaWords("FULL ~3:40PM")).toBe("Full ~3:40PM");
-    expect(etaWords("FULL NOW")).toBe("Full now");
+    expect(etaWords("OUT ~3:40PM")).toBe("Out ~3:40PM");
+    expect(etaWords("OUT NOW")).toBe("Out now");
   });
 
   it("orders a feed's notes: state, projection, reset, pace, money, the rest", () => {
     const texts = (f: DeviceFeed, withReset = true) => feedNotes(f, withReset).map((n) => n.text);
     expect(texts(feed([]))).toEqual(["No reading yet"]);
-    expect(texts(feed([win("5H", 62, 150), win("W", 20, 900)], { eta: "FULL ~3PM" }))).toEqual(["Full ~3PM", "5H resets in 2h 30m", "12 over pace", "W 20%"]);
+    expect(texts(feed([win("5H", 62, 150), win("W", 20, 900)], { eta: "OUT ~3PM" }))).toEqual(["Out ~3PM", "5H resets in 2h 30m", "12 over pace", "W 20%"]);
     expect(texts(feed([win("5H", 62, 150)]), false)).toEqual(["12 over pace"]);
     // A stale reading projects nothing and judges no pace.
-    expect(texts(feed([win("5H", 62, 150)], { st: 1, eta: "FULL ~3PM" }))).toEqual(["Stale, not updating", "5H resets in 2h 30m"]);
+    expect(texts(feed([win("5H", 62, 150)], { st: 1, eta: "OUT ~3PM" }))).toEqual(["Stale, not updating", "5H resets in 2h 30m"]);
     expect(texts(feed([win("5H", 0, undefined, { i: 1 })]))).toEqual(["No session running"]);
     expect(texts(feed([win("BAL", 40, undefined, { d: "$5.00" })], { pd: "$5.00" }))).toEqual(["$5.00 left"]);
   });

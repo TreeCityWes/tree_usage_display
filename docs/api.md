@@ -25,7 +25,9 @@ What the CYD, the phone and the overlay draw. Its keys are short to keep it smal
 | `f[].st` | `1` when stale |
 | `f[].g` | `1` when ghosted |
 | `f[].login` | `1` when the program behind the feed has to be signed in again on the server. `st` is then `1` too |
-| `f[].eta` | `FULL ~3:40PM`, `FULL ~TUE 5PM` or `FULL ~JAN 12`: when a limit runs out at the present pace. A leading window code, as in `M FULL ~THU 12AM`, names the limit when it is not the fullest one. At most 17 characters |
+| `f[].eta` | `OUT ~3:40PM`, `OUT ~TUE 5PM` or `OUT ~JAN 12`: when a limit runs out at the present pace. A leading window code, as in `M OUT ~THU 12AM`, names the limit when it is not the fullest one. At most 17 characters |
+| `f[].em` | Minutes until that run-out. Only together with `eta` |
+| `f[].ol` | How the forecast looks: `warn` when a limit runs out early or only just lasts, `crit` when it runs out soon. Left out when all is well |
 | `f[].rw` | Drawer Meters only, on the feed that hits a limit first: the limit `k` and the minutes left `m`, `0` when it is full |
 | `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv`, and minutes to the reset `r` |
 | `dim`, `demo`, `o`, `th`, `fc` | Quiet hours, demo mode, landscape, palette and face. Left out when they are at their defaults |

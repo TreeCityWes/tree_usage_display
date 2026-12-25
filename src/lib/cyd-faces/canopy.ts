@@ -2,10 +2,10 @@
  * Canopy on the CYD, a mirror of firmware/include/cyd_face_canopy.h (which documents the grammar). Both print
  * firmware/tests/golden/face_canopy.txt; change both together.
  */
-import { etaBrief, etaShort } from "@/lib/roster-layout";
+import { etaFit, etaShort } from "@/lib/roster-layout";
 import { cydFaceCell, cydFaceGrid, type CydFaceGrid, type CydRect } from "@/lib/cyd-face";
 import {
-  clampPct, CydScene, idiv, INK, isBal, kitDisc, kitFigure, kitFit, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitPct,
+  clampPct, CydScene, idiv, INK, isBal, kitDisc, kitEta, kitEtaInk, kitFigure, kitFit, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitOut, kitPct,
   kitStateWord, kitText, kitWidth, L, M, S, SUN_STEPS, sunStep, XN, type KitFeed,
 } from "@/lib/cyd-faces/kit";
 
@@ -89,7 +89,7 @@ export function canopyCell(box: CydRect, n: number, i: number): CanopyCydCell {
   if (w * 4 >= h * 5) {
     const nameBig = h >= 110;
     const up = h - (nameBig ? 17 : 11) - 8;
-    const size = Math.min(up - 1, w - 62);
+    const size = Math.min(up - 1, w - 70);
     const numX = x + size + 3;
     const numW = x + w - 2 - numX;
     const numKind = up >= 90 && numW >= 100 ? 2 : 1;
@@ -254,7 +254,8 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
   const nameW = c.cell.w - 2;
   const cap = c.nameBig ? M.cap : S.cap;
   const name = c.nameBig && kitWidth(M, f.name) <= nameW ? M : S;
-  kitText(d, name, kitFit(name, f.name, nameW), c.cell.x + 2, c.nameY + idiv(cap - name.cap, 2), text);
+  const shown = kitFit(name, f.name, nameW);
+  kitText(d, name, shown, c.cell.x + 2, c.nameY + idiv(cap - name.cap, 2), text);
 
   let end = c.numX;
   if (w) end = number(d, c, w.pct, muted ? 0 : w.lv, muted ? quiet : w.lv ? kitLevelInk(w.lv, false) : text, kitLevelInk(w.lv, muted));
@@ -262,8 +263,25 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
 
   const state = kitStateWord(f.state);
   const next = kitNext(f, w);
+  const runs = w !== null && kitEta(f) !== "";
+  const measure = (t: string) => kitWidth(S, t);
+  const etaInk = kitEtaInk(f, d.linkUp);
   if (!c.lines) {
     const room = c.numX + c.numW - end - 2;
+    if (runs) {
+      // Beside the number, else beside the name, else only how long is left, else just the word.
+      const y = c.numY + idiv(c.numH - 17, 2) + 6;
+      let eta = etaFit(f.eta, room, measure);
+      const over = eta ? "" : etaFit(f.eta, nameW - kitWidth(name, shown) - 8, measure);
+      if (over) {
+        kitText(d, S, over, c.cell.x + c.cell.w - 1 - measure(over), c.nameY + cap - 11, etaInk);
+        return;
+      }
+      if (!eta && kitOut(f)) eta = `OUT ${kitOut(f)}`;
+      if (!eta || measure(eta) > room) eta = "OUT";
+      if (measure(eta) <= room) kitText(d, S, eta, c.numX + c.numW - measure(eta), y, etaInk);
+      return;
+    }
     let note = state || next;
     if (note[0] === "$") note = kitFit(S, next, room);
     const nw = kitWidth(S, note);
@@ -280,13 +298,12 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
     row += 1;
   };
   if (state) line("", quiet, state, quiet);
-  // The run-out takes its own line, or the reset's where there is none to spare. A window's code always stays.
-  const runs = w !== null && !state && f.eta !== "";
+  // The run-out takes its own line, or the reset's where there is none to spare. The lead's code goes in front of it if
+  // it fits; another window's code always stays.
   const swap = runs && c.lines <= f.w.length;
-  const own = swap && f.eta.startsWith("FULL ") ? w.k : "";
-  const room = c.lineW - (own ? kitWidth(S, own) + 5 : 0);
+  const own = swap && f.eta.startsWith("OUT ") && measure(w.k) + 5 + measure(etaShort(f.eta)) <= c.lineW ? w.k : "";
+  if (runs) line(own, code, own ? etaShort(f.eta) : etaFit(f.eta, c.lineW, measure), etaInk);
   if (w && !swap) line(w.k, code, next, quiet);
-  if (runs) line(own, code, [own ? "" : f.eta, etaShort(f.eta)].find((t) => t && kitWidth(S, t) <= room) ?? etaBrief(f.eta), d.linkUp ? INK.warn : quiet);
   for (const o of f.w) {
     if (o === w) continue;
     line(o.k, code, o.idle ? "IDLE" : `${kitPct(o.pct)}%`, o.idle || muted ? quiet : o.lv ? kitLevelInk(o.lv, false) : text);

@@ -13,7 +13,7 @@ export function feed(id: string, w: DeviceWindow[], extra: Partial<DeviceFeed> =
 /** Eight live plans, one per kind of window. */
 export const ROSTER: DeviceFeed[] = [
   feed("claude", [win("5H", 62, "ok", 134), win("W", 48, "ok", 5860)]),
-  feed("fable", [win("W", 83, "warn", 2860)], { eta: "FULL ~2:35AM" }),
+  feed("fable", [win("W", 83, "warn", 2860)], { eta: "OUT ~2:35AM" }),
   feed("codex", [win("5H", 18, "ok", 220), win("W", 94, "crit", 2860)]),
   feed("cursor", [win("M", 37, "ok", 20000)]),
   feed("openai", [win("BAL", 48, "ok", undefined, "$24.10")], { u: "usd", pd: "$24.10" }),
@@ -28,7 +28,7 @@ export const EDGES: DeviceFeed[] = [
   feed("ghost", [win("W", 81, "warn", 900)], { g: 1 }),
   feed("idle", [idle("5H"), win("W", 44, "ok", 2000)]),
   feed("all-idle", [idle("5H")]),
-  feed("over", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { wa: 50, ca: 80, eta: "FULL NOW" }),
+  feed("over", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400)], { wa: 50, ca: 80, eta: "OUT NOW" }),
   feed("antigravity third party models", [win("SPRINT", 30, "ok", 500)]),
   feed("odd", [win("5H", Number.NaN, "ok", 900)], { wa: 95, ca: 100 }),
 ];

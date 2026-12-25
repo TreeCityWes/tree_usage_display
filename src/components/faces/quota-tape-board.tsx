@@ -4,7 +4,7 @@ import type { ComponentType, CSSProperties } from "react";
 import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import { etaParts } from "@/lib/faces/plain-words";
-import { dialWindow, feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
+import { dialWindow, etaTone, feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
 import { resetDuration } from "@/lib/display";
 import { bankShape } from "@/lib/faces/bank-shape";
 import type { DeviceFeed } from "@/lib/types";
@@ -48,7 +48,8 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
           backgroundSize: "12px 12px", border: `1px solid ${spec.line}`, color: quiet ? muted : spec.text }}>
         <span style={{ display: "flex", width: "100%", alignItems: "center", gap: 5, borderBottom: `1px solid ${spec.line}` }}>
           <strong style={{ ...clip, flex: 1, fontSize: compact ? 12 : detail ? 27 : 18 }}>{feed.n}</strong>
-          {Trace && !quiet && !compact && feed.w.some(w => !isIdle(w)) && <Trace value={feed.p} color={spec.accent} />}
+          {/* The trace gives way to a name that needs its room. */}
+          {Trace && !quiet && !compact && (detail || feed.n.length * 11 + 51 <= width / cols - 9 - padding * 2) && feed.w.some(w => !isIdle(w)) && <Trace value={feed.p} color={spec.accent} />}
         </span>
         {state && <span style={{ color: muted }}>{state}</span>}
         {feed.w.map(w => {
@@ -61,10 +62,10 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
             </span>
             <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease}
               tall={(detail && height > 260) || (!compact && height / rows / Math.max(1, feed.w.length) > 110)} />
-            {showMeta && w === early ? <span style={{ marginTop: 3, color: levelColor(spec, "warn"), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=FULL)/, "")}</span> : showMeta && <span style={{ marginTop: 3, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
+            {showMeta && w === early ? <span style={{ marginTop: 3, color: levelColor(spec, etaTone(feed)), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span> : showMeta && <span style={{ marginTop: 3, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}
           </span>;
         })}
-        {detail && feed.eta && <span style={{ color: muted }}>{feed.eta}</span>}
+        {detail && feed.eta && <span style={{ color: quiet ? muted : levelColor(spec, etaTone(feed)) }}>{feed.eta}</span>}
       </button>;
     })}
   </div>;

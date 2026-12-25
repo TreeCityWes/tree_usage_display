@@ -1,10 +1,10 @@
 import { Fragment } from "react";
 import {
-  cydFaceClampPct, cydFaceLevelInk, cydFaceMuted, cydFaceTextInk, panelSize,
+  cydFaceClampPct, cydFaceEta, cydFaceEtaInk, cydFaceLevelInk, cydFaceMuted, cydFaceTextInk, panelSize,
   type CydFacePreviewProps,
 } from "@/lib/cyd-face";
 import { filamentBayLayout } from "@/lib/cyd-faces/filament-bay-layout";
-import { dialWindow, durShort, feedStateWord, fitTft, rosterFeedIn, tftWidth } from "@/lib/roster-layout";
+import { dialWindow, durShort, etaFit, feedStateWord, fitTft, rosterFeedIn, tftWidth } from "@/lib/roster-layout";
 import { digitLayout, digitMetrics, litCount } from "@/lib/segments";
 import { unlitColor } from "@/lib/theme";
 
@@ -42,9 +42,11 @@ export function FilamentBayCydFace({ feeds, spec, landscape, offline }: CydFaceP
         const lit = lead ? litCount(lead.pct, g.lamps) : 0;
         const state = feedStateWord(f);
         const detail = lead?.disp || f.pd || (lead && lead.resetMin >= 0 ? durShort(lead.resetMin) : "");
+        const eta = lead ? cydFaceEta(feed) : "";
         const captions = [
           ...(!lead && f.w.length ? [{ value: "idle", color: spec.dim }] : []),
           ...(state ? [{ value: state, color: spec.dim }] : []),
+          ...(eta ? [{ value: etaFit(eta, g.frameW, (s) => tftWidth(s, 2)), color: cydFaceEtaInk(spec, feed, offline) }] : []),
           ...f.w.flatMap((win, j) => j === leadIndex ? [] : [{
             value: `${win.k} ${win.idle ? "idle" : `${win.pct}%`}`,
             color: win.idle ? spec.dim : code,

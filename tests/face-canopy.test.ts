@@ -18,9 +18,9 @@ const feed = (id: string, w: DeviceWindow[], extra: Partial<DeviceFeed> = {}): D
 
 const FEEDS: DeviceFeed[] = [
   feed("claude", [win("5H", 62, "ok", 134), win("W", 41, "ok", 4000)]),
-  feed("codex", [win("W", 94, "crit", 1500), win("5H", 18, "ok", 80)], { eta: "FULL ~9:10AM" }),
+  feed("codex", [win("W", 94, "crit", 1500), win("5H", 18, "ok", 80)], { eta: "OUT ~9:10AM" }),
   feed("openai", [win("BAL", 48, "ok", undefined, "$24.10")], { u: "usd", pd: "$24.10" }),
-  feed("a-plan-with-a-very-long-name-indeed", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400), win("M", 0)], { eta: "FULL NOW" }),
+  feed("a-plan-with-a-very-long-name-indeed", [win("5H", 140, "crit", 30), win("W", 1250, "crit", 400), win("M", 0)], { eta: "OUT NOW" }),
   feed("zai", []),
   feed("grok-sub", [idleWin("5H"), idleWin("W")]),
   feed("cursor", [win("M", 81, "warn", 20000)], { g: 1 }),

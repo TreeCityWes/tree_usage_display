@@ -25,7 +25,7 @@ export const feed = (id: string, w: DeviceWindow[], extra: Partial<DeviceFeed> =
 /** Eight feeds that between them are in every state a face must draw. */
 export const EVERY_STATE: DeviceFeed[] = [
   feed("opencode", [win("5H", 100, 133), win("W", 88, 2000), win("M", 120, 14000)]),
-  feed("claude", [win("5H", 62, 161), win("W", 48, 5861)], { eta: "FULL ~3:40PM" }),
+  feed("claude", [win("5H", 62, 161), win("W", 48, 5861)], { eta: "OUT ~3:40PM" }),
   feed("openai", [win("BAL", 41, undefined, { d: "$8.85" })], { pd: "$8.85" }),
   feed("kimi", [idleWin("5H")]),
   feed("nightly", [win("H", 0, 41), win("D", 40, 1421), win("W", 61, 10061)], { n: "NIGHTLY BUILD MINUTES" }),

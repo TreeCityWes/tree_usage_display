@@ -35,7 +35,7 @@ Settings in the browser are enough for most people. For a server run as a servic
 | --- | --- |
 | `QUOTA_TOKEN` | Lets scripts change things through the API. See [security.md](security.md#tokens-for-programs) |
 | `DEVICE_TOKEN` | Makes displays send a token to read the numbers |
-| `TZ` | Time zone for the clock, quiet hours and times like `FULL ~TUE 5PM`, such as `America/New_York`. Docker uses UTC unless you set it |
+| `TZ` | Time zone for the clock, quiet hours and times like `OUT ~TUE 5PM`, such as `America/New_York`. Docker uses UTC unless you set it |
 | `ALLOWED_HOSTS` | Extra host names the server answers to, separated by commas |
 | `TRUST_PROXY` | Set to `1` only behind a reverse proxy |
 | `STORE_DIR` | Where data is kept, instead of `data/` |

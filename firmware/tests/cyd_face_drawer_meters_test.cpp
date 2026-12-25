@@ -77,7 +77,7 @@ static const Fx kRoster[8] = {
     {"F4", "KIMI CODE", true, false, 70, 90, "", "", 1, {{"W", 93, 600, false, ""}}},
     {"F5", "CURSOR", false, true, 70, 90, "", "", 1, {{"M", 55, 20000, false, ""}}},
     {"F6", "Z.AI", false, false, 70, 90, "", "", 0, {}},
-    {"F7", "CODEX", false, false, 70, 90, "", "FULL ~3:40PM", 2, {{"W", 72, 2374, false, ""}, {"5H", 30, 45, false, ""}}},
+    {"F7", "CODEX", false, false, 70, 90, "", "OUT ~3:40PM", 2, {{"W", 72, 2374, false, ""}, {"5H", 30, 45, false, ""}}},
 };
 
 static uint8_t levelOf(int pct) { return pct >= 90 ? 2 : pct >= 70 ? 1 : 0; }
@@ -290,7 +290,7 @@ static void runwayChecks() {
           CHECK(hasText(dev, "SIGN IN"), "missing sign in");
           CHECK(hasText(dev, "OFFLINE") == !up, "link state");
           CHECK(!hasText(dev, "NONE DUE") || up, "all-clear while offline");
-          CHECK(hasText(dev, "FULL") == (up && minutes == 0), "full state");
+          CHECK(hasText(dev, "OUT") == (up && minutes == 0), "full state");
           CHECK(hasText(dev, "~25M") == (up && minutes == 25), "forecast state");
         }
       }
@@ -337,11 +337,13 @@ static void emitGolden() {
       const CydFaceGrid g = cydFaceGrid(box, n, DM_GAP);
       out("page %s n=%d box=%d,%d,%d,%d grid=%dx%d cell=%dx%d", kScreens[s].label, n, box.x, box.y, box.w, box.h,
           g.cols, g.rows, g.cellW, g.cellH);
+      bool keep = false;
+      for (int i = 0; i < n; i++) keep = keep || (feeds[i].dial >= 0 && *cydFaceEta(feeds[i]));
       for (int i = 0; i < n; i++) {
         const CydFaceFeed& f = feeds[i];
         const CydRect cell = cydFaceCell(box, g, i);
         const int want = dmWantLines(f, cell, textW2);
-        const DmCard c = dmCardLayout(cell, want);
+        const DmCard c = dmCardLayout(cell, want, keep);
         char name[24], win[12];
         int ny = 0;
         const int nf = dmNameText(c, f.name, textW, name, sizeof(name), &ny);

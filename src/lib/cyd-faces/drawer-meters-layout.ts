@@ -8,7 +8,7 @@
  * C integer division truncates toward zero (idiv); text widths are TFT_eSPI's own tables (tftWidth / fitTft).
  */
 import { cydFaceClampPct, type CydRect } from "@/lib/cyd-face";
-import { dialWindow, durFull, durShort, fitTft, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
+import { dialWindow, durFull, durShort, etaFit, etaShort, fitTft, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
 import { digitMetrics } from "@/lib/segments";
 import type { DeviceFeed } from "@/lib/types";
 
@@ -53,6 +53,8 @@ export type DmFeed = {
   ca: number;
   pd: string;
   eta: string;
+  /** How the forecast goes: 0 it lasts, 1 only just or out later on, 2 out within a day. */
+  ol: number;
   /** The lead window: the highest live percent, first on ties; -1 when waiting or every window is idle. */
   dial: number;
   w: DmWin[];
@@ -85,6 +87,7 @@ export function dmFeedIn(feed: DeviceFeed): DmFeed {
     ca: int(feed.ca, 90),
     pd: f.pd,
     eta: (feed.eta ?? "").slice(0, 17),
+    ol: feed.ol === "crit" ? 2 : feed.ol === "warn" ? 1 : 0,
     dial: dialWindow(f.w.map((x, k) => ({ ...x, pct: w[k].pct }))),
     w,
   };
@@ -96,6 +99,10 @@ export const dmHasDial = (f: DmFeed): boolean => f.dial >= 0 && f.dial < f.nW;
 /** cydFaceMuted: stale or tracked, or the link is lost. */
 export const dmMuted = (f: DmFeed, offline: boolean): boolean =>
   offline || f.state === STATE_STALE || f.state === STATE_TRACKED;
+/** cydFaceEta: the run-out, only for a live reading. */
+export const dmEta = (f: DmFeed): string => (dmHasDial(f) && f.state === STATE_NONE ? f.eta : "");
+/** cydFaceLamp: the worse of how full the lead window is and how it is going. */
+export const dmLamp = (f: DmFeed): number => Math.max(dmHasDial(f) ? f.w[f.dial].lv : 0, f.ol || (dmEta(f) ? 1 : 0));
 /** cydPctText: `47%`, `999+`. */
 export const dmPctText = (p: number): string => (p > 999 ? "999+" : `${Math.max(0, p)}%`);
 
@@ -193,8 +200,8 @@ export function dmFitBest(p: CydRect): { r: number; dial: DmDial } {
   return { r: -1, dial: { cx, cy, r: 1, win: rect(cx, cy, 0, 0), side: 0, winKind: DM_WIN_F2, segH: 0 } };
 }
 
-/** dmCardLayout: one can. A caption line is kept only while the dial keeps 70 % of its captionless radius. */
-export function dmCardLayout(cell: CydRect, wantLines: number): DmCard {
+/** dmCardLayout: one can. A caption line is kept only while the dial keeps 70 % of its captionless radius. keep: a feed on the page runs out, so one line stays. */
+export function dmCardLayout(cell: CydRect, wantLines: number, keep = false): DmCard {
   const big = cell.w >= 150 && cell.h >= 120 ? 1 : 0;
   const hdrH = big ? 30 : 18;
   const lampS = big ? 12 : 8;
@@ -210,13 +217,12 @@ export function dmCardLayout(cell: CydRect, wantLines: number): DmCard {
   const first = dmFitBest(plate);
   let dial = first.dial;
   let lines = 0;
-  const need = Math.max(DM_R_MIN, idiv(first.r * 70, 100));
   for (let l = Math.min(wantLines, DM_CAP_MAX); l >= 1; l--) {
     const ph = base - l * DM_CAP_H - 1;
     if (ph < 22) continue;
     const p = rect(x0, cell.y + hdrH, w0, ph);
     const t = dmFitBest(p);
-    if (t.r >= need) {
+    if (t.r >= (l === 1 && keep ? DM_R_MIN : Math.max(DM_R_MIN, idiv(first.r * 70, 100)))) {
       dial = t.dial;
       plate = p;
       lines = l;
@@ -270,7 +276,7 @@ export function dmItemText(f: DmFeed, it: DmCap, maxW: number): string {
   if (it.kind === DM_IT_LEAD) raw = f.w[it.win].k;
   else if (it.kind === DM_IT_STATE) raw = dmStateWord(f.state);
   else if (it.kind === DM_IT_DOLLAR) raw = dmDollar(f);
-  else if (it.kind === DM_IT_ETA) raw = f.eta;
+  else if (it.kind === DM_IT_ETA) raw = it.win ? etaShort(f.eta) : etaFit(f.eta, maxW, m2);
   else if (it.kind === DM_IT_RESET) {
     const d = durFull(f.w[f.dial].resetMin);
     raw = `RESET ${d}`;
@@ -287,9 +293,27 @@ export function dmPack(f: DmFeed, capW: number, maxLines: number, lead: boolean)
   const c = (kind: number, win = 0): DmCap => ({ kind, win, line: 0, x: 0 });
   if (lead && dmHasDial(f)) cand.push(c(DM_IT_LEAD, f.dial));
   if (f.state === STATE_STALE || f.state === STATE_TRACKED) cand.push(c(DM_IT_STATE));
+  // The run-out comes first and takes the reset's place.
+  const runs = dmEta(f) !== "";
+  if (runs) {
+    let brief = false;
+    if (maxLines === 1) {
+      // One line: the run-out loses its word before the first other window or the lead code goes.
+      const k = f.dial ? 0 : 1;
+      const full = m2(f.eta);
+      const less = m2(etaShort(f.eta));
+      let room = capW - (cand.length ? m2(f.w[f.dial].k) + DM_ITEM_GAP : 0);
+      if (less > room) {
+        cand.length = 0;
+        room = capW;
+      }
+      const rest = room - (k < f.nW ? DM_ITEM_GAP + dmWinItemW(f.w[k]) : 0);
+      brief = (full > rest && less <= rest) || (full > room && less <= room);
+    }
+    cand.push(c(DM_IT_ETA, brief ? 1 : 0));
+  }
   for (let k = 0; k < f.nW && k < 3; k++) if (k !== f.dial) cand.push(c(DM_IT_WIN, k));
-  if (f.eta) cand.push(c(DM_IT_ETA));
-  if (dmLeadReset(f)) cand.push(c(DM_IT_RESET));
+  if (!runs && dmLeadReset(f)) cand.push(c(DM_IT_RESET));
   if (dmDollar(f)) cand.push(c(DM_IT_DOLLAR));
   const caps: DmCap[] = [];
   let line = 0;

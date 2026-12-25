@@ -42,7 +42,7 @@ const detailFeed = feed({
   n: "CLAUDE",
   p: 62,
   lv: "ok",
-  eta: "FULL ~3:40PM",
+  eta: "OUT ~3:40PM",
   pd: "$12 LEFT",
   w: [
     win({ k: "5H", p: 62, r: 130 }),
@@ -211,7 +211,7 @@ it("opens one feed across every window", () => {
   expect(html).toContain("12%");
   expect(html).toContain("2H 10M");
   expect(html).toContain("$9.60");
-  expect(html).toContain("FULL ~3:40PM");
+  expect(html).toContain("OUT ~3:40PM");
   expect(html).toContain(pctText(62));
   expect(html).not.toContain(">METER<");
 });

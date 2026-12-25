@@ -53,7 +53,7 @@ export const isDay = (spec: ThemeSpec): boolean => parseInt(spec.bg.slice(3, 5),
 
 export type KitWin = { k: string; pct: number; lv: number; resetMin: number; disp: string; idle: boolean };
 /** state: 0 live, 1 waiting, 2 stale, 3 tracked. dial: the lead window, -1 none. */
-export type KitFeed = { name: string; state: number; pd: string; eta: string; dial: number; w: KitWin[] };
+export type KitFeed = { name: string; state: number; pd: string; eta: string; dial: number; w: KitWin[]; wa: number; ca: number; ol: number; em: number };
 
 const LEVEL = { ok: 0, warn: 1, crit: 2 } as const;
 
@@ -65,6 +65,10 @@ export function kitFeed(feed: DeviceFeed): KitFeed {
     pd: f.pd,
     eta: (feed.eta ?? "").slice(0, 17),
     dial: dialWindow(f.w),
+    wa: Math.trunc(feed.wa ?? 70),
+    ca: Math.trunc(feed.ca ?? 90),
+    ol: LEVEL[feed.ol ?? "ok"] ?? 0,
+    em: feed.em ?? -1,
     w: f.w.map((w, i) =>
       w.idle
         ? { k: w.k, pct: 0, lv: 0, resetMin: -1, disp: w.disp, idle: true }
@@ -88,6 +92,11 @@ export function kitNext(f: KitFeed, w: KitWin | null): string {
   if (!isBal(w) && w.resetMin >= 0) return durShort(w.resetMin);
   return w.disp || f.pd;
 }
+
+/** cydFaceEta, cydFaceEtaInk and cydKitOut: the run-out, its colour, and how long is left. */
+export const kitEta = (f: KitFeed): string => (f.state ? "" : f.eta);
+export const kitEtaInk = (f: KitFeed, linkUp: boolean): number => (!linkUp ? INK.dim : f.ol >= 2 ? INK.crit : INK.warn);
+export const kitOut = (f: KitFeed): string => (kitEta(f) && f.em >= 0 ? durShort(f.em || 1) : "");
 
 export const SUN_STEPS = 32;
 const WINDOW_MIN: Readonly<Record<string, number>> = { H: 60, "5H": 300, D: 1440, W: 10080, M: 43200 };
@@ -197,17 +206,17 @@ export const kitInkW = (f: GlyphFont, ch: string): number => {
   return g ? g.hi - g.lo : 0;
 };
 
-/** cydKitFigure: a master glyph stretched to w x h. */
-export function kitFigure(d: CydScene, f: GlyphFont, ch: string, x: number, y: number, w: number, h: number, ink: number): void {
+/** cydKitFigure: a master glyph stretched to w x h; only rows [top, bottom) are drawn. */
+export function kitFigure(d: CydScene, f: GlyphFont, ch: string, x: number, y: number, w: number, h: number, ink: number, top = -32768, bottom = 32767): void {
   const g = glyphOf(f, ch);
   if (!g || w <= 0 || h <= 0) return;
   const span = Math.max(1, g.hi - g.lo);
   for (const r of g.rects) {
     const x0 = idiv((r[0] - g.lo) * w, span);
     const x1 = idiv((r[0] + r[2] - g.lo) * w, span);
-    const y0 = idiv(Math.min(r[1], f.cap) * h, f.cap);
-    const y1 = idiv(Math.min(r[1] + r[3], f.cap) * h, f.cap);
-    if (x1 > x0 && y1 > y0) d.fill(x + x0, y + y0, x1 - x0, y1 - y0, ink);
+    const y0 = Math.max(top, y + idiv(Math.min(r[1], f.cap) * h, f.cap));
+    const y1 = Math.min(bottom, y + idiv(Math.min(r[1] + r[3], f.cap) * h, f.cap));
+    if (x1 > x0 && y1 > y0) d.fill(x + x0, y0, x1 - x0, y1 - y0, ink);
   }
 }
 

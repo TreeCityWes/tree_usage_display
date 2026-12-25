@@ -67,12 +67,14 @@ struct CydFaceFeed {
   uint8_t nW;        // 0..3
   int16_t wa, ca;    // warn and crit thresholds, percent (ticks, where the face has a scale)
   const char* pd;    // the worst window's dollar text, "" none
-  const char* eta;   // "FULL ~3:40PM", "" none
+  const char* eta;   // "OUT ~3:40PM", "" none
   int8_t dial;
   CydFaceWin w[3];
   bool login;
   const char* runwayKey;
   long runwayMin;  // 0 = full now, absent key = no forecast for this feed
+  uint8_t ol;      // how the forecast goes: 0 it lasts, 1 it only just lasts or runs out later on, 2 out within a day
+  long em;         // minutes until the run-out in `eta`, -1 none
 };
 
 // The panel's nine roles in RGB565, plus `unlit` (line at alpha 96 over bg: an empty cell or segment).
@@ -94,6 +96,16 @@ static inline uint16_t cydFaceLevelInk(const CydFaceInk& ink, uint8_t lv, bool m
 }
 // Text ink: `text`, or `dim` while the link is lost.
 static inline uint16_t cydFaceTextInk(const CydFaceInk& ink) { return ink.linkUp ? ink.text : ink.dim; }
+// The run-out to print in the reset's place ("" none): only a live reading has one. Red within a day, else amber.
+static inline const char* cydFaceEta(const CydFaceFeed& f) { return f.eta && f.state == CYD_STATE_NONE ? f.eta : ""; }
+static inline uint16_t cydFaceEtaInk(const CydFaceInk& ink, const CydFaceFeed& f) {
+  return !ink.linkUp ? ink.dim : f.ol >= 2 ? ink.crit : ink.warn;
+}
+// What a lamp shows: the worse of how full the lead window is and how it is going.
+static inline uint8_t cydFaceLamp(const CydFaceFeed& f) {
+  const uint8_t lv = f.dial >= 0 && f.dial < f.nW ? f.w[f.dial].lv : 0, go = f.ol ? f.ol : *cydFaceEta(f) ? 1 : 0;
+  return lv > go ? lv : go;
+}
 // A percent clamped for a mark: [0, 100].
 static inline int cydFaceClampPct(int pct) { return pct < 0 ? 0 : pct > 100 ? 100 : pct; }
 
