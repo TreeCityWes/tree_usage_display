@@ -31,7 +31,7 @@ export const FACE_LIST: readonly FaceSpec[] = [
   { key: "flood", name: "Flood", pitch: "Each tile fills with colour like a tank.", cyd: true },
   { key: "meridian", name: "Meridian", pitch: "Quiet instrument arcs with a reset meridian.", cyd: false },
   { key: "tessera", name: "Tessera", pitch: "Mosaic tiles: one usage grammar across six gauges.", cyd: false },
-  { key: "orrery", name: "Orrery", pitch: "Plans as planets on one engraved dial: see who is ahead of pace.", cyd: false },
+  { key: "orrery", name: "Orrery", pitch: "Plans as planets on one engraved dial: see who is over pace.", cyd: false },
   { key: "transit", name: "Transit", pitch: "A metro map: each plan is a line, its train at today's usage.", cyd: false },
   { key: "almanac", name: "Almanac", pitch: "A printed page: large figures, hairlines and plain sentences.", cyd: false },
   { key: "arcade", name: "Arcade", pitch: "Every plan is a player with an energy bar that runs down.", cyd: false },

@@ -9,7 +9,7 @@ import { feedState } from "@/lib/tile-layout";
 import type { DeviceFeed } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FaceMini, MINI } from "./face-canvas";
-import { FACE_FILTERS, facesFor, miniFeeds, ownTheme, type FaceFilter } from "./face-notes";
+import { FACE_FILTERS, facesFor, ownTheme, type FaceFilter } from "./face-notes";
 import { radioGridKeys, tabStop } from "./radio-grid";
 import { useLatest } from "./use-latest";
 import type { LookApi } from "./use-look";
@@ -75,11 +75,10 @@ export function FaceGallery({ look, feeds }: { look: LookApi; feeds: readonly De
   const [keepChoice, setKeep] = useState<boolean | null>(null);
   const keep = keepChoice ?? own;
   const fontEpoch = useFontsLoaded();
-  // A few feeds stay legible this small; the ones with a live reading show a face best.
-  const [three, six] = useMemo(() => {
+  // The same plans on every card, so how much a face fits can be compared. Those with a live reading show it best.
+  const shown = useMemo(() => {
     const live = (f: DeviceFeed) => feedState(f) === null;
-    const sorted = [...feeds.filter(live), ...feeds.filter((f) => !live(f))];
-    return [sorted.slice(0, 3), sorted.slice(0, 6)];
+    return [...feeds.filter(live), ...feeds.filter((f) => !live(f))].slice(0, 6);
   }, [feeds]);
   const faces = facesFor(filter);
   const stop = tabStop(faces.map((f) => f.key), current);
@@ -144,7 +143,7 @@ export function FaceGallery({ look, feeds }: { look: LookApi; feeds: readonly De
             face={face}
             theme={themeFor(face.key)}
             specFor={look.specFor}
-            feeds={miniFeeds(face.key) === 6 ? six : three}
+            feeds={shown}
             fontEpoch={fontEpoch}
             checked={face.key === current}
             stored={face.key === look.stored.face}

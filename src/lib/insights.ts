@@ -469,7 +469,7 @@ function roomIn(feed: FeedSnapshot, feeds: FeedSnapshot[], now: number): Room[] 
 }
 
 /** Past this, more spare share is no further reason to pick a plan. */
-const MAX_SPARE = 4;
+export const MAX_SPARE = 4;
 /** Below this, a limit is being used faster than it allows for. 1 would call every even pace tight. */
 const TIGHT_SPARE = 0.9;
 

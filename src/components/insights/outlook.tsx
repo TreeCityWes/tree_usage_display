@@ -6,6 +6,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, InfoTip, Meter, StatusPill
 import {
   clockWords,
   feedOutlook,
+  MAX_SPARE,
   runOutKind,
   windowTone,
   type FeedOutlook,
@@ -34,11 +35,15 @@ export function FeedName({ color, children, className }: { color: string; childr
   );
 }
 
-/** A plan with next to nothing left says when it is gone, in the same badge as everywhere else. */
-function LowPill({ feed, now }: { feed: FeedSnapshot | undefined; now: number }) {
+/** Why a plan ranks low, in the same badge as everywhere else. `low` has next to nothing left, whatever its pace. */
+function RankPill({ feed, now, low }: { feed: FeedSnapshot | undefined; now: number; low: boolean }) {
   const verdict = feed ? pill(feedOutlook(feed, now), now) : null;
-  return verdict?.state === "crit" || verdict?.state === "warn" ? <StatusPill state={verdict.state}>{verdict.word}</StatusPill> : <StatusPill state="warn">Nearly out</StatusPill>;
+  if (verdict?.state === "crit" || verdict?.state === "warn") return <StatusPill state={verdict.state}>{verdict.word}</StatusPill>;
+  return low ? <StatusPill state="warn">Nearly out</StatusPill> : null;
 }
+
+/** "1.4×": how much faster than an even pace a plan can go. The ranking caps it, so the cap reads as "or more". */
+const spareText = (spare: number) => (spare >= MAX_SPARE ? `${MAX_SPARE}×+` : `${spare.toFixed(1)}×`);
 
 export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedSnapshot[]; now: number }) {
   const color = (id: string) => feeds.find((f) => f.id === id)?.color ?? "";
@@ -48,7 +53,7 @@ export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedS
     <Card>
       <CardHeader
         title="What to use next"
-        description="Best first: the most left for the time left, so nothing goes to waste."
+        description="Best first. The figure is how fast you can go: at 2×, twice an even pace still lasts until the reset."
         actions={
           <InfoTip label="About this ranking">
             Each plan is judged by its tightest limit. Plans without a fresh reading are left out, and so are API feeds, because you pay for those by use.
@@ -78,14 +83,14 @@ export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedS
                         {s.label}
                       </FeedName>
                       {s.expiring && <Badge tone="accent" icon="bolt">Expiring</Badge>}
-                      {s.status === "low" && <LowPill feed={feeds.find((f) => f.id === s.feedId)} now={now} />}
+                      {s.status !== "out" && <RankPill feed={feeds.find((f) => f.id === s.feedId)} now={now} low={s.status === "low"} />}
                       {s.status === "out" && <StatusPill state="crit">Used up</StatusPill>}
                     </div>
                     <p className={cn("mt-0.5 text-pretty text-dim", top ? "text-base" : "text-sm")}>{s.reason}</p>
                   </div>
                   <span className="shrink-0 text-right">
-                    <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{Math.round(s.left)}%</span>
-                    <span className="block text-xs text-dim">{s.limit.includes("’") ? "left" : `${s.limit} left`.trim()}</span>
+                    <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{s.status === "ready" ? spareText(s.spare) : `${Math.round(s.left)}%`}</span>
+                    <span className="block text-xs text-dim">{s.status === "ready" ? "even pace" : "left"}</span>
                   </span>
                 </li>
               );
@@ -249,7 +254,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
                   {outlook.windows.map((w) => (
                     <div key={w.key}>
                       <div className="mb-1 flex flex-wrap justify-between gap-x-3 text-[0.8125rem] text-dim">
-                        <span>{capital(w.name)}</span>
+                        <span className={cn(runOutKind(w) === "sound" && ["font-medium", w.level === "crit" ? "text-crit" : "text-warn"])}>{capital(w.name)}</span>
                         <span className="t-num">{paceText(w)}</span>
                       </div>
                       <Meter

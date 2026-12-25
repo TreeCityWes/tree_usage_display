@@ -84,7 +84,7 @@ export function ReadAFeed() {
               </p>
               <p className="flex items-center gap-2 text-sm text-dim">
                 Resets {whenWords(resetFor(code, gone, now), now)}
-                <Pin n={5} />
+                <Pin n={4} />
               </p>
             </div>
             <div className="mt-3 flex items-start gap-2.5">
@@ -95,7 +95,7 @@ export function ReadAFeed() {
                   {gone}% of the time
                 </span>
               </div>
-              <Pin n={4} />
+              <Pin n={5} />
             </div>
           </div>
 
@@ -128,8 +128,8 @@ export function ReadAFeed() {
         <Legend n={1} title="Name and colour">Each feed keeps its own colour on every display.</Legend>
         <Legend n={2} title="Verdict">On track, tight, or when it runs out. Red means within a day. The displays show the same time as OUT.</Legend>
         <Legend n={3} title="Percent used">This counts up: at {used}%, you have {100 - used}% left. It turns amber at {feed.warnAt}% and red at {feed.critAt}%, or sooner when the pace is too fast for the limit to last. You can change both marks for each feed.</Legend>
-        <Legend n={4} title="Bar">The two small ticks under it are those two marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
-        <Legend n={5} title="Reset">When the limit starts over at zero.</Legend>
+        <Legend n={4} title="Reset">When the limit starts over at zero.</Legend>
+        <Legend n={5} title="Bar">The two small ticks under it are those two marks. The upright line shows how much of the time has passed. Colour past that line means you are ahead of an even pace.</Legend>
         <Legend n={6} title="In words">Whether the limit will last at this pace. A nearly full limit is no trouble if the reset is close, and a half-empty one can still run out.</Legend>
       </ol>
     </Section>

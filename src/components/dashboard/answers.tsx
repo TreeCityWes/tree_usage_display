@@ -1,9 +1,9 @@
 "use client";
 
 import { Icon, type IconName } from "@/components/ui";
-import { aroundWords, whenWords } from "@/lib/insights";
+import { aroundWords, TIGHT_PCT, whenWords } from "@/lib/insights";
 import { cn } from "@/lib/utils";
-import { countdown, firstToRunOut, nextAnswer, type Answer, type Entry } from "./glance";
+import { countdown, firstToRunOut, nextAnswer, tightestLimit, type Answer, type Entry } from "./glance";
 import { PanelLink } from "./panel-link";
 import { feedHref } from "./use-panel";
 
@@ -12,12 +12,12 @@ const TONE = { ok: "text-ok", warn: "text-warn", crit: "text-crit", none: "text-
 function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: IconName; answer: Answer; onOpen: (href: string) => void }) {
   return (
     <section
-      aria-label={label}
+      aria-label={answer.label ?? label}
       className={cn("relative min-w-0 rounded-md border border-line bg-panel px-4 py-3 sm:p-4 sm:px-5", answer.feedId && "transition-colors hover:border-edge")}
     >
       <h2 className="flex items-center gap-2 text-sm font-medium text-dim">
         <Icon name={icon} size={18} />
-        {label}
+        {answer.label ?? label}
       </h2>
       <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-4 sm:mt-1.5">
         <p className="min-w-0 font-heading text-xl sm:text-2xl leading-tight font-semibold text-text [overflow-wrap:anywhere]">
@@ -44,11 +44,18 @@ function runOutAnswer(list: Entry[], now: number): Answer {
     const known = counted.filter((e) => e.outlook.binding && e.outlook.binding.state !== "unknown");
     if (known.length === 0) return { feedId: null, title: "Cannot tell right now", tone: "none", text: "It takes a fresh reading to work this out." };
     const none = known.length === counted.length ? "No limit is on course to run out early." : "No feed with a fresh reading is on course to run out early.";
+    // The headline has said that already, so the card names the plan with the least to spare.
+    const tightest = tightestLimit(known);
+    if (!tightest) return { feedId: null, title: "Nothing in sight", tone: "ok", text: none };
+    const { entry, window: w } = tightest;
+    const tight = w.projected! >= TIGHT_PCT;
     return {
-      feedId: null,
-      title: "Nothing in sight",
-      tone: "ok",
-      text: none,
+      label: "Tightest limit",
+      feedId: entry.feed.id,
+      title: entry.feed.label,
+      value: `${Math.round(w.projected!)}% at reset`,
+      tone: tight ? "warn" : "ok",
+      text: `${none} This ${w.name} comes closest${w.resetAt === null ? "" : `, and it resets ${whenWords(w.resetAt, now)}`}.`,
     };
   }
   const { entry, window: w, state } = first;

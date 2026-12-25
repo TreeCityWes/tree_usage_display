@@ -161,7 +161,8 @@ export function routeRunOut(feed: DeviceFeed, win: DeviceWindow, w: number, size
   const out = etaPrinted(feed, w, size);
   if (!out) return { out, rest: "" };
   const short = etaForms(feed.eta ?? "").at(-1) ?? out;
-  const pace = singleLines(feed, win, 125, 14).lines.at(-1)?.text ?? "";
+  // The pace belongs to the flaps' window, so it says nothing about another one's run-out.
+  const pace = etaParts(feed.eta)?.window ? "" : singleLines(feed, win, 125, 14).lines.at(-1)?.text ?? "";
   const rest = /pace$/i.test(pace) ? `, ${pace.charAt(0).toLowerCase()}${pace.slice(1)}` : "";
   return estW(short + rest, size, 0.56) <= w ? { out: short, rest } : { out, rest: "" };
 }

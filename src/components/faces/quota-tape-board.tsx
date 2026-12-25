@@ -66,7 +66,7 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
           return <span key={w.k} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "center",
             paddingLeft: plan ? 5 : 0, borderLeft: plan ? `1px solid ${spec.line}` : undefined }}>
             <span style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", width: "100%" }}>
-              <span style={{ color: muted, fontSize: small }}>{w.k}</span><b style={{ color, fontSize: figure }}>{idle ? "idle" : pctText(w.p)}</b>
+              <span style={{ color: muted, fontSize: small, whiteSpace: "nowrap" }}>{w.k}{!showMeta && !compact && w === early && <span style={{ marginLeft: 8, color: levelColor(spec, etaTone(feed)) }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span>}</span><b style={{ color, fontSize: figure }}>{idle ? "idle" : pctText(w.p)}</b>
             </span>
             <Gauge percent={idle ? 0 : Math.min(100, Math.max(0, w.p))} color={color} spec={spec} feed={feed} ease={ease} size={size} />
             {showMeta && w === early ? <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: levelColor(spec, etaTone(feed)), whiteSpace: "nowrap" }}>{feed.eta!.replace(/^\w+ (?=OUT)/, "")}</span> : showMeta && <span style={{ marginTop: small ? 6 : 3, fontSize: small, color: muted }}>{[hasReset(w) && `RESET ${resetDuration(w.r)}`, w.d].filter(Boolean).join("  \u00b7  ")}</span>}

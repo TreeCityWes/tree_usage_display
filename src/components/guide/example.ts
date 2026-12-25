@@ -62,7 +62,7 @@ function store(limits: ExampleLimit[], now: number, checkedAt: number): Store {
   }
   return {
     ...createDefaultStore(now),
-    title: "EXAMPLE",
+    title: "USAGE",
     feeds: [EXAMPLE],
     state: { [EXAMPLE.id]: { windows, metered, samples } },
     collectors: { firstRunAt: checkedAt, lastRunAt: now, okAt: { [SOURCE]: checkedAt } },

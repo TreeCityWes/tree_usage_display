@@ -139,18 +139,26 @@ function StripItem({ box, title, aside, asideInk, w, ink, muted, current, snap }
   );
 }
 
+/** The run-out beside a strip percent, if there is one: the whole time, or its short form. "" when it does not fit `w`. */
+function stripOut(feed: DeviceFeed, w: number, offline: boolean, brief: boolean): string | null {
+  if (!feed.eta || isMuted(feed, offline)) return null;
+  const win = headlineWindow(feed);
+  const forms = etaBare(feed.eta);
+  const text = (brief ? forms.at(-1) : forms[0]) ?? "";
+  return text.length * 8.6 <= w - 10 - 6 - (win ? pctText(win.p).length * 11 + 8 : 0) ? text : "";
+}
+
 const PlanItem = memo(function PlanItem({
-  x, y, w, h, feed, ink, offline, current, snap, onOpen,
-}: { x: number; y: number; w: number; h: number; feed: DeviceFeed; ink: Inks; offline: boolean; current: boolean; snap: boolean; onOpen: (id: string) => void }) {
+  x, y, w, h, feed, brief, ink, offline, current, snap, onOpen,
+}: { brief: boolean; x: number; y: number; w: number; h: number; feed: DeviceFeed; ink: Inks; offline: boolean; current: boolean; snap: boolean; onOpen: (id: string) => void }) {
   const win = headlineWindow(feed);
   const muted = isMuted(feed, offline);
   // A plan that runs out early says when, where the others print their reset.
-  const early = !muted && feed.eta ? etaBare(feed.eta) : null;
-  const room = w - 10 - 6 - (win ? pctText(win.p).length * 11 + 8 : 0);
-  const aside = early ? (early.find((t) => t.length * 8.6 <= room) ?? "") : !muted && win && hasReset(win) && win.k !== "BAL" ? plainDuration(win.r, true) : "";
+  const early = stripOut(feed, w, offline, brief);
+  const aside = early !== null ? early : !muted && win && hasReset(win) && win.k !== "BAL" ? plainDuration(win.r, true) : "";
   return (
     <button type="button" aria-label={tileDescription(feed)} aria-current={current || undefined} onClick={() => onOpen(feed.id)} style={{ ...BARE_BUTTON, left: x, top: y, width: w, height: h }}>
-      <StripItem box={{ x, y, w, h }} title={feed.n} aside={aside} asideInk={early ? levelInk(ink, etaTone(feed), ink.text) : undefined} w={win} ink={ink} muted={muted} current={current} snap={snap} />
+      <StripItem box={{ x, y, w, h }} title={feed.n} aside={aside} asideInk={early !== null ? levelInk(ink, etaTone(feed), ink.text) : undefined} w={win} ink={ink} muted={muted} current={current} snap={snap} />
     </button>
   );
 }, sameCellProps);
@@ -293,6 +301,8 @@ export function NumeralsFace({ feeds: live, spec, width, height, offline, motion
       {detail ? <WindowTable {...words} /> : <Words {...words} win={win} sign={!plan.wide} />}
     </span>
   );
+  // One plan's time too long for its cell shortens them all, so the strip never mixes two forms.
+  const brief = feeds.some((feed, i) => plan.items[i] && stripOut(feed, plan.items[i].w, offline, false) === "");
   const stageBox: CSSProperties = { ...BARE_BUTTON, left: 0, top: 0, width, height: plan.strip.y };
   return (
     <div data-fonts={fontEpoch} style={root}>
@@ -322,7 +332,7 @@ export function NumeralsFace({ feeds: live, spec, width, height, offline, motion
           })
         : feeds.map((feed, i) => {
             const box = plan.items[i];
-            return <PlanItem key={feed.id} x={box.x} y={box.y} w={box.w} h={box.h} feed={feed} ink={ink} offline={offline} current={feed.id === stage.id} snap={motion.snap} onOpen={detail && feed.id === stage.id ? close : open} />;
+            return <PlanItem key={feed.id} x={box.x} y={box.y} w={box.w} h={box.h} feed={feed} brief={brief} ink={ink} offline={offline} current={feed.id === stage.id} snap={motion.snap} onOpen={detail && feed.id === stage.id ? close : open} />;
           })}
     </div>
   );

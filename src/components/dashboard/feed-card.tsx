@@ -73,7 +73,8 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
   const main = mainWindow(feed);
   const quiet = feed.stale || feed.ghost || main?.idle;
   const spark = main?.spark ?? [];
-  const drawn = spark.filter((v) => v !== null).length > 1;
+  // A curve under "last 24 hours" needs a reading from them.
+  const drawn = spark.filter((v) => v !== null).length > 1 && !(feed.stale && feed.checkedAt !== undefined && now - feed.checkedAt > 24 * 3_600_000);
   // An old reading's sentence already says when it was taken.
   const note = feed.stale && outlook.binding ? null : freshnessNote(feed, now);
   // With several limits, the ones that run out are marked, and all but the badge's own say when.

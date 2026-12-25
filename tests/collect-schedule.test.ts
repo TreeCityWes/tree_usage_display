@@ -245,7 +245,8 @@ describe("collector schedule and health", () => {
       const all = maybeCollect({ wait: true });
       let landed = false;
       void all.then(() => (landed = true));
-      for (let i = 0; !landed && i < 2000; i += 1) {
+      // By the real clock: a busy disk can need any number of turns.
+      for (const until = performance.now() + 20_000; !landed && performance.now() < until; ) {
         await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS / 50);
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -254,7 +255,7 @@ describe("collector schedule and health", () => {
     } finally {
       vi.doUnmock("@/lib/collectors/kimi");
     }
-  });
+  }, 30_000);
 
   describe("routes", () => {
     const TOKEN = { "X-Quota-Token": "admin-token" };

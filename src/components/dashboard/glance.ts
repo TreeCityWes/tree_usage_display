@@ -142,6 +142,8 @@ export function grouped(list: Entry[], separate: boolean): Group[] {
 
 export type Answer = {
   feedId: string | null;
+  /** Replaces the card's own label when it answers a nearby question. */
+  label?: string;
   title: string;
   /** The number that matters: "60% left", "in 1 h 13 min". */
   value?: string;
@@ -187,6 +189,14 @@ export function firstToRunOut(list: Entry[]): RunOut | null {
   const { soon, rough, out } = runOuts(list.filter(usable));
   const found = (entry: Entry | undefined, state: RunOut["state"]) => (entry?.outlook.binding ? { entry, window: entry.outlook.binding, state } : null);
   return found(soon[0], "runs-out") ?? found(out[0], "used-up") ?? found(rough[0], "may-run-out");
+}
+
+/** The limit that comes closest to full by its reset, among those that last. */
+export function tightestLimit(list: Entry[]): { entry: Entry; window: WindowOutlook } | null {
+  return list
+    .filter(usable)
+    .flatMap((entry) => entry.outlook.windows.filter((w) => w.state === "lasts" && w.projected !== null).map((window) => ({ entry, window })))
+    .reduce<{ entry: Entry; window: WindowOutlook } | null>((most, x) => (most && most.window.projected! >= x.window.projected! ? most : x), null);
 }
 
 // ---- The browser tab

@@ -9,7 +9,7 @@ export const FACE_FILTERS: readonly { key: FaceFilter; label: string; about: str
   { key: "quiet", label: "Quiet", about: "Little on the screen, easy to live with." },
   { key: "playful", label: "Playful", about: "Tells the numbers as a scene or a game." },
   { key: "dense", label: "Dense", about: "Every plan and window at once." },
-  { key: "light", label: "Light", about: "Has a pale palette, shown here." },
+  { key: "light", label: "Light palettes", about: "Has a pale palette, shown here." },
   { key: "cyd", label: "On the CYD", about: "The small LCD draws these itself." },
 ];
 
@@ -52,8 +52,3 @@ export function ownTheme(face: string, filter: FaceFilter): string {
   const own = filter === "light" ? lightColorway(face) : faceColorways(face)[0];
   return own?.key ?? DEFAULT_THEME_KEY;
 }
-
-
-/** These always draw a bay of six, so fewer feeds would leave holes in a miniature. The rest read better with three. */
-const BAY_OF_SIX = new Set(["flight-deck", "assay-bank", "quota-tape", "signal-plan", "drawer-meters", "filament-bay"]);
-export const miniFeeds = (face: string) => (BAY_OF_SIX.has(face) ? 6 : 3);

@@ -19,7 +19,8 @@ import { BARE_BUTTON, Numerals, plateInk, SANS, sameCellProps, tweenOf, useFeedS
 import type { FaceProps } from "@/components/faces/types";
 import { levelColor } from "@/components/phone-tile";
 import { resetDuration } from "@/lib/display";
-import { arcPath, clamp, estW, faceGrid, fitEst, numText, numW, orderedWindows, paceText, polar, r2, windowElapsed } from "@/lib/faces/meridian-layout";
+import { paceWords } from "@/lib/faces/reading";
+import { arcPath, clamp, estW, faceGrid, fitEst, numText, numW, orderedWindows, polar, r2, windowElapsed } from "@/lib/faces/meridian-layout";
 import { gaugeFor, tesseraSingle, tesseraTile, type TesseraGauge } from "@/lib/faces/tessera-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
@@ -271,8 +272,8 @@ function tileRows(feed: DeviceFeed, wins: DeviceWindow[], state: string | null, 
   if (state) notes.push(stateText(feed));
   else if (primary && !isIdle(primary)) {
     if (primary.k !== "BAL" && hasReset(primary)) notes.push(`RESETS ${resetDuration(primary.r)}`);
-    const pace = paceText(primary);
-    if (pace && split && !etaParts(feed.eta)?.window) notes.push(`PACE ${pace}`);
+    const pace = paceWords(primary).toUpperCase();
+    if (pace && split && !etaParts(feed.eta)?.window) notes.push(pace);
     const money = feed.pd ? `${feed.pd} ${primary.k === "BAL" ? "LEFT" : "SPENT"}` : moneyText(primary);
     if (money) notes.push(money);
   }
@@ -442,8 +443,7 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
     const g: Box = { x: x0 + (iw - gw) / 2, y: gy, w: gw, h: gh };
     const idle = win !== null && isIdle(win);
     const left = !win ? (state === "waiting" ? "WAITING" : "") : state ? stateText(feed) : idle ? "" : win.k !== "BAL" && hasReset(win) ? `RESETS ${resetDuration(win.r)}` : "";
-    const pace = win && !idle && !state ? paceText(win) : null;
-    const paceNote = pace ? `PACE ${pace}` : "";
+    const paceNote = win && !idle && !state && !etaParts(feed.eta)?.window ? paceWords(win).toUpperCase() : "";
     // Dollars before pace when the line is short: the long form, then the money, then the bare figure, then the pace.
     const rights = win && !idle && !state ? [[moneyText(win), paceNote].filter(Boolean).join(" · "), moneyText(win), win.d ?? "", paceNote].filter(Boolean) : [];
     const leftFit = fitEst(left, iw, fs, 0.64, fs * 0.04);
