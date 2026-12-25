@@ -162,6 +162,12 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("tessera", "kiln", "Kiln", "17120F 261D17 4A3B30 A8937F F6EADB 7BD1B3 9DB8FF F2A23A F0553F"),
   colorway("tessera", "riso", "Riso", "F2EAD8 E5DBC3 CBBD9F 7D7460 20242E 2C62D6 7A3FC4 EF8A00 DC2F1F"),
   colorway("tessera", "harbor", "Harbor", "071A2B 0E2940 24486A 7FA0BD EEF6FC 4FD8E8 FFE28A FF9F2E FF4F64"),
+  colorway("orrery", "midnight", "Brass on Midnight", "0D1424 17203A 3B4663 8D99B5 F3E9D2 DDBE6E A9C9E8 FF9142 F2545B"),
+  colorway("orrery", "blueprint", "Blueprint", "0D2B50 153A68 3F6796 A6C2DF F5F9FC BFE3FF F3E3A0 FFB648 FF8E86"),
+  colorway("orrery", "ivory", "Ivory Plate", "F4EFE0 E9E2CE C5BB9F 6A624D 1D2330 24476E 8A5A14 AD5200 B3231C"),
+  colorway("transit", "paper", "Paper Map", "F8F7F2 E9ECE8 C6CCCA 5C686D 14181C 0A58B0 00803A B85400 CF1026"),
+  colorway("transit", "night", "Night Map", "0B1018 161E2A 324052 8FA0B4 F2F5F8 4DB4FF 57D68C FFB01F FF5A5A"),
+  colorway("transit", "platform", "Platform Yellow", "FFD21A F4C300 B98F00 574400 16130A 0A35B0 0A6638 9C3D00 B3001B"),
 ];
 
 /** The classic presets (the settings page's first row, and what the preset tests sweep). */
