@@ -6,7 +6,7 @@ import { ChartKey, HistoryChart, type ChartRow } from "@/components/insights/his
 import { historyLine, HOUR } from "@/components/insights/usage-stats";
 import { Button, ButtonLink, Dialog, EmptyState, IconButton, Meter, Segmented, Skeleton } from "@/components/ui";
 import { needsAttention } from "@/lib/collectors/health";
-import { FEEDS_HREF, feedHref } from "@/lib/feed-link";
+import { FEEDS_HREF, feedSettingsHref } from "@/lib/feed-link";
 import { aroundWords, runOutKind, whenWords, type WindowOutlook } from "@/lib/insights";
 import type { CollectorStatus, FeedSnapshot, HistoryFeed, HistoryPayload, WindowKey } from "@/lib/types";
 import type { ChartPoint } from "@/lib/ui-chart";
@@ -164,7 +164,7 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
             </div>
           )}
           <ButtonLink href="/insights" icon="chart" variant="quiet" className="max-sm:hidden">Insights</ButtonLink>
-          <ButtonLink href={demo ? FEEDS_HREF : feedHref(feed.id)} icon="sliders">Feed settings</ButtonLink>
+          <ButtonLink href={demo ? FEEDS_HREF : feedSettingsHref(feed.id)} icon="sliders">Feed settings</ButtonLink>
         </>
       }
     >

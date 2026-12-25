@@ -1,5 +1,5 @@
 import { ButtonLink, CopyButton } from "@/components/ui";
-import { FEEDS_HREF, feedHref } from "@/lib/feed-link";
+import { FEEDS_HREF, feedSettingsHref } from "@/lib/feed-link";
 import type { FixStep } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -30,7 +30,7 @@ export function FixSteps({ steps, feed, className }: { steps: readonly FixStep[]
               {step.href && (
                 <ButtonLink
                   size="sm"
-                  href={feed && step.href === FEEDS_HREF ? feedHref(feed) : step.href}
+                  href={feed && step.href === FEEDS_HREF ? feedSettingsHref(feed) : step.href}
                   iconEnd={outside ? "external" : "chevron-right"}
                   {...(outside ? { target: "_blank", rel: "noreferrer" } : {})}
                 >

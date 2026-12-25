@@ -112,6 +112,13 @@ describe("dashboard answers", () => {
     expect(entries([rough], NOW)[0].outlook.sentence).toContain("too soon to be sure");
     expect(firstToRunOut(entries([rough, out], NOW))?.state).toBe("used-up");
   });
+  it("does not call a nearly full limit safe because its time has only just started", () => {
+    const early = entries([calm, feed("early", [win("hour", "5H", 96, 4.95 * HOUR)])], NOW);
+    expect(firstToRunOut(early)).toMatchObject({ state: "may-run-out", entry: { feed: { id: "early" } }, window: { runsOutAt: null } });
+    expect(summary(early.map((e) => e.feed), NOW).sentence).toBe("early may run out early, but it is too soon to be sure.");
+    expect(firstToRunOut(entries([calm, feed("fresh", [win("hour", "5H", 5, 4.95 * HOUR)])], NOW))).toBeNull();
+  });
+
   it("suggests a plan with room, else the one that is back first", () => {
     expect(nextAnswer(entries([out, calm], NOW), NOW)).toMatchObject({ feedId: "calm", value: "70% left", tone: "ok" });
     const later = feed("later", [win("week", "W", 100, 2 * DAY)]);

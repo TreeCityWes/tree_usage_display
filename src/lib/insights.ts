@@ -315,8 +315,11 @@ export function runOutKind(w: WindowOutlook | null): "sound" | "rough" | null {
 /** The feeds that stop you: on course to run out and perhaps running out, soonest first, then those already out, first back first. */
 export function runOuts<T extends { outlook: FeedOutlook }>(list: T[]): { soon: T[]; rough: T[]; out: T[] } {
   const at = (key: "runsOutAt" | "resetAt") => (a: T, b: T) => (a.outlook.binding?.[key] ?? Infinity) - (b.outlook.binding?.[key] ?? Infinity) || 0;
-  const kind = (want: "sound" | "rough") => list.filter(({ outlook }) => runOutKind(outlook.binding) === want).sort(at("runsOutAt"));
-  return { soon: kind("sound"), rough: kind("rough"), out: list.filter(({ outlook }) => outlook.binding?.state === "used-up").sort(at("resetAt")) };
+  // Nearly full with its time only just started: no run-out can be worked out yet, but nobody should call it safe.
+  const highEarly = (w: WindowOutlook | null) => w?.state === "too-early" && w.level !== "ok";
+  const soon = list.filter(({ outlook }) => runOutKind(outlook.binding) === "sound").sort(at("runsOutAt"));
+  const rough = list.filter(({ outlook }) => runOutKind(outlook.binding) === "rough" || highEarly(outlook.binding)).sort(at("runsOutAt"));
+  return { soon, rough, out: list.filter(({ outlook }) => outlook.binding?.state === "used-up").sort(at("resetAt")) };
 }
 
 // ---- One feed

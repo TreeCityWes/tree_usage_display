@@ -154,7 +154,7 @@ export function nextAnswer(list: Entry[], now: number, suggestions: Suggestion[]
     const lead = best.tight ? (suggestions.length > 1 ? "No plan has room to spare, and this one has the most left for its time. " : "Your only plan with a reading. ") : "";
     return { feedId: best.feedId, title: best.label, value, tone: best.tight ? "warn" : "ok", text: lead + best.reason };
   }
-  if (best.status === "low") return { feedId: best.feedId, title: best.label, value, tone: "crit", text: `Every plan is nearly out. ${best.reason}` };
+  if (best.status === "low") return { feedId: best.feedId, title: best.label, value, tone: "crit", text: (suggestions.length > 1 ? "Every plan is nearly out. " : "") + best.reason };
   // All of them are out: the first one back is the answer.
   const back = suggestions
     .map((s) => ({ s, at: list.find((e) => e.feed.id === s.feedId)?.outlook.binding?.resetAt ?? Infinity }))
@@ -163,7 +163,7 @@ export function nextAnswer(list: Entry[], now: number, suggestions: Suggestion[]
     feedId: back.s.feedId,
     title: back.s.label,
     tone: "crit",
-    text: `Every plan is used up, and this one is back first. ${back.s.reason}`,
+    text: (suggestions.length > 1 ? "Every plan is used up, and this one is back first. " : "") + back.s.reason,
     ...(back.at === Infinity ? {} : { value: `back in ${countdown(back.at - now)}` }),
   };
 }

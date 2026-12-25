@@ -62,6 +62,9 @@ function runOutAnswer(list: Entry[], resets: UpcomingReset[], now: number): Answ
       text: w.resetAt === null ? `${name}, used up.` : `${name}, used up until it resets ${whenWords(w.resetAt, now)}.`,
     };
   }
+  if (state === "may-run-out" && w.runsOutAt === null) {
+    return { ...base, tone: "warn", value: "maybe", text: entry.outlook.sentence };
+  }
   const at = w.runsOutAt ?? now;
   if (state === "may-run-out") {
     return { ...base, tone: "warn", value: "maybe", text: `${name}, ${aroundWords(at, now)} if this pace holds. It is too soon to be sure.` };
