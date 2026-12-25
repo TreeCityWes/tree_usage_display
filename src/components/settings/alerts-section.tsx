@@ -1,29 +1,22 @@
 "use client";
 
-import { phosphor } from "@/lib/theme";
-import { panelStyle } from "./controls";
-import { SecretFieldCard } from "./secret-field";
-import { useConfig } from "./use-config";
+import { BrowserCard } from "@/components/alerts/browser-card";
+import { DestinationsCard } from "@/components/alerts/destinations-card";
+import { EventsCard } from "@/components/alerts/events-card";
+import { MessagePreview } from "@/components/alerts/message-preview";
+import { RecentAlerts } from "@/components/alerts/recent-alerts";
+import { useAlerts } from "@/components/alerts/use-alerts";
 
-/** Where the server sends a message when a feed goes critical or recovers. */
+/** Where alerts go, which events send one, what became of the last ones, and what they look like. */
 export function AlertsSection() {
-  const { secretFields } = useConfig();
-  const alertFields = secretFields.filter((field) => field.provider === "Alerts");
-
+  const api = useAlerts();
   return (
-    <section className="rounded-sm p-4" style={panelStyle}>
-      <h2 className="text-[11px] tracking-[0.22em]" style={{ color: phosphor.accent }}>
-        ALERTS
-      </h2>
-      <p className="mt-1 mb-3 text-[11px]" style={{ color: phosphor.dim }}>
-        When a feed crosses its CRIT%, the server posts one webhook message (and one on
-        recovery), at most one per feed per hour.
-      </p>
-      <div className="flex flex-col gap-2">
-        {alertFields.map((field) => (
-          <SecretFieldCard key={field.key} field={field} />
-        ))}
-      </div>
-    </section>
+    <div className="flex flex-col gap-4 font-sans">
+      <DestinationsCard api={api} />
+      <EventsCard />
+      <RecentAlerts data={api.data} />
+      <MessagePreview service={api.data?.destinations.find((d) => !d.problem)?.service} />
+      <BrowserCard />
+    </div>
   );
 }

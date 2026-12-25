@@ -190,9 +190,9 @@ export function detail(event: AlertEvent, h12 = false): string {
   if (event.kind === "reset") parts.push(`It was at ${event.was}% and is now at ${event.pct}%.`);
   if (event.amount) parts.push(`${event.amount}.`);
   if (event.resetAt !== undefined && event.resetAt > event.at) {
-    parts.push(
-      `${event.kind === "reset" ? "Next reset" : "Resets"} at ${clockTime(event.resetAt, event.at, h12)}, in ${duration(event.resetAt - event.at)}.`,
-    );
+    const time = clockTime(event.resetAt, event.at, h12);
+    const when = /^\d/.test(time) ? `at ${time}` : time;
+    parts.push(`${event.kind === "reset" ? "Next reset" : "Resets"} ${when}, in ${duration(event.resetAt - event.at)}.`);
   }
   return parts.join(" ");
 }
@@ -263,7 +263,7 @@ function worst(items: AlertItem[]): AlertLevel {
 }
 
 /** The body under the title: a detail line for one item, a list for several. */
-export function bodyLines(message: AlertMessage): string[] {
+export function bodyLines(message: Pick<AlertMessage, "kind" | "items">): string[] {
   if (message.items.length === 1 && message.kind !== "summary") return message.items[0].detail ? [message.items[0].detail] : [];
   const shown = message.items.slice(0, ITEMS_SHOWN).map((i) => `- ${i.headline}.${i.detail ? ` ${i.detail}` : ""}`);
   return message.items.length > ITEMS_SHOWN ? [...shown, `And ${message.items.length - ITEMS_SHOWN} more on the dashboard.`] : shown;

@@ -45,7 +45,7 @@ describe("wording", () => {
   it("has its own words for each kind", () => {
     const text = (over: Partial<AlertEvent>) => messageText(composeAlert([event(over)], NOW)).replace("AI Usage Monitor: ", "");
     expect(text({ kind: "warn", pct: 74, code: "W", resetAt: NOW + 52 * HOUR })).toBe(
-      "Claude at 74% of its weekly limit. Resets at Thu 16:20, in 2 d 4 h.",
+      "Claude at 74% of its weekly limit. Resets Thu 16:20, in 2 d 4 h.",
     );
     expect(text({ kind: "recover", pct: 12 })).toMatch(/^Claude recovered, now 12% of its 5-hour limit\./);
     expect(text({ kind: "reminder", pct: 96 })).toMatch(/^Claude still at 96% of its 5-hour limit\./);

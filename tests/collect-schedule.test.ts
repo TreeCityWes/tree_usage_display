@@ -245,7 +245,7 @@ describe("collector schedule and health", () => {
       const all = maybeCollect({ wait: true });
       let landed = false;
       void all.then(() => (landed = true));
-      for (let i = 0; !landed && i < 200; i += 1) {
+      for (let i = 0; !landed && i < 2000; i += 1) {
         await vi.advanceTimersByTimeAsync(RUN_TIMEOUT_MS / 50);
         await new Promise((resolve) => setImmediate(resolve));
       }

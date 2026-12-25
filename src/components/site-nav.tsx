@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { BrowserAlerts } from "@/components/alerts/browser-alerts";
 import { DisplayThemeProvider } from "@/components/display-theme";
 import { ButtonLink, IconButton } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
@@ -67,6 +68,7 @@ export function SiteNav({ title, active, status }: SiteNavProps) {
 
   return (
     <>
+      <BrowserAlerts />
       <header data-app-nav className="flex h-14 items-stretch font-sans gap-2 border-b border-line md:gap-6">
         <Link href="/" className="flex min-w-0 items-center gap-2.5 rounded-sm text-text">
           <Icon name="gauge" size={24} className="text-glow" />
