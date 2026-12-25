@@ -54,7 +54,7 @@ function value(change: BackupChange, text: string | undefined, saved: readonly S
 /** "automatic: Claude, Codex, ..." on both sides, cut down to where the two orders part. */
 function orderWords(before: string, after: string): [string, string] {
   const [a, b] = [before, after].map((text) => {
-    const [mode, names = ""] = text.split(/: (.*)/s);
+    const [mode, names = ""] = text.split(/: ([^]*)/);
     return { mode: mode === "yours" ? "your own order" : "automatic", names: names.split(", ").filter(Boolean) };
   });
   let first = 0;
