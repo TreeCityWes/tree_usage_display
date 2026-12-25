@@ -28,9 +28,10 @@ struct CydNumeralsPlan {
 static inline CydNumeralsPlan cydNumeralsPlan(const CydRect& box, int items) {
   CydNumeralsPlan p;
   p.land = box.w > box.h;
-  p.rows = (uint8_t)(items > 4 ? 2 : items > 0 ? 1 : 0);
-  p.cols = (uint8_t)(p.rows == 2 ? (items + 1) / 2 : cydKitMax(1, items));
-  p.cellH = (int16_t)(p.land ? (p.rows == 2 ? 28 : 40) : 42);
+  // Portrait has no room for four names abreast: seven and eight plans take three short rows, as tall as two full ones.
+  p.rows = (uint8_t)(!p.land && items > 6 ? 3 : items > 4 ? 2 : items > 0 ? 1 : 0);
+  p.cols = (uint8_t)(p.rows == 3 ? 3 : p.rows == 2 ? (items + 1) / 2 : cydKitMax(1, items));
+  p.cellH = (int16_t)(p.rows == 3 || (p.land && p.rows == 2) ? 28 : p.land ? 40 : 42);
   p.cellW = (int16_t)(box.w / p.cols);
   const int stripH = p.rows * p.cellH;
   p.strip = CydRect{box.x, (int16_t)(box.y + box.h - stripH), box.w, (int16_t)stripH};

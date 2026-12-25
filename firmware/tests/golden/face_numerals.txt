@@ -1,15 +1,15 @@
 # Numerals on the CYD: every rectangle by ink role. Written by the firmware test (--emit) and compared by
 # the firmware test and vitest. scene orientation: rectangles, hash; then x y w h ink for a dumped scene.
-eight port: 1161 f6d2efd4
-seven port: 1135 c9294461
+eight port: 1168 1b8489c3
+seven port: 1142 a188b092
 six port: 1099 cca556d4
 five port: 1015 0b5b3082
 four port: 878 24b8c414
 three port: 832 2ebc7b13
 two port: 800 b2851288
 one port: 661 0f3dd78a
-edges port: 1155 1e0aa875
-lost port: 1160 e8eda61c
+edges port: 1156 e555ff0e
+lost port: 1167 61c0dc01
 lost2 port: 771 661f020d
 34 58 39 1 3
 32 59 43 1 3
@@ -1484,9 +1484,9 @@ warn port: 695 943e578f
 189 283 2 1 4
 160 286 73 3 9
 160 286 29 3 5
-day port: 1161 f6d2efd4
+day port: 1168 1b8489c3
 day2 port: 769 16b5e92c
-rot port: 1161 877ca455
+rot port: 1168 dd0896e7
 four2 port: 878 02cb5eff
 two2 port: 753 ab03269a
 eight land: 1133 a3188a16

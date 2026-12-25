@@ -106,9 +106,9 @@ export function cydFaceHit(face: string, box: CydRect, feeds: number, x: number,
   if (face === "canopy" && n === 3) [cols, rows] = land ? [3, 1] : [1, 3];
   if (face === "departures") [cols, rows] = [1, n];
   if (face === "numerals") {
-    rows = n > 4 ? 2 : 1;
+    rows = !land && n > 6 ? 3 : n > 4 ? 2 : 1;
     cols = Math.ceil(n / rows);
-    const h = rows * (land ? (rows === 2 ? 28 : 40) : 42);
+    const h = rows * (rows === 3 || (land && rows === 2) ? 28 : land ? 40 : 42);
     const top = box.y + box.h - h;
     if (y < top) return stage;
     box = { x: box.x, y: top, w: cols * Math.trunc(box.w / cols), h };

@@ -28,9 +28,10 @@ export type NumeralsCydPlan = {
 
 export function numeralsPlan(box: CydRect, items: number): NumeralsCydPlan {
   const land = box.w > box.h;
-  const rows = items > 4 ? 2 : items > 0 ? 1 : 0;
-  const cols = rows === 2 ? idiv(items + 1, 2) : Math.max(1, items);
-  const cellH = land ? (rows === 2 ? 28 : 40) : 42;
+  // Portrait has no room for four names abreast: seven and eight plans take three short rows, as tall as two full ones.
+  const rows = !land && items > 6 ? 3 : items > 4 ? 2 : items > 0 ? 1 : 0;
+  const cols = rows === 3 ? 3 : rows === 2 ? idiv(items + 1, 2) : Math.max(1, items);
+  const cellH = rows === 3 || (land && rows === 2) ? 28 : land ? 40 : 42;
   const stripH = rows * cellH;
   const h = box.h - stripH - 4;
   const common = { land, cols, rows, cellH, cellW: idiv(box.w, cols), strip: { x: box.x, y: box.y + box.h - stripH, w: box.w, h: stripH } };
