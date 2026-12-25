@@ -63,3 +63,6 @@ firmware/flash.log
 
 # Phone bundle (npm run phone:bundle)
 /dist/
+
+# Python bytecode from firmware/tools
+__pycache__/
