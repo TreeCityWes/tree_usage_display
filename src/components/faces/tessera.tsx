@@ -374,6 +374,9 @@ function TileImpl({ feed, index, spec, x, y, w, h, offline, ambient, snap, onOpe
   const corner = state ? state.toUpperCase() : primary ? primary.k : "";
   const cornerFits = L.code && estW(corner, 11, 0.66, 0.6) <= Math.max(34, w * 0.34);
   const nameW = L.name.w - (cornerFits ? Math.max(0, estW(corner, 11, 0.66, 0.6) - 28) : 0);
+  // A long name goes down to 11px before it loses letters.
+  let nameSize = L.name.size;
+  while (nameSize > 11 && estW(feed.n, nameSize, 0.68, nameSize * 0.03) > nameW) nameSize -= 0.5;
   return (
     <button
       type="button"
@@ -383,8 +386,8 @@ function TileImpl({ feed, index, spec, x, y, w, h, offline, ambient, snap, onOpe
     >
       <svg width={w} height={h} viewBox={`0 0 ${r2(w)} ${r2(h)}`} aria-hidden="true" style={{ display: "block", fontFamily: SANS }}>
         <Plate b={{ x: 0, y: 0, w, h }} spec={spec} edge={edge} ambient={ambient} snap={snap} />
-        <text x={r2(L.name.x)} y={r2(L.name.y)} fill={state === "waiting" || offline ? C.quiet : spec.text} fontSize={L.name.size} fontWeight={700} letterSpacing="0.03em">
-          {fitEst(feed.n, nameW, L.name.size, 0.68, L.name.size * 0.03)}
+        <text x={r2(L.name.x)} y={r2(L.name.y)} fill={state === "waiting" || offline ? C.quiet : spec.text} fontSize={nameSize} fontWeight={700} letterSpacing="0.03em">
+          {fitEst(feed.n, nameW, nameSize, 0.68, nameSize * 0.03)}
         </text>
         {cornerFits && corner && (
           <text x={r2(w - L.pad)} y={r2(L.name.y)} textAnchor="end" fill={state ? C.quiet : C.label} fontSize={11} fontWeight={700} letterSpacing="0.05em">

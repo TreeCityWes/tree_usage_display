@@ -299,7 +299,7 @@ export function rosterLineCount(feeds: readonly DeviceFeed[]): number {
 export function rosterLines(feed: DeviceFeed, w: number, size: number): { first: CanopyLine; others: { code: string; value: string; level: AlertLevel | "quiet" }[] } {
   const [win, ...rest] = orderedWindows(feed);
   const others = rest.map((o) => ({ code: o.k, value: isIdle(o) ? IDLE_WORD : pctText(o.p), level: isIdle(o) ? ("quiet" as const) : o.lv }));
-  while (others.length > 1 && estW(others.map((o) => `${o.code} ${o.value}`).join("  "), size, 0.56) > w) others.pop();
+  while (others.length > 1 && estW(others.map((o) => `${o.code} ${o.value}`).join("  "), size, 0.62) > w) others.pop();
   const state = stateWord(feed);
   if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(/[, ]/)[0]], w, size), level: "quiet" }, others };
   if (isIdle(win)) return { first: { text: firstFit([`${win.k}, not running`, win.k], w, size), level: "quiet" }, others };

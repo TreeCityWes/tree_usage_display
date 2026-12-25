@@ -169,7 +169,8 @@ export function packNotes(notes: readonly Note[], maxW: number, px: number, max:
     else if (lines.length >= max) continue;
     else if (textW(note.text, px) <= maxW) lines.push([note]);
     else if (lines.length === 0) {
-      const text = fitLine(note.text, maxW, px);
+      // "Stale, not updating" gives up its second half before any word is cut.
+      const text = fitLine(note.text.split(",")[0], maxW, px);
       if (text) lines.push([{ ...note, text }]);
     }
   }

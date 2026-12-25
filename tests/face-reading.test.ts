@@ -86,6 +86,7 @@ describe("fitting", () => {
     expect(packNotes([q("aaaa"), q("bbbb"), q("cccc")], 60, 12, 2).map((l) => l.map((n) => n.text))).toEqual([["aaaa"], ["bbbb"]]);
     expect(packNotes([q("aaaa"), q("bbbb")], 200, 12, 2)).toHaveLength(1);
     expect(packNotes([q("a")], 200, 12, 0)).toEqual([]);
+    expect(packNotes([q("Stale, not updating")], 60, 12, 2)[0][0].text).toBe("Stale");
   });
 
   it("sizes the percent plate to its room", () => {
