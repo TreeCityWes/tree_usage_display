@@ -1,4 +1,4 @@
-import { cred, fetchJson, asRecord, num } from "@/lib/collectors/http";
+import { CollectorError, cred, fetchJson, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult } from "@/lib/collectors/types";
 
 function remainingFromLedger(json: unknown) {
@@ -18,15 +18,23 @@ export async function collectGrok(): Promise<AdapterResult> {
   const key = await cred("XAI_MANAGEMENT_KEY");
   const teamId = await cred("XAI_TEAM_ID");
   if (!key || !teamId) {
-    return { status: { state: "skipped", detail: "Set XAI_MANAGEMENT_KEY and XAI_TEAM_ID." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set XAI_MANAGEMENT_KEY and XAI_TEAM_ID." } };
   }
 
   const balanceJson = await fetchJson(`https://management-api.x.ai/v1/billing/teams/${teamId}/prepaid/balance`, {
     headers: { Authorization: `Bearer ${key}` },
-  }).catch(() => null);
-  const remaining = balanceJson ? remainingFromLedger(balanceJson.json) : null;
+  }).catch((err: unknown) => {
+    if (err instanceof CollectorError && err.status === 404) {
+      throw new CollectorError(err.message, 404, { code: "no-permission", title: "xAI does not know this team ID", fix: [
+        { text: "Copy the team ID from the address bar at console.x.ai, for the team the management key belongs to.", href: "https://console.x.ai", linkLabel: "Open console.x.ai" },
+        { text: "Paste it into Settings, under Grok.", href: "/config#feeds", linkLabel: "Open feed settings" },
+      ] });
+    }
+    throw err;
+  });
+  const remaining = remainingFromLedger(balanceJson.json);
   if (remaining === null) {
-    return { status: { state: "error", detail: "xAI prepaid balance unavailable." } };
+    return { status: { state: "error", code: "format-changed", detail: "xAI prepaid balance unavailable." } };
   }
 
   const { readStore } = await import("@/lib/store");

@@ -39,7 +39,7 @@ export function parseDeepSeekBalance(json: unknown): DeepSeekBalance | null {
 export async function collectDeepSeek(): Promise<AdapterResult> {
   const key = await cred("DEEPSEEK_API_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set DEEPSEEK_API_KEY (a key from platform.deepseek.com/api_keys)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set DEEPSEEK_API_KEY (a key from platform.deepseek.com/api_keys)." } };
   }
 
   const { json } = await fetchJson(BALANCE_URL, { headers: { Authorization: `Bearer ${key}` } }).catch(
@@ -47,14 +47,14 @@ export async function collectDeepSeek(): Promise<AdapterResult> {
   );
   const balance = parseDeepSeekBalance(json);
   if (!balance) {
-    return { status: { state: "error", detail: "DeepSeek's reply had no USD or CNY balance." } };
+    return { status: { state: "error", code: "format-changed", detail: "DeepSeek's reply had no USD or CNY balance." } };
   }
 
   const { usd, cny, available } = balance;
   // An empty dollar wallet beside a funded yuan one is not "out of money".
   if (usd === null || (usd === 0 && cny !== null && cny > 0)) {
     return {
-      status: { state: "error", detail: `This account holds yuan (¥${(cny ?? 0).toFixed(2)} left). The screens can only show US dollars.` },
+      status: { state: "error", code: "no-plan", title: "This DeepSeek account holds yuan, not dollars", detail: `This account holds yuan (¥${(cny ?? 0).toFixed(2)} left). The screens can only show US dollars.` },
     };
   }
 

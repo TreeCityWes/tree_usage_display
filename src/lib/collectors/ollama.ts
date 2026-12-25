@@ -60,7 +60,7 @@ export function parseOllamaBalance(json: unknown): OllamaBalance | null {
 export async function collectOllama(): Promise<AdapterResult> {
   const key = await cred("OLLAMA_API_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set OLLAMA_API_KEY (a key from ollama.com/settings/keys)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set OLLAMA_API_KEY (a key from ollama.com/settings/keys)." } };
   }
 
   const { json } = await fetchJson(BALANCE_URL, { headers: { Authorization: `Bearer ${key}` } }).catch(
@@ -70,14 +70,14 @@ export async function collectOllama(): Promise<AdapterResult> {
     }),
   );
   const parsed = parseOllamaBalance(json);
-  if (!parsed) return { status: { state: "error", detail: "Ollama's reply had no included credits." } };
+  if (!parsed) return { status: { state: "error", code: "format-changed", detail: "Ollama's reply had no included credits." } };
 
   const { windows, purchased } = parsed;
   const extra = purchased > 0 ? [`$${purchased.toFixed(2)} of bought credits left`] : [];
   const { hour, week } = windows;
   if (!hour && !week) {
     return {
-      status: { state: "skipped", detail: ["This plan includes no credits, so there is nothing to measure", ...extra].join(" · ") },
+      status: { state: "skipped", code: "no-plan", title: "This Ollama plan includes no credits to measure", detail: ["This plan includes no credits, so there is nothing to measure", ...extra].join(" · ") },
     };
   }
   const meters = [

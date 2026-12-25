@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 
 /**
  * The very first snapshot waits for the collectors so the dashboard doesn't
- * flash zeros — but only this long. A hung provider serves what the store has;
- * the collect finishes in the background and the next poll picks it up.
+ * flash zeros — but only this long. Readings land without waiting for the
+ * slowest provider, and the next poll picks that one up.
  */
-const FIRST_COLLECT_WAIT_MS = 10_000;
+const FIRST_COLLECT_WAIT_MS = 4000;
 
 function boundedFirstCollect(): Promise<void> {
   return new Promise((resolve) => {

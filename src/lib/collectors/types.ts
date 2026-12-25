@@ -1,8 +1,21 @@
 import type { CollectorWindowPatch } from "@/lib/quotas";
-import type { CollectorProviderStatus, WindowKey } from "@/lib/types";
+import type { CollectorProviderState, FixStep, HealthCode, WindowKey } from "@/lib/types";
 
 export type CollectorWindows = Partial<Record<WindowKey, CollectorWindowPatch>>;
 
+/**
+ * What a collector says about one run. Give a `code` with every error and every
+ * skip that is not "never set up": the runner adds the words and the fix from
+ * health.ts. `title` and `fix` replace those where the collector knows better.
+ */
+export type AdapterStatus = {
+  state: CollectorProviderState;
+  detail: string;
+  code?: HealthCode;
+  title?: string;
+  fix?: FixStep[];
+};
+
 export type AdapterResult =
-  | { status: Omit<CollectorProviderStatus, "id" | "label">; windows?: CollectorWindows; feedId: string }
-  | { status: Omit<CollectorProviderStatus, "id" | "label">; windows?: undefined; feedId?: string };
+  | { status: AdapterStatus; windows?: CollectorWindows; feedId: string }
+  | { status: AdapterStatus; windows?: undefined; feedId?: string };

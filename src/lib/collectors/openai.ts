@@ -20,7 +20,7 @@ function bucketSum(json: unknown, startSec: number) {
 export async function collectOpenAI(): Promise<AdapterResult> {
   const key = await cred("OPENAI_ADMIN_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set OPENAI_ADMIN_KEY (Admin key, not a sk- inference key)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set OPENAI_ADMIN_KEY (Admin key, not a sk- inference key)." } };
   }
 
   // API billing has no public balance endpoint, so the one honest number is
@@ -38,6 +38,9 @@ export async function collectOpenAI(): Promise<AdapterResult> {
   if (org) headers["OpenAI-Organization"] = org;
 
   const { json } = await fetchJson(`https://api.openai.com/v1/organization/costs?${params}`, { headers });
+  if (!Array.isArray(asRecord(json)?.data)) {
+    return { status: { state: "error", code: "format-changed", detail: "OpenAI costs payload had no daily buckets." } };
+  }
   const month = bucketSum(json, monthStart);
 
   return {

@@ -1,7 +1,7 @@
-import { homedir } from "node:os";
-import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { CollectorError, asRecord, cred, env, fetchJson, num } from "@/lib/collectors/http";
+import { cliLoginFile } from "@/lib/collectors/cli-login";
+import { classifyHttp, parseRetryAfter } from "@/lib/collectors/health";
+import { CollectorError, asRecord, cred, fetchJson, num, toCollectorError } from "@/lib/collectors/http";
 import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
 
 /**
@@ -18,11 +18,6 @@ import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
  */
 
 const BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing";
-
-function authPath() {
-  const home = env("GROK_HOME");
-  return path.join(home || path.join(homedir(), ".grok"), "auth.json");
-}
 
 /**
  * The CLI's auth file has changed shape over versions, so look for the bearer
@@ -91,7 +86,7 @@ function expiryMs(rec: Record<string, unknown>): number | null {
 async function readGrokToken(): Promise<{ token: string; expiresAt: number | null } | { error: string } | null> {
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(authPath(), "utf8"));
+    raw = JSON.parse(await readFile(cliLoginFile("grok"), "utf8"));
   } catch {
     return null; // no login file
   }
@@ -213,7 +208,14 @@ export function parseGrokCreditsConfig(message: Uint8Array): { usedPct: number; 
   return { usedPct: pct ? pct.f : 0, resetAt: resetSec * 1000 };
 }
 
-async function grokConsumerUsage(token: string, timeoutMs = 8000): Promise<{ usedPct: number; resetAt?: number } | null> {
+/** gRPC status numbers that mean the same as an HTTP status. */
+const GRPC_HTTP: Record<string, number> = { "7": 403, "8": 429, "13": 500, "14": 503, "16": 401 };
+
+/** The pool reading, or why there is none. `failure` is null when the call worked but the account has no pool. */
+async function grokConsumerUsage(
+  token: string,
+  timeoutMs = 8000,
+): Promise<{ usedPct: number; resetAt?: number } | { failure: CollectorError | null }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -230,13 +232,20 @@ async function grokConsumerUsage(token: string, timeoutMs = 8000): Promise<{ use
       cache: "no-store",
       signal: ctrl.signal,
     });
-    if (!res.ok) return null;
     const gstatus = res.headers.get("grpc-status");
-    if (gstatus && gstatus !== "0") return null;
+    const status = res.ok ? (gstatus && gstatus !== "0" ? (GRPC_HTTP[gstatus] ?? 400) : 200) : res.status;
+    if (status !== 200) {
+      return {
+        failure: new CollectorError(`grok.com answered ${res.status}${gstatus ? `, gRPC status ${gstatus}` : ""}`, status, {
+          code: classifyHttp(status),
+          retryAfterMs: parseRetryAfter(res.headers.get("retry-after"), Date.now()),
+        }),
+      };
+    }
     const frame = grpcDataFrame(new Uint8Array(await res.arrayBuffer()));
-    return frame ? parseGrokCreditsConfig(frame) : null;
-  } catch {
-    return null;
+    return (frame && parseGrokCreditsConfig(frame)) || { failure: null };
+  } catch (err) {
+    return { failure: toCollectorError(err, timeoutMs) };
   } finally {
     clearTimeout(timer);
   }
@@ -300,6 +309,7 @@ export async function collectGrokSub(): Promise<AdapterResult> {
     return {
       status: {
         state: "skipped",
+        code: "not-configured",
         detail: "Opt in with GROK_USAGE=1 to read the local Grok CLI login (undocumented usage endpoint).",
       },
     };
@@ -307,19 +317,26 @@ export async function collectGrokSub(): Promise<AdapterResult> {
 
   const auth = await readGrokToken();
   if (!auth) {
-    return { status: { state: "skipped", detail: "No Grok CLI login on this machine. Run `grok login` once." } };
+    return {
+      status: {
+        state: "skipped",
+        code: "login-expired",
+        title: "SuperGrok is not signed in on this server",
+        detail: "No Grok CLI login on this machine. Run `grok login` once.",
+      },
+    };
   }
   if ("error" in auth) {
-    return { status: { state: "error", detail: auth.error } };
+    return { status: { state: "error", code: "format-changed", detail: auth.error } };
   }
   if (auth.expiresAt !== null && auth.expiresAt < Date.now()) {
-    return { status: { state: "error", detail: "Grok login expired. Run `grok login` once to refresh it." } };
+    return { status: { state: "error", code: "login-expired", detail: "Grok login expired. Run `grok login` once to refresh it." } };
   }
 
   // Primary: the consumer weekly pool (SuperGrok / X Premium). 0% is a real
   // reading, not a miss — a fresh week reads 0 until you spend against it.
   const pool = await grokConsumerUsage(auth.token);
-  if (pool) {
+  if (!("failure" in pool)) {
     return {
       feedId: "grok-sub",
       windows: { week: { used: pool.usedPct, resetAt: pool.resetAt, code: "W" } },
@@ -335,19 +352,25 @@ export async function collectGrokSub(): Promise<AdapterResult> {
     }));
   } catch (err) {
     if (err instanceof CollectorError && (err.status === 401 || err.status === 403)) {
-      throw new CollectorError(`Grok login rejected (${err.status}). Run \`grok login\` once to refresh it.`, err.status);
+      throw new CollectorError(`Grok login rejected (${err.status}). Run \`grok login\` once to refresh it.`, err.status, {
+        code: "login-expired",
+        title: "Grok did not accept this server's login",
+      });
     }
     throw err;
   }
 
   const billing = parseGrokBilling(json);
   if (!billing) {
-    return { status: { state: "error", detail: "Grok billing payload was not in a recognized shape." } };
+    return { status: { state: "error", code: "format-changed", detail: "Grok billing payload was not in a recognized shape." } };
   }
   if (billing.usedPct === null) {
+    // This surface has no percent to give, so what stopped the weekly pool is the real answer.
+    if (pool.failure) throw pool.failure;
     return {
       status: {
         state: "skipped",
+        code: "no-plan",
         detail: "No metered SuperGrok limit on the CLI billing surface — the weekly-pool % shows only in the Grok app.",
       },
     };

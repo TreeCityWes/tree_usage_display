@@ -37,7 +37,7 @@ export function parseOpenRouterCredits(json: unknown): OpenRouterCredits | null 
 export async function collectOpenRouter(): Promise<AdapterResult> {
   const key = await cred("OPENROUTER_API_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set OPENROUTER_API_KEY (a key from openrouter.ai/settings/keys)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set OPENROUTER_API_KEY (a key from openrouter.ai/settings/keys)." } };
   }
 
   const { json } = await fetchJson(CREDITS_URL, { headers: { Authorization: `Bearer ${key}` } }).catch(
@@ -48,7 +48,7 @@ export async function collectOpenRouter(): Promise<AdapterResult> {
   );
   const credits = parseOpenRouterCredits(json);
   if (!credits) {
-    return { status: { state: "error", detail: "OpenRouter's reply had no total_credits and total_usage." } };
+    return { status: { state: "error", code: "format-changed", detail: "OpenRouter's reply had no total_credits and total_usage." } };
   }
 
   const { remaining, grants } = credits;

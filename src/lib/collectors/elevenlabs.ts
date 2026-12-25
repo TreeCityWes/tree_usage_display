@@ -64,7 +64,7 @@ export function parseElevenLabsSubscription(json: unknown): ElevenLabsQuota | nu
 export async function collectElevenLabs(): Promise<AdapterResult> {
   const key = await cred("ELEVENLABS_API_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set ELEVENLABS_API_KEY (a key from elevenlabs.io/app/developers/api-keys)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set ELEVENLABS_API_KEY (a key from elevenlabs.io/app/developers/api-keys)." } };
   }
 
   const refused =
@@ -74,8 +74,8 @@ export async function collectElevenLabs(): Promise<AdapterResult> {
   );
   const quota = parseElevenLabsSubscription(json);
   if (!quota) {
-    return { status: { state: "error", detail: "ElevenLabs' reply had no character_count and character_limit." } };
+    return { status: { state: "error", code: "format-changed", detail: "ElevenLabs' reply had no character_count and character_limit." } };
   }
-  if (!quota.windows.week) return { status: { state: "skipped", detail: quota.detail } };
+  if (!quota.windows.week) return { status: { state: "skipped", code: "no-plan", title: "This ElevenLabs plan includes no credits to measure", detail: quota.detail } };
   return { feedId: "elevenlabs", windows: quota.windows, status: { state: "ok", detail: quota.detail } };
 }

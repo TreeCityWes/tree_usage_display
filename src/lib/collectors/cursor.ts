@@ -1,4 +1,4 @@
-import { asRecord, cred, fetchJson, num } from "@/lib/collectors/http";
+import { CollectorError, asRecord, cred, fetchJson, num } from "@/lib/collectors/http";
 import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
 
 // Cursor has no public usage API; this uses the dashboard's own endpoints with
@@ -72,19 +72,31 @@ export function parseCursorUsage(json: unknown): CollectorWindows | null {
 export async function collectCursor(): Promise<AdapterResult> {
   const cookie = await cred("CURSOR_COOKIE");
   if (!cookie) {
-    return { status: { state: "skipped", detail: "Set CURSOR_COOKIE (WorkosCursorSessionToken)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set CURSOR_COOKIE (WorkosCursorSessionToken)." } };
   }
 
   const { value, userId } = normalizeCursorCookie(cookie);
   const user = (await cred("CURSOR_USER_ID")) ?? userId;
   if (!user) {
-    return { status: { state: "error", detail: "Cookie has no user id prefix; set CURSOR_USER_ID." } };
+    return {
+      status: {
+        state: "error",
+        code: "key-rejected",
+        title: "The Cursor cookie is incomplete",
+        detail: "Cookie has no user id prefix; set CURSOR_USER_ID.",
+      },
+    };
   }
 
   const headers = { Cookie: `WorkosCursorSessionToken=${value}` };
 
   const summaryRes = await fetchJson("https://cursor.com/api/usage-summary", { headers }).catch(
-    () => null,
+    (err: unknown) => {
+      // Older plans have no summary. A refused cookie, a rate limit or a dead
+      // connection would only repeat on the second endpoint.
+      if (err instanceof CollectorError && (err.code === "key-rejected" || err.code === "rate-limited" || err.code === "network")) throw err;
+      return null;
+    },
   );
   const summary = summaryRes ? parseCursorSummary(summaryRes.json) : null;
   if (summary) {
@@ -109,6 +121,8 @@ export async function collectCursor(): Promise<AdapterResult> {
     return {
       status: {
         state: "error",
+        // A page instead of JSON is Cursor's sign-in screen.
+        code: json === null ? "key-rejected" : "no-plan",
         detail: "No plan meter in usage-summary and no request cap in the legacy payload (expired cookie?).",
       },
     };

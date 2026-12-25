@@ -25,7 +25,7 @@ export function parseAnthropicCostBuckets(json: unknown): { start: number; dolla
 export async function collectAnthropic(): Promise<AdapterResult> {
   const key = await cred("ANTHROPIC_ADMIN_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set ANTHROPIC_ADMIN_KEY (sk-ant-admin… Admin key, not an inference key)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set ANTHROPIC_ADMIN_KEY (sk-ant-admin… Admin key, not an inference key)." } };
   }
 
   const now = new Date();
@@ -49,6 +49,9 @@ export async function collectAnthropic(): Promise<AdapterResult> {
       `https://api.anthropic.com/v1/organizations/cost_report?${params}`,
       { headers },
     );
+    if (!Array.isArray(asRecord(json)?.data)) {
+      return { status: { state: "error", code: "format-changed", detail: "Claude API cost report had no daily buckets." } };
+    }
     buckets.push(...parseAnthropicCostBuckets(json));
     const root = asRecord(json);
     page = root?.has_more ? String(root.next_page ?? "") : null;

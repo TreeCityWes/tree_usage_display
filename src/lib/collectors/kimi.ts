@@ -44,12 +44,13 @@ export function parseKimiCodeUsages(json: unknown): CollectorWindows {
 export async function collectKimi(): Promise<AdapterResult> {
   const key = await kimiCodeCandidate();
   if (!key) {
-    return { status: { state: "skipped", detail: "Set a Kimi Code sk-kimi- key as MOONSHOT_API_KEY." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set a Kimi Code sk-kimi- key as MOONSHOT_API_KEY." } };
   }
   if (!isKimiCodeKey(key)) {
     return {
       status: {
         state: "skipped",
+        code: "not-configured",
         detail: "Open Platform key detected — it feeds the Kimi API card; the Code plan needs an sk-kimi- key.",
       },
     };
@@ -59,7 +60,7 @@ export async function collectKimi(): Promise<AdapterResult> {
   });
   const windows = parseKimiCodeUsages(json);
   if (!windows.hour && !windows.week) {
-    return { status: { state: "error", detail: "Kimi Code usage payload had no 5-hour or weekly meters." } };
+    return { status: { state: "error", code: "format-changed", detail: "Kimi Code usage payload had no 5-hour or weekly meters." } };
   }
   return {
     feedId: "kimi",
@@ -78,6 +79,7 @@ export async function collectKimiApi(): Promise<AdapterResult> {
     return {
       status: {
         state: "skipped",
+        code: "not-configured",
         detail: "Set MOONSHOT_PLATFORM_KEY (an Open Platform key; a non-code MOONSHOT_API_KEY also works).",
       },
     };
@@ -88,7 +90,7 @@ export async function collectKimiApi(): Promise<AdapterResult> {
   const data = asRecord(asRecord(json)?.data);
   const available = num(data?.available_balance);
   if (available === null) {
-    return { status: { state: "error", detail: "Balance payload missing available_balance." } };
+    return { status: { state: "error", code: "format-changed", detail: "Balance payload missing available_balance." } };
   }
 
   const store = await readStore();

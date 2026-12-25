@@ -1,8 +1,7 @@
-import { homedir } from "node:os";
-import path from "node:path";
 import { readFile } from "node:fs/promises";
+import { cliLoginFile } from "@/lib/collectors/cli-login";
 import { CollectorError, cred, env, fetchJson, asArray, asRecord, num } from "@/lib/collectors/http";
-import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
+import type { AdapterResult, AdapterStatus, CollectorWindows } from "@/lib/collectors/types";
 
 type OauthBlock = {
   accessToken?: string;
@@ -11,13 +10,9 @@ type OauthBlock = {
   [key: string]: unknown;
 };
 
-function credentialsPath() {
-  return path.join(homedir(), ".claude", ".credentials.json");
-}
-
 async function readClaudeFile(): Promise<Record<string, unknown> | null> {
   try {
-    const raw = JSON.parse(await readFile(credentialsPath(), "utf8"));
+    const raw = JSON.parse(await readFile(cliLoginFile("claude"), "utf8"));
     return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -35,7 +30,9 @@ async function loadOauth(): Promise<OauthBlock | null> {
   const oauth = asRecord(file?.claudeAiOauth) as OauthBlock | null;
   if (!oauth?.accessToken) return null;
   if (oauth.expiresAt && oauth.expiresAt < Date.now() + 60_000) {
-    throw new CollectorError("Claude Code login expired. Run `claude` once to renew it.");
+    throw new CollectorError("Claude Code login expired. Run `claude` once to renew it.", undefined, {
+      code: "login-expired",
+    });
   }
   return oauth;
 }
@@ -55,20 +52,32 @@ function meter(raw: unknown) {
 
 /** The plan-wide meters and the Fable model-scoped meters come from one payload. */
 type UsageGate =
-  | { state: "skip"; detail: string }
+  | { state: "skip"; status: AdapterStatus }
   | { state: "ok"; body: Record<string, unknown> | null };
 
 async function fetchUsageGate(): Promise<UsageGate> {
   if ((await cred("CLAUDE_USAGE")) !== "1") {
     return {
       state: "skip",
-      detail: "Opt in with CLAUDE_USAGE=1 to read the local Claude Code login (undocumented usage endpoint).",
+      status: {
+        state: "skipped",
+        code: "not-configured",
+        detail: "Opt in with CLAUDE_USAGE=1 to read the local Claude Code login (undocumented usage endpoint).",
+      },
     };
   }
 
   const oauth = await loadOauth();
   if (!oauth?.accessToken) {
-    return { state: "skip", detail: "No Claude Code login on this machine. Run `claude` once." };
+    return {
+      state: "skip",
+      status: {
+        state: "skipped",
+        code: "login-expired",
+        title: "Claude is not signed in on this server",
+        detail: "No Claude Code login on this machine. Run `claude` once.",
+      },
+    };
   }
 
   const version = env("CLAUDE_CODE_VERSION") || "2.1.72";
@@ -150,11 +159,11 @@ export function parseClaudeWindows(json: unknown): CollectorWindows | null {
 
 export async function collectClaude(): Promise<AdapterResult> {
   const gate = await loadUsagePayload();
-  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
+  if (gate.state === "skip") return { status: gate.status };
 
   const windows = parseClaudeWindows(gate.body);
   if (!windows) {
-    return { status: { state: "error", detail: "Usage payload had no 5-hour or weekly meters." } };
+    return { status: { state: "error", code: "format-changed", detail: "Usage payload had no 5-hour or weekly meters." } };
   }
 
   const { hour, week } = windows;
@@ -174,11 +183,19 @@ export async function collectClaude(): Promise<AdapterResult> {
 
 export async function collectClaudeFable(): Promise<AdapterResult> {
   const gate = await loadUsagePayload();
-  if (gate.state === "skip") return { status: { state: "skipped", detail: gate.detail } };
+  if (gate.state === "skip") return { status: gate.status };
 
   const windows = parseFableLimits(gate.body);
   if (!windows.hour && !windows.week) {
-    return { status: { state: "error", detail: "Usage payload had no Fable limits." } };
+    return {
+      status: {
+        state: "error",
+        // The plan's own meters are there, so the payload is fine and this plan has no Fable limit.
+        code: parseClaudeWindows(gate.body) ? "no-plan" : "format-changed",
+        detail: "Usage payload had no Fable limits.",
+        ...(parseClaudeWindows(gate.body) ? { title: "This Claude plan has no separate Fable limit" } : {}),
+      },
+    };
   }
 
   return {

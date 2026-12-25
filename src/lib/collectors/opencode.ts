@@ -40,14 +40,14 @@ export function parseOpencodeUsage(json: unknown): CollectorWindows {
 export async function collectOpencode(): Promise<AdapterResult> {
   const key = await cred("OPENCODE_API_KEY");
   if (!key) {
-    return { status: { state: "skipped", detail: "Set OPENCODE_API_KEY (an oc_sk_… OpenCode Go key)." } };
+    return { status: { state: "skipped", code: "not-configured", detail: "Set OPENCODE_API_KEY (an oc_sk_… OpenCode Go key)." } };
   }
 
   const { json } = await fetchJson(USAGE_URL, { headers: { Authorization: `Bearer ${key}` } });
   const windows = parseOpencodeUsage(json);
   if (!windows.hour && !windows.day && !windows.week) {
     return {
-      status: { state: "error", detail: "OpenCode usage payload had no rolling/weekly/monthly meters." },
+      status: { state: "error", code: "format-changed", detail: "OpenCode usage payload had no rolling/weekly/monthly meters." },
     };
   }
 

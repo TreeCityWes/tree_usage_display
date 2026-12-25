@@ -1,7 +1,6 @@
-import { homedir } from "node:os";
-import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { CollectorError, cred, env, fetchJson, asRecord, num } from "@/lib/collectors/http";
+import { cliLoginFile } from "@/lib/collectors/cli-login";
+import { CollectorError, cred, fetchJson, asRecord, num } from "@/lib/collectors/http";
 import type { AdapterResult, CollectorWindows } from "@/lib/collectors/types";
 
 /**
@@ -27,11 +26,6 @@ type CodexAuth = {
   expiresAt: number | null;
 };
 
-function authPath() {
-  const home = env("CODEX_HOME");
-  return path.join(home || path.join(homedir(), ".codex"), "auth.json");
-}
-
 /** Payload of a JWT without verifying it — only the exp/account claims are read. */
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
   const parts = token.split(".");
@@ -47,7 +41,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 async function readCodexAuth(): Promise<CodexAuth | null> {
   let raw: Record<string, unknown> | null;
   try {
-    raw = asRecord(JSON.parse(await readFile(authPath(), "utf8")));
+    raw = asRecord(JSON.parse(await readFile(cliLoginFile("codex"), "utf8")));
   } catch {
     return null;
   }
@@ -108,6 +102,7 @@ export async function collectCodex(): Promise<AdapterResult> {
     return {
       status: {
         state: "skipped",
+        code: "not-configured",
         detail: "Opt in with CODEX_USAGE=1 to read the local Codex CLI login (undocumented usage endpoint).",
       },
     };
@@ -115,15 +110,28 @@ export async function collectCodex(): Promise<AdapterResult> {
 
   const auth = await readCodexAuth();
   if (!auth) {
-    return { status: { state: "skipped", detail: "No Codex CLI login on this machine. Run `codex` once." } };
+    return {
+      status: {
+        state: "skipped",
+        code: "login-expired",
+        title: "Codex is not signed in on this server",
+        detail: "No Codex CLI login on this machine. Run `codex` once.",
+      },
+    };
   }
   if (auth.authMode && auth.authMode !== "chatgpt") {
     return {
-      status: { state: "skipped", detail: "Codex is signed in with an API key, not a ChatGPT plan — no plan meter." },
+      status: {
+        state: "skipped",
+        code: "no-plan",
+        title: "Codex is signed in with an API key, which has no plan meter",
+        detail: "Codex is signed in with an API key, not a ChatGPT plan — no plan meter.",
+        fix: [{ text: "On the computer that runs this server, sign in with your ChatGPT account:", command: "codex login" }],
+      },
     };
   }
   if (auth.expiresAt !== null && auth.expiresAt < Date.now()) {
-    return { status: { state: "error", detail: "Codex login expired. Run `codex` once to refresh it." } };
+    return { status: { state: "error", code: "login-expired", detail: "Codex login expired. Run `codex` once to refresh it." } };
   }
 
   let json: unknown;
@@ -137,14 +145,17 @@ export async function collectCodex(): Promise<AdapterResult> {
     }));
   } catch (err) {
     if (err instanceof CollectorError && (err.status === 401 || err.status === 403)) {
-      throw new CollectorError(`Codex login rejected (${err.status}). Run \`codex\` once to refresh it.`, err.status);
+      throw new CollectorError(`Codex login rejected (${err.status}). Run \`codex\` once to refresh it.`, err.status, {
+        code: "login-expired",
+        title: "Codex did not accept this server's login",
+      });
     }
     throw err;
   }
 
   const windows = parseCodexUsage(json);
   if (!windows.hour && !windows.week && !windows.day) {
-    return { status: { state: "error", detail: "Codex usage payload had no 5-hour or weekly meters." } };
+    return { status: { state: "error", code: "format-changed", detail: "Codex usage payload had no 5-hour or weekly meters." } };
   }
   const plan = typeof asRecord(json)?.plan_type === "string" ? `${asRecord(json)?.plan_type} · ` : "";
   return {

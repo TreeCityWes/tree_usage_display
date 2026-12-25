@@ -101,6 +101,8 @@ export type CollectorRunLog = {
   lastRunAt: number;
   /** Last time each provider reported `ok`. */
   okAt: Partial<Record<FeedSource, number>>;
+  /** The providers that are failing now: the latest cause, and when the unbroken run of failures began. */
+  health?: Partial<Record<FeedSource, { code: HealthCode; since: number }>>;
 };
 
 /** The nine palette roles as #rrggbb (THEME_ROLES in src/lib/theme.ts is the wire order). */
@@ -403,11 +405,50 @@ export type HistoryPayload = {
 
 export type CollectorProviderState = "ok" | "skipped" | "error";
 
+/** Why a provider is or is not reporting. Stable: monitors and the UI key on it. See src/lib/collectors/health.ts. */
+export type HealthCode =
+  | "ok"
+  | "off"
+  | "not-configured"
+  | "login-expired"
+  | "key-rejected"
+  | "no-permission"
+  | "rate-limited"
+  | "provider-down"
+  | "network"
+  | "format-changed"
+  | "no-plan"
+  | "paused"
+  | "unknown";
+
+/** One step of a fix, in order. `command` is meant to be copied into a terminal on the server's computer. */
+export type FixStep = {
+  text: string;
+  command?: string;
+  /** A page in this app ("/config#feeds") or on the provider's site. */
+  href?: string;
+  linkLabel?: string;
+};
+
 export type CollectorProviderStatus = {
   id: FeedSource;
   label: string;
   state: CollectorProviderState;
+  /** The reading in short, or what the provider said, with credentials removed. */
   detail: string;
+  code: HealthCode;
+  /** One plain sentence without a full stop: "OpenCode Go did not accept the key". */
+  title: string;
+  /** What to do, in order. Empty when nothing is wrong. */
+  fix: FixStep[];
+  /** Last finished attempt, epoch ms. Omitted until the first one since the server started. */
+  checkedAt?: number;
+  /** When the current run of failures began, epoch ms. Survives a restart. Only while failing. */
+  since?: number;
+  /** Last good reading, epoch ms. */
+  lastOkAt?: number;
+  /** Next automatic attempt, epoch ms. Only while failing. */
+  nextTryAt?: number;
 };
 
 export type CollectorStatus = {

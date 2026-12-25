@@ -177,7 +177,7 @@ The admin surface works like a home router: one admin password, created in the b
 | Endpoint | Requires |
 | --- | --- |
 | Mutations (`/api/config` + `/secrets` + `/backup`, `/api/ingest`, `/api/collect` POST) and `GET /api/config` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN` |
-| `GET /api/snapshot`, `GET /api/history`, `GET /api/collect` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
+| `GET /api/snapshot`, `GET /api/history`, `GET /api/collect`, `GET /api/health` | session cookie, or open unless `DEVICE_TOKEN` is set (then that token; `QUOTA_TOKEN` also passes) |
 | `GET /api/device` | unchanged: open unless `DEVICE_TOKEN` is set — the ESP32 path |
 | `/api/firmware` (upload, status, cancel) and `/api/firmware/arm` | session cookie **or** `X-Quota-Token: $QUOTA_TOKEN`; arming also needs the board's OTA password |
 | `GET /api/firmware/image` | same as `/api/device` (the board downloads it); the image is not secret |
@@ -207,6 +207,7 @@ One sharp edge to know: `/config` saves the whole feed roster on each edit, last
 - **`Wrong boot mode detected (0x13)` while flashing:** the board didn't enter download mode. Hold **BOOT**, tap **RESET**, keep holding BOOT until the flasher prints `Connected`, then release.
 - **Flash succeeds but nothing happens / wrong COM port:** check Device Manager (Windows) or `ls /dev/tty.*` (macOS) / `ls /dev/ttyUSB*` (Linux) for the CH340 USB-serial port, and pass it explicitly, e.g. `pio run -e cyd -t upload --upload-port COM4`.
 - **Display shows `LINK DOWN` / `http -1`:** the companion server is unreachable — confirm `npm run dev` is running, the server host saved in the device's setup portal (or `QUOTA_HOST` in `secrets.h`, if you build with one) matches this machine's current LAN IP, and that your firewall allows inbound TCP `43127`. To change the saved host, factory-reset the board (hold BOOT 10 s) and run setup again.
+- **A feed is out of date:** `GET /api/health` (and the dashboard) says which provider stopped, since when, why, and what to do. A failing provider is tried again after 1 to 10 minutes and then less and less often, up to every 30 minutes; a changed key, opt-in or CLI login is tried at once. `POST /api/collect?source=<id>` checks one provider now. For an uptime monitor, `GET /api/health?strict=1` answers 503 while any provider needs attention.
 - **A feed shows `WAITING` / `--`:** its credentials are set but the collector has not had a good reading yet. Check the feed's status on `/config`; numbers appear after the first successful collection.
 - **`npm run typecheck` fails on a fresh clone with `Cannot find name 'LayoutProps'`:** Next.js hasn't generated its route types yet — run `npx next typegen` (or `npm run dev`/`npm run build` once) first.
 - **Dev-server warnings about cross-origin requests when browsing from another machine:** the dev server only trusts origins it knows. Start it with yours listed: `ALLOWED_DEV_ORIGINS=192.168.1.90 npm run dev`. (Production builds and the Docker image don't need this.)

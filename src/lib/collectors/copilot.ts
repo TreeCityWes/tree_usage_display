@@ -56,7 +56,7 @@ export async function collectCopilot(now = Date.now()): Promise<AdapterResult> {
   const token = await cred("COPILOT_USAGE_TOKEN");
   if (!token) {
     return {
-      status: { state: "skipped", detail: "Set COPILOT_USAGE_TOKEN (a GitHub token with the Plan permission, read-only)." },
+      status: { state: "skipped", code: "not-configured", detail: "Set COPILOT_USAGE_TOKEN (a GitHub token with the Plan permission, read-only)." },
     };
   }
 
@@ -72,7 +72,7 @@ export async function collectCopilot(now = Date.now()): Promise<AdapterResult> {
   const who = await fetchJson(`${API}/user`, { headers }).catch(withAdvice({ 401: expired }));
   const login = asRecord(who.json)?.login;
   if (typeof login !== "string" || !login) {
-    return { status: { state: "error", detail: "GitHub did not say whose token this is." } };
+    return { status: { state: "error", code: "format-changed", detail: "GitHub did not say whose token this is." } };
   }
 
   const date = new Date(now);
@@ -86,7 +86,7 @@ export async function collectCopilot(now = Date.now()): Promise<AdapterResult> {
 
   let usage = await report("ai_credit").catch(withAdvice({ 401: expired, 403: noPlan, 404: noPlan }));
   if (!usage) {
-    return { status: { state: "error", detail: "GitHub's Copilot report had no readable usageItems." } };
+    return { status: { state: "error", code: "format-changed", detail: "GitHub's Copilot report had no readable usageItems." } };
   }
   let legacy = false;
   if (usage.items === 0) {
