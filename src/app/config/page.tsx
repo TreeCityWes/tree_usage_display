@@ -1185,11 +1185,9 @@ function ConfigForm() {
               </span>
             </label>
             <p className="mt-2 text-[11px]" style={{ color: phosphor.dim }}>
-              For screen recordings: the device and the LCD preview play a 64-second scripted story
-              on four API feeds (one climbs through warn and crit, then resets) instead of your real
-              numbers. Switching it on restarts the story on both screens. The dashboard&apos;s FEEDS
-              panel still shows the real values, collectors keep running, and nothing stored is
-              changed — switch it off and the device is back to real numbers on the next poll.
+              The 64-second demo shows a simulated budget climbing through warning and critical
+              levels, then resetting. Drawer Meters adds a steady 50% gauge and a Runway forecast.
+              Collectors and alerts pause during the demo. Turn it off to resume live readings.
             </p>
             <label className="mt-3 flex items-center gap-3">
               <input

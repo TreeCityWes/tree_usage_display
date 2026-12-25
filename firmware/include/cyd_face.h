@@ -66,6 +66,9 @@ struct CydFaceFeed {
   const char* eta;   // "FULL ~3:40PM", "" none
   int8_t dial;
   CydFaceWin w[3];
+  bool login;
+  const char* runwayKey;
+  long runwayMin;  // 0 = full now, absent key = no forecast for this feed
 };
 
 // The panel's nine roles in RGB565, plus `unlit` (line at alpha 96 over bg: an empty cell or segment).

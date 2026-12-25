@@ -113,7 +113,7 @@ Never commit `secrets.h`.
 | `QUOTA_TLS_CA` *(optional)* | PEM root CA to pin the server; without it TLS encrypts but doesn't verify identity |
 | `STATUS_LED` *(optional)* | Rear RGB status LED, default `1`; set `0` to disable |
 | `LED_R_PIN` / `LED_G_PIN` / `LED_B_PIN` *(optional)* | LED pins, default `4`/`16`/`17` (stock CYD); `LED_ACTIVE_LOW` default `1` |
-| `LED_WARN_GREEN_DUTY` *(optional)* | Green PWM mixed into red for the warn amber, default `40`; raise if amber looks red, lower if it looks green |
+| `LED_GAIN_R` / `LED_GAIN_G` / `LED_GAIN_B` *(optional)* | Per-channel brightness correction, each defaults to `1.0f` |
 | `AUTO_DIM` *(optional)* | Ambient backlight dimming, default `1`; set `0` for always-full brightness |
 | `LDR_PIN` *(optional)* | Light sensor pin, default `34`; `LDR_LOW_IS_BRIGHT` default `1` (stock CYD reads lower when brighter) |
 | `BL_FULL` / `BL_MED` / `BL_LOW` *(optional)* | Backlight PWM duty per tier, defaults `255`/`120`/`40` |
@@ -164,22 +164,22 @@ ASCII-only labels on the panel. Built-in fonts cannot draw UTF-8 (`·`, etc.).
 
 ## Controls
 
-- **Tap the screen**: opens the first provider from either overview, then advances through individual providers and returns to the main overview. A held finger advances only once. A touch wakes the display during quiet hours without changing views; it never triggers a reset or toggles auto-rotate. Navigation is local; a blocking network poll can briefly delay a touch.
+- **Tap anywhere** to advance from the overview to the first provider, then through each detail screen and back to the overview. A held finger advances once. During quiet hours a tap wakes the display without changing views. A network poll can briefly delay a tap.
 - **ALERT n** counts active, non-ghost feeds at warning or critical usage, not unread notifications. It clears when refreshed usage falls below each feed's warning threshold (default 70%). Per-feed warning/critical thresholds can be adjusted in the web configuration.
 
-- **BOOT (GPIO 0)** short press: cycles screens locally — the **SUBSCRIPTION** roster page, the **API** roster page, then one detail screen per feed. No server round-trip. When only one page has feeds, the split collapses to a single roster; against a server that predates paging (`pg` absent) it renders the old single **VIEW ALL** page. Footer pips: blue = roster pages, green = feed details.
+- **BOOT (GPIO 0)** advances one screen on a short press. With a single feed the device shows its detail page directly.
 - **BOOT long press (~1 s)**: toggles auto-rotate. The footer shows `MANUAL` or `AUTO`; in AUTO the screens advance on their own every few polls.
 - **BOOT held 10 s**: factory reset — countdown from 3 s in, release to cancel. Wipes the saved config and reboots into the setup portal.
 
-Poll interval comes from `/api/device` `i` (clamped 5–10 s). The full-frame sprite is freed around each HTTP GET so TCP has heap.
+The live poll interval comes from `/api/device` field `i` and is limited to 5–10 seconds. The scripted demo uses eight-second steps.
 
 ## LED & dimming
 
-- **Status LED** (rear RGB, GPIO 4/16/17, active-low on stock CYDs): mirrors the worst non-ghost feed — **red** when any feed is critical, **amber** on warning, **blue** when everything is nominal and the server is reachable. The color stays steady during polls; the polling blink and startup color sweep are disabled. Solid dark means the link is down (or quiet hours). Disable with `#define STATUS_LED 0` in `secrets.h`.
+- **Status LED** (rear RGB, GPIO 4/16/17, active-low on stock CYDs) follows the worst fresh, metered, non-ghost feed. The theme color breathes every six seconds at normal usage. Amber breathes every 2.4 seconds at warning. Red pulses at critical. A lost server link gives a faint intermittent amber blink. With a working link and no eligible feeds the LED stays dark. The startup lamp test cycles red, green and blue. Disable with `#define STATUS_LED 0` in `secrets.h`.
 - **Ambient auto-dim**: the onboard light sensor (GPIO 34) steps the backlight through three PWM tiers (full/medium/low) with hysteresis and a running average, sampled every couple of seconds. Stock CYD sensors read *lower* in bright rooms; if yours dims in daylight, set `LDR_LOW_IS_BRIGHT 0`. Tier changes are logged to serial (`ldr raw=... bright=... tier=...`) to help calibrate. Disable with `#define AUTO_DIM 0`.
 - **Quiet hours**: when the server payload carries `dim: 1` (the window is evaluated against the **server's** local clock, not the device's), the backlight and LED switch off and the screen stops repainting. A tap or BOOT press wakes the panel at low brightness for 30 seconds without changing screens. The panel comes back on its own when the server clears the flag.
 
-Stale feeds (`st: 1` — a collector has been failing) render dim with a `!` after the name on the roster; a server-projected `eta` ("FULL ~3:40PM") shows on the feed's detail screen; server demo mode replaces `MANUAL`/`AUTO` in the footer with `DEMO`. Paging (`pg: "S"/"A"` per feed) and orientation (`o: 1` = landscape) are also optional payload fields — the firmware works unchanged against older servers (single VIEW ALL page, portrait). Response bodies over 16 KB are skipped as a heap guard.
+Stale feeds (`st: 1` — a collector has been failing) render dim with a `!` after the name on the roster; a server-projected `eta` ("FULL ~3:40PM", or "FULL ~TUE 5PM" on a later day) shows on the feed's detail screen; server demo mode replaces `MANUAL`/`AUTO` in the footer with `DEMO`. Paging (`pg: "S"/"A"` per feed) and orientation (`o: 1` = landscape) are also optional payload fields — the firmware works unchanged against older servers (single VIEW ALL page, portrait). Response bodies over 16 KB are skipped as a heap guard.
 
 ## Troubleshooting
 

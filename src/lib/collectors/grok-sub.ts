@@ -313,7 +313,7 @@ export async function collectGrokSub(): Promise<AdapterResult> {
     return { status: { state: "error", detail: auth.error } };
   }
   if (auth.expiresAt !== null && auth.expiresAt < Date.now()) {
-    return { status: { state: "error", detail: "Grok login expired. Run `grok login` once to refresh it." } };
+    return { status: { state: "error", loginRequired: true, detail: "Grok login expired. Run `grok login` once to refresh it." } };
   }
 
   // Primary: the consumer weekly pool (SuperGrok / X Premium). 0% is a real

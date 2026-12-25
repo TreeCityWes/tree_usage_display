@@ -9,6 +9,9 @@ services:
       # store.json + secrets.json + auth.json — backups of this volume contain
       # your provider credentials.
       - monitor-data:/data
+    environment:
+      # The clock and "FULL ~TUE 5PM" times use this zone, e.g. TZ=America/New_York docker compose up -d
+      TZ: ${TZ:-UTC}
     # Everything can be configured from /config in the browser; use an env
     # file only if you prefer credentials as environment variables:
     # env_file: .env

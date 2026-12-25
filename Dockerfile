@@ -16,7 +16,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_OUTPUT=standalone
-RUN npm run build
+RUN npm run build && node scripts/standalone-runtimes.mjs
 
 FROM node:22-alpine AS run
 WORKDIR /app

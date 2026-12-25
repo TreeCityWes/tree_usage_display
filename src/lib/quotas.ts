@@ -159,26 +159,44 @@ export function projectFullAt(
   const remaining = limit - last.used;
   if (remaining <= 0) return null;
   const fullAt = last.t + remaining / rate;
-  if (fullAt > resetAt || fullAt <= now) return null;
+  if (!Number.isFinite(fullAt) || fullAt >= resetAt || fullAt <= now) return null;
   return fullAt;
 }
 
-/** "FULL ~3:40PM" — 12-hour local server time, no leading zero, 13 chars at most. */
-export function formatEta(at: number): string {
+const ETA_DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const ETA_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+/** Up to here a bare time cannot be mistaken for another day's. */
+const ETA_TIME_ONLY_MS = 12 * 60 * 60_000;
+/** Up to here a weekday name is still unique after rounding to the hour. */
+const ETA_WEEKDAY_MS = 6 * 24 * 60 * 60_000;
+
+/**
+ * When a window fills, in local server time, 14 chars at most (the payload allows 16):
+ * "FULL ~3:40PM" today or within 12 hours, "FULL ~TUE 5PM" within six days (to the
+ * nearest hour), then "FULL ~JAN 12".
+ */
+export function formatEta(at: number, now = at): string {
   const d = new Date(at);
-  const hours = d.getHours();
-  const h12 = hours % 12 === 0 ? 12 : hours % 12;
-  const minutes = d.getMinutes().toString().padStart(2, "0");
-  return `FULL ~${h12}:${minutes}${hours < 12 ? "AM" : "PM"}`;
+  const clock = (hours: number, minutes: string) =>
+    `${hours % 12 === 0 ? 12 : hours % 12}${minutes}${hours < 12 ? "AM" : "PM"}`;
+  if (at - now < ETA_TIME_ONLY_MS || d.toDateString() === new Date(now).toDateString()) {
+    return `FULL ~${clock(d.getHours(), `:${d.getMinutes().toString().padStart(2, "0")}`)}`;
+  }
+  // Round first, so 11:40PM on Monday reads TUE 12AM, not MON 12AM.
+  const r = new Date(at + 30 * 60_000);
+  if (at - now < ETA_WEEKDAY_MS) return `FULL ~${ETA_DAYS[r.getDay()]} ${clock(r.getHours(), "")}`;
+  return `FULL ~${ETA_MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
-/** Soonest window projected to fill, formatted for the device; undefined when nothing is projected. */
-function feedEta(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
-  const projections = readingKeys(windows)
-    .map((key) => projectFullAt(state.samples?.[key], windows[key].limit, windows[key].resetAt, now))
-    .filter((at): at is number => at !== null);
-  if (projections.length === 0) return undefined;
-  return formatEta(Math.min(...projections));
+/** Keep the absolute time and window. The first to fill can differ from the highest percent. */
+function feedProjection(windows: FeedSnapshot["windows"], state: FeedState, now: number) {
+  let first: FeedSnapshot["projection"];
+  for (const key of readingKeys(windows)) {
+    const w = windows[key];
+    const at = projectFullAt(state.samples?.[key], w.limit, w.resetAt, now);
+    if (at !== null && (!first || at < first.at)) first = { at, code: w.code };
+  }
+  return first;
 }
 
 /** Appends a reading, dropping anything from a previous window and keeping the last SAMPLE_LIMIT. */
@@ -221,6 +239,7 @@ export function isQuietHour(quiet: QuietHours | null | undefined, now: number): 
 export function isStaleFeed(store: Store, feed: FeedConfig, now: number): boolean {
   if (!isLiveFeed(feed) || !feed.source) return false;
   const log = store.collectors;
+  if (log?.loginRequired?.includes(feed.source)) return true;
   if (!log?.lastRunAt) return false;
   const since = log.okAt?.[feed.source] ?? log.firstRunAt;
   return now - since >= STALE_FEED_MS;
@@ -279,7 +298,7 @@ export function feedSnapshot(
     week: windowSnapshot(feed, "week", state, thresholds),
   };
   const worstPct = Math.max(0, ...readingKeys(windows).map((key) => windows[key].pct));
-  const eta = feedEta(windows, state, now);
+  const projection = stale ? undefined : feedProjection(windows, state, now);
   return {
     id: feed.id,
     label: feed.label,
@@ -294,7 +313,7 @@ export function feedSnapshot(
     configured,
     enabled: isEnabledFeed(feed),
     stale,
-    ...(eta ? { eta } : {}),
+    ...(projection ? { projection, eta: formatEta(projection.at, now) } : {}),
   };
 }
 
@@ -445,7 +464,7 @@ export function toDevicePayload(
 ): DevicePayload {
   const showreel = Boolean(store.demo) && (store.demoMode ?? "showreel") === "showreel";
   const roster = showreel
-    ? showreelFeeds(now, showreelOrigin(store, now), formatEta)
+    ? showreelFeeds(now, showreelOrigin(store, now), formatEta, store.face === "drawer-meters")
     : realRoster(store, now, configured);
 
   return {
@@ -524,6 +543,20 @@ export function stackSiblings<T>(feeds: T[], sourceOf: (feed: T) => FeedSource |
   return out;
 }
 
+/** Rank only visible readings, before rounding to minutes or formatting a local clock. */
+function firstLimit(feeds: FeedSnapshot[], now: number) {
+  let first: { feed: FeedSnapshot; at: number; code: string } | undefined;
+  for (const feed of feeds) {
+    if (feed.stale || feed.ghost) continue;
+    for (const key of readingKeys(feed.windows)) {
+      const w = feed.windows[key];
+      if (w.used >= w.limit && w.resetAt > now) return { feed, at: now, code: w.code };
+    }
+    if (feed.projection && (!first || feed.projection.at < first.at)) first = { feed, ...feed.projection };
+  }
+  return first;
+}
+
 /** The displayed roster (at most DEVICE_FEEDS_MAX feeds) from real state, or from the full-roster QA demo. */
 function realRoster(store: Store, now: number, configured?: Set<FeedSource>): DeviceFeed[] {
   const source = store.demo ? demoStore(store, now) : store;
@@ -556,7 +589,10 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
     (f) => configs.get(f.id)?.source,
   );
 
-  return sorted.slice(0, DEVICE_FEEDS_MAX).map((f): DeviceFeed => {
+  const visible = sorted.slice(0, DEVICE_FEEDS_MAX);
+  const runway = store.face === "drawer-meters" && [3, 5, 7].includes(visible.length)
+    ? firstLimit(visible, now) : undefined;
+  return visible.map((f): DeviceFeed => {
     const usd = f.unit === "usd";
     // A BAL-coded window is a dollar balance even on a percent feed (Moonshot Open Platform).
     const dollar = (w: WindowSnapshot) => usd || w.code === "BAL";
@@ -581,6 +617,9 @@ function realRoster(store: Store, now: number, configured?: Set<FeedSource>): De
       ca: critAt,
       ...(worstKey && dollar(f.windows[worstKey]) ? { pd: usdDisplay(f.windows[worstKey]) } : {}),
       ...(f.stale ? { st: 1 as const } : {}),
+      ...(f.stale && config?.source && source.collectors?.loginRequired?.includes(config.source)
+        ? { login: 1 as const } : {}),
+      ...(runway?.feed === f ? { rw: { k: runway.code, m: Math.ceil((runway.at - now) / 60_000) } } : {}),
       ...(f.eta ? { eta: f.eta.slice(0, 16) } : {}),
       w: metered.map((key) => {
         const w = f.windows[key];

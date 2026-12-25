@@ -39,36 +39,40 @@ function validStoreShape(parsed: unknown): parsed is Store {
 }
 
 /**
- * A file that exists but cannot be used is renamed aside before defaults
+ * A file that was read but cannot be used is copied aside before defaults
  * replace it — custom feeds should survive as a .corrupt file the user can
- * recover from, never be silently destroyed.
+ * recover from, never be silently destroyed. If the copy cannot be written this
+ * throws, so the defaults never overwrite the only copy.
  */
-async function backupCorrupt(raw: string | null) {
-  if (raw === null) return;
-  try {
-    const backup = `${storePath()}.corrupt-${Date.now()}`;
-    await writeFile(backup, raw);
-    console.error(`store.json was unreadable — saved the old file to ${backup}`);
-  } catch {
-    // Backing up is best-effort; the server still has to boot.
-  }
+async function backupCorrupt(raw: string) {
+  const backup = `${storePath()}.corrupt-${Date.now()}`;
+  await writeFile(backup, raw);
+  console.error(`store.json was unreadable — saved the old file to ${backup}`);
 }
 
+/**
+ * Null means "start from defaults": no file yet, or a damaged one that is now
+ * backed up. A read that fails for any other reason (locked, permissions, disk
+ * error) says nothing about the contents, so it throws: the request fails, the
+ * file stays as it is, and the next request tries again.
+ */
 async function loadFromDisk(): Promise<Store | null> {
-  let raw: string | null = null;
+  let raw: string;
   try {
     raw = await readFile(storePath(), "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (!validStoreShape(parsed)) {
-      await backupCorrupt(raw);
-      return null;
-    }
-    return parsed;
   } catch (err) {
-    // Missing file is the normal first boot; anything else gets preserved.
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") await backupCorrupt(raw);
-    return null;
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw err;
   }
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Not JSON: falls through to the backup below.
+  }
+  if (validStoreShape(parsed)) return parsed;
+  await backupCorrupt(raw);
+  return null;
 }
 
 async function persist(store: Store) {

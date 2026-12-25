@@ -138,19 +138,50 @@ export function maskSecret(value: string): string {
   return `····${trimmed.slice(-4)}`;
 }
 
+/** The known credentials in a secrets.json text, or null when the text is damaged. */
+function parseSecrets(raw: string): SecretRecord | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const out: SecretRecord = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof value === "string" && value.trim() && isSecretName(key)) out[key] = value.trim();
+  }
+  return out;
+}
+
+/** For readers: a missing, damaged or unreadable file just means no stored credentials right now. */
 export async function readSecrets(): Promise<SecretRecord> {
   try {
-    const raw = await readFile(secretsPath(), "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: SecretRecord = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === "string" && value.trim() && isSecretName(key)) out[key] = value.trim();
-    }
-    return out;
+    return parseSecrets(await readFile(secretsPath(), "utf8")) ?? {};
   } catch {
     return {};
   }
+}
+
+/**
+ * For a save, which replaces the whole file: treating an unreadable file as empty would delete every other key.
+ * A damaged file is copied aside first; a read that fails (locked, permissions, disk error) throws, and nothing
+ * is written.
+ */
+async function readSecretsForUpdate(): Promise<SecretRecord> {
+  let raw: string;
+  try {
+    raw = await readFile(secretsPath(), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return {};
+    throw err;
+  }
+  const parsed = parseSecrets(raw);
+  if (parsed) return parsed;
+  const backup = `${secretsPath()}.corrupt-${Date.now()}`;
+  await writeFile(backup, raw, { mode: 0o600 });
+  console.error(`secrets.json was damaged — saved the old file to ${backup}`);
+  return {};
 }
 
 async function persist(secrets: SecretRecord) {
@@ -187,7 +218,7 @@ function normalizeSecretValue(key: string, trimmed: string): string {
  */
 export function writeSecrets(patch: Record<string, string>): Promise<SecretRecord> {
   return enqueue(async () => {
-    const current = await readSecrets();
+    const current = await readSecretsForUpdate();
     for (const [key, value] of Object.entries(patch)) {
       if (!isSecretName(key)) continue;
       const trimmed = normalizeSecretValue(key, typeof value === "string" ? value.trim() : "");

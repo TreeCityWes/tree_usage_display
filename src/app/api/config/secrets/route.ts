@@ -42,7 +42,15 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "No credentials in the request." }, { status: 400 });
   }
 
-  await writeSecrets(patch);
+  try {
+    await writeSecrets(patch);
+  } catch (err) {
+    console.error("secrets.json could not be updated:", (err as NodeJS.ErrnoException)?.code ?? "unknown error");
+    return NextResponse.json(
+      { error: "The credentials file could not be read or written. Nothing was changed; try again." },
+      { status: 500 },
+    );
+  }
   return NextResponse.json({
     ok: true,
     secrets: await secretStatuses(),

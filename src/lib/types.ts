@@ -96,6 +96,8 @@ export type CollectorRunLog = {
   lastRunAt: number;
   /** Last time each provider reported `ok`. */
   okAt: Partial<Record<FeedSource, number>>;
+  /** Only source IDs, never collector messages or credentials. */
+  loginRequired?: FeedSource[];
 };
 
 export type Store = {
@@ -174,8 +176,9 @@ export type FeedSnapshot = {
   configured: boolean;
   /** Snapshots keep disabled feeds so /config and the bench can show them; the device payload drops them. */
   enabled: boolean;
-  /** "FULL ~3:40PM" when a metered window is projected to hit its limit before it resets. */
+  /** "FULL ~3:40PM" (or "FULL ~TUE 5PM", "FULL ~JAN 12" further out) when a metered window is projected to hit its limit before it resets. */
   eta?: string;
+  projection?: { at: number; code: string };
   /** True when this feed's live collector has not succeeded for STALE_FEED_MS. */
   stale: boolean;
 };
@@ -231,7 +234,11 @@ export type DeviceFeed = {
   pd?: string;
   /** 1 = the live collector behind this feed has gone quiet; render the values dim. Omitted when fresh. */
   st?: 0 | 1;
-  /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM"). Omitted when there is nothing to project. */
+  /** A local CLI login needs attention. Always accompanied by st. */
+  login?: 1;
+  /** Drawer Meters' first limit. Zero minutes means already full. */
+  rw?: { k: string; m: number };
+  /** Burn-rate projection, at most 16 chars ("FULL ~3:40PM", "FULL ~TUE 5PM", "FULL ~JAN 12"). Omitted when there is nothing to project. */
   eta?: string;
   /** Warn threshold, percent (the feed's warnAt; 70 by default). Drawn as a tick on dials and bars. */
   wa?: number;
@@ -285,6 +292,7 @@ export type DevicePayload = {
 export type CollectorProviderState = "ok" | "skipped" | "error";
 
 export type CollectorProviderStatus = {
+  loginRequired?: true;
   id: FeedSource;
   label: string;
   state: CollectorProviderState;
