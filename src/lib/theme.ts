@@ -176,6 +176,9 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("arcade", "home", "Home Computer", "29286F 35349A 5C5BC4 B4B4F0 FFFFFF 8CF5A0 7FE3FF FFC24A FF9A9A"),
   colorway("numerals", "blackout", "Blackout", "000000 0E0E10 2E2E34 9A9AA3 FFFFFF 5FE0A6 8AB8FF FFB000 FF5A4A"),
   colorway("numerals", "daylight", "Daylight", "FAFAF7 ECECE6 C4C4BC 5E5E58 0B0B0B 0E7A4B 1D4ED8 9A5200 C81E1E"),
+  colorway("canopy", "moonrise", "Moonrise", "0A1220 131F33 2A3D59 8296B0 EDF2F8 7DBE92 D9E4F4 E9A64A E8604E"),
+  colorway("canopy", "october", "October", "1E130E 2C1C14 513829 B79A82 FCEEDD B4B45C FFD48A F08C2E E5482F"),
+  colorway("canopy", "first-light", "First Light", "F1F0E5 E4E7D8 BCC3AD 667060 1E2B21 3F7F49 D68A1C C4640E B72E25"),
 ];
 
 /** The classic presets (the settings page's first row, and what the preset tests sweep). */
