@@ -225,6 +225,10 @@ export type WindowSnapshot = {
    * without history. Added by /api/snapshot, never by the device payload.
    */
   spark?: (number | null)[];
+  /** When it reaches the limit at the rate of the last readings, if before the reset: the time behind the feed's `eta`. */
+  fullAt?: number;
+  /** True when a live provider gave no reset time, so `resetAt` is only a guess. */
+  noReset?: true;
 };
 
 export type FeedSnapshot = {
@@ -249,6 +253,11 @@ export type FeedSnapshot = {
   eta?: string;
   /** True when this feed's live collector has not succeeded for STALE_FEED_MS. */
   stale: boolean;
+  /** The collector behind it; omitted on a feed without one. */
+  source?: FeedSource;
+  /** Warn and critical thresholds in percent, defaults filled in. */
+  warnAt?: number;
+  critAt?: number;
 };
 
 export type DeviceWindow = {

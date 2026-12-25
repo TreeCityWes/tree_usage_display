@@ -174,11 +174,18 @@ export function formatEta(at: number): string {
   return `FULL ~${h12}:${minutes}${hours < 12 ? "AM" : "PM"}`;
 }
 
-/** Soonest window projected to fill, formatted for the device; undefined when nothing is projected. */
+/**
+ * Records when each window is projected to fill (`fullAt`) and returns the
+ * soonest, formatted for the device; undefined when nothing is projected.
+ */
 function feedEta(windows: Record<WindowKey, WindowSnapshot>, state: FeedState, now: number) {
-  const projections = readingKeys(windows)
-    .map((key) => projectFullAt(state.samples?.[key], windows[key].limit, windows[key].resetAt, now))
-    .filter((at): at is number => at !== null);
+  const projections: number[] = [];
+  for (const key of readingKeys(windows)) {
+    const at = projectFullAt(state.samples?.[key], windows[key].limit, windows[key].resetAt, now);
+    if (at === null) continue;
+    windows[key].fullAt = at;
+    projections.push(at);
+  }
   if (projections.length === 0) return undefined;
   return formatEta(Math.min(...projections));
 }
@@ -260,6 +267,7 @@ function windowSnapshot(
     metered,
     code: state.windows[key].code ?? WINDOW_CODE[key],
     ...(idle ? { idle: true } : {}),
+    ...(isLiveFeed(feed) && metered && !idle && state.windows[key].resetAt === undefined ? { noReset: true as const } : {}),
   };
 }
 
@@ -298,6 +306,8 @@ export function feedSnapshot(
     enabled: isEnabledFeed(feed),
     stale,
     ...(eta ? { eta } : {}),
+    ...(feed.source ? { source: feed.source } : {}),
+    ...thresholds,
   };
 }
 

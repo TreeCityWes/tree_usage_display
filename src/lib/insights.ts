@@ -1,0 +1,520 @@
+import { WINDOW_CODE, windowMs } from "@/lib/quotas";
+import { WINDOW_KEYS, type AlertLevel, type FeedSnapshot, type FeedSource, type WindowKey, type WindowSnapshot } from "@/lib/types";
+
+/**
+ * What the percentages mean: will a limit last until it resets, and which plan
+ * to use next. Pure; times are worded in the local zone of whoever calls it.
+ *
+ * Two estimates exist. The screens' "FULL ~3:40PM" fits the last half hour of
+ * readings (projectFullAt in quotas.ts), and arrives here as `window.fullAt`.
+ * When it is present it wins, so this module never names another time than the
+ * screens do. Otherwise the average since the window started is used. Anything
+ * neither can support is "unknown".
+ */
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Below this share of the window, an average says nothing yet. */
+export const TOO_EARLY = 0.05;
+/** A projection this high is close enough to the limit to say so. */
+export const TIGHT_PCT = 90;
+/** With less than this left in any window, a plan is nearly out. */
+export const NEARLY_OUT_PCT = 10;
+
+export type OutlookLevel = AlertLevel | "unknown";
+export type Confidence = "high" | "medium" | "low" | "none";
+export type OutlookState =
+  /** Projected to reach the reset with something left. */
+  | "lasts"
+  /** Projected to hit 100% before the reset. */
+  | "runs-out"
+  /** At 100% now. */
+  | "used-up"
+  /** A prepaid balance: it has no window, so no pace. */
+  | "balance"
+  /** The provider has no meter running. */
+  | "idle"
+  /** The window only just reset. */
+  | "too-early"
+  /** No fresh reading, no known length or no known reset. `reason` says which. */
+  | "unknown";
+
+export type WindowOutlook = {
+  key: WindowKey;
+  code: string;
+  /** "weekly limit", "5-hour limit", "balance". */
+  name: string;
+  state: OutlookState;
+  /**
+   * How worried to be. A projection, not the reading: 75% used an hour before
+   * the reset is "ok". A critical reading is never less than "warn".
+   */
+  level: OutlookLevel;
+  confidence: Confidence;
+  /** Percent used now; null without a reading. */
+  pct: number | null;
+  /** Share of the window gone, 0 to 1. */
+  elapsed: number | null;
+  /** Percent used minus percent of time gone: above 0 is ahead of an even pace. */
+  pace: number | null;
+  /** Percent used at the reset if the rate holds. May exceed 100. */
+  projected: number | null;
+  /** When it reaches 100%, only if that is before the reset. */
+  runsOutAt: number | null;
+  resetAt: number | null;
+  /** What the projection rests on: the last half hour, or the average since the window started. */
+  basis: "recent" | "average" | null;
+  /** Why the state is "unknown", as a clause: "the provider gives no reset time". */
+  reason?: string;
+};
+
+export type FeedOutlook = {
+  feedId: string;
+  /** The window that decides how the feed is doing; null when nothing is metered. */
+  binding: WindowOutlook | null;
+  /** Every metered window, shortest first. */
+  windows: WindowOutlook[];
+  /** The worst level of any window. */
+  level: OutlookLevel;
+  sentence: string;
+};
+
+export type Suggestion = {
+  feedId: string;
+  label: string;
+  /** "ready", "low" (under NEARLY_OUT_PCT left) or "out" (at the limit). Listed in that order. */
+  status: "ready" | "low" | "out";
+  /** What is left in the fullest window right now, percent. */
+  left: number;
+  /** Share left divided by share of time left, in the tightest window: 1 is an even pace, 2 is twice what is needed. */
+  spare: number;
+  /** A large share will probably go unused at a reset that is near. */
+  expiring: boolean;
+  reason: string;
+};
+
+export type Summary = { level: OutlookLevel; sentence: string };
+
+export type UpcomingReset = {
+  feedId: string;
+  label: string;
+  color: string;
+  key: WindowKey;
+  code: string;
+  name: string;
+  at: number;
+  /** Percent used now; null when the feed is stale. */
+  pct: number | null;
+  /** Projected percent at the reset, when there is a projection. */
+  projected: number | null;
+};
+
+const NAMES: Record<string, string> = {
+  H: "hourly limit",
+  "5H": "5-hour limit",
+  D: "daily limit",
+  W: "weekly limit",
+  M: "monthly limit",
+  BAL: "balance",
+};
+
+export function limitName(code: string): string {
+  return NAMES[code] ?? `${code} limit`;
+}
+
+/** The same day and time one calendar month earlier (the last day of a shorter month). */
+function monthBefore(at: number): number {
+  const d = new Date(at);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  const days = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, days));
+  return d.getTime();
+}
+
+/** When the window that ends at `resetAt` began, or null for a label whose length nobody knows. */
+export function windowStart(key: WindowKey, code: string, resetAt: number): number | null {
+  // Every monthly meter follows calendar months, so 30 days would be up to 10% off in February.
+  if (code === "M") return monthBefore(resetAt);
+  if (code === "5H" || code === "W" || code === WINDOW_CODE[key]) return resetAt - windowMs(key, code);
+  return null;
+}
+
+// ---- Words
+
+const FEW = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+/** "45 minutes", "an hour", "five hours", "two days", "12 days". Rounded to the nearest. */
+export function durationWords(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / MINUTE));
+  if (minutes < 60) return minutes === 1 ? "a minute" : `${minutes} minutes`;
+  const hours = Math.round(ms / HOUR);
+  if (hours < 36) return hours === 1 ? "an hour" : `${FEW[hours] ?? hours} hours`;
+  const days = Math.round(ms / DAY);
+  return `${FEW[days] ?? days} days`;
+}
+
+/** "3 PM", "3:40 PM". */
+export function clockWords(at: number): string {
+  const d = new Date(at);
+  const hour = d.getHours() % 12 === 0 ? 12 : d.getHours() % 12;
+  const minutes = d.getMinutes();
+  return `${hour}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""} ${d.getHours() < 12 ? "AM" : "PM"}`;
+}
+
+/** Calendar days from `now` to `at` in local time; a clock change does not shift it. */
+function daysAway(at: number, now: number): number {
+  const a = new Date(at);
+  const b = new Date(now);
+  return Math.round(
+    (Date.UTC(a.getFullYear(), a.getMonth(), a.getDate()) - Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())) / DAY,
+  );
+}
+
+/** "" today, else "tomorrow ", "Friday ", "January 3 ". Weekday names only while they are unambiguous. */
+function dayWords(at: number, now: number): string {
+  const days = daysAway(at, now);
+  if (days === 0) return "";
+  if (days === 1) return "tomorrow ";
+  if (days === -1) return "yesterday ";
+  if (days > 1 && days < 7) return `${new Date(at).toLocaleDateString("en-US", { weekday: "long" })} `;
+  return `${new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric" })} `;
+}
+
+/** A known moment: "at 3:40 PM", "Friday at 3 PM". */
+export function whenWords(at: number, now: number): string {
+  const minute = Math.round(at / MINUTE) * MINUTE;
+  return `${dayWords(minute, now)}at ${clockWords(minute)}`;
+}
+
+/** An estimate: "around 3:40 PM" today, "Friday around 3 PM" later on. */
+export function aroundWords(at: number, now: number): string {
+  // Cut to the minute like formatEta, so today's time is the one on the screens.
+  if (daysAway(at, now) === 0) return `around ${clockWords(at)}`;
+  const d = new Date(at);
+  const past = (d.getMinutes() * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+  const hour = at - past + (past >= 30 * MINUTE ? HOUR : 0);
+  const day = dayWords(at, now).trim();
+  // "Friday around 12 AM" could be either night.
+  if (daysAway(hour, at) !== 0) return day === "tomorrow" ? "late tomorrow" : `late ${day}`;
+  if (new Date(hour).getHours() === 0) return `early ${day}`;
+  return `${day} around ${clockWords(hour)}`;
+}
+
+const pctWords = (pct: number) => (pct > 0 && pct < 1 ? "under 1%" : `${Math.round(pct)}%`);
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// ---- One window
+
+const RANK: Record<OutlookLevel, number> = { unknown: 0, ok: 1, warn: 2, crit: 3 };
+const worse = (a: OutlookLevel, b: OutlookLevel) => (RANK[b] > RANK[a] ? b : a);
+
+/** `now` may be later than the snapshot, so a page can keep the outlook current between polls. */
+export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: number): WindowOutlook {
+  const { key, code } = window;
+  const base: WindowOutlook = {
+    key,
+    code,
+    name: limitName(code),
+    state: "unknown",
+    level: "unknown",
+    confidence: "none",
+    pct: null,
+    elapsed: null,
+    pace: null,
+    projected: null,
+    runsOutAt: null,
+    resetAt: null,
+    basis: null,
+  };
+  const unknown = (reason: string, more: Partial<WindowOutlook> = {}) => ({ ...base, ...more, reason });
+
+  if (!window.metered) return unknown("the provider does not report it");
+  const balance = code === "BAL";
+  const resetAt = balance || window.idle || window.noReset ? null : window.resetAt;
+  if (feed.stale) {
+    return unknown("there is no fresh reading", { resetAt: resetAt !== null && resetAt > now ? resetAt : null });
+  }
+  if (window.idle) return { ...base, state: "idle", level: "ok", pct: 0 };
+
+  const pct = window.pct;
+  // A critical reading stays at least a warning, however soon it resets.
+  const floor: OutlookLevel = window.level === "crit" ? "warn" : "ok";
+  // The screens print whole percents, so what they show as 100% is used up here too.
+  const usedUp = Math.round(pct) >= 100;
+  const recent = window.fullAt !== undefined && window.fullAt > now ? window.fullAt : null;
+
+  if (resetAt !== null && resetAt <= now) return unknown("it was due to reset and no newer reading has arrived");
+  if (usedUp) return { ...base, state: "used-up", level: "crit", confidence: "high", pct, resetAt };
+  if (balance) {
+    return { ...base, state: "balance", level: window.level, pct, ...(recent ? { runsOutAt: recent, basis: "recent", confidence: "low" } : {}) };
+  }
+
+  const start = resetAt === null ? null : windowStart(key, code, resetAt);
+  const length = start === null || resetAt === null ? null : resetAt - start;
+  const elapsed = start === null || length === null ? null : Math.min(1, Math.max(0, (now - start) / length));
+  const known = { pct, elapsed, pace: elapsed === null ? null : pct - elapsed * 100, resetAt };
+  const enough = elapsed !== null && elapsed >= TOO_EARLY;
+  const average = enough ? pct / elapsed : null;
+
+  if (recent !== null) {
+    const agrees = average !== null && average >= 100;
+    const confidence = !agrees || elapsed === null ? "low" : elapsed >= 0.4 ? "high" : "medium";
+    return {
+      ...base,
+      ...known,
+      state: "runs-out",
+      level: runOutLevel(recent, resetAt, length, confidence),
+      confidence,
+      projected: resetAt === null ? null : pct + ((100 - pct) * (resetAt - now)) / (recent - now),
+      runsOutAt: recent,
+      basis: "recent",
+    };
+  }
+  if (resetAt === null) return unknown("the provider gives no reset time", { ...known, level: floor === "ok" ? "unknown" : floor });
+  if (elapsed === null || start === null) {
+    return unknown("the length of this window is not known", { ...known, level: floor === "ok" ? "unknown" : floor });
+  }
+  if (average === null) return { ...base, ...known, state: "too-early", level: floor };
+
+  const confidence: Confidence = elapsed < 0.15 ? "low" : elapsed < 0.4 ? "medium" : "high";
+  const shared = { ...base, ...known, confidence, projected: average, basis: "average" as const };
+  if (average > 100) {
+    const runsOutAt = start + (now - start) * (100 / pct);
+    return { ...shared, state: "runs-out", level: worse(runOutLevel(runsOutAt, resetAt, length, confidence), floor), runsOutAt };
+  }
+  return { ...shared, state: "lasts", level: worse(average >= TIGHT_PCT ? "warn" : "ok", floor) };
+}
+
+/** Critical when the estimate is sound and at least a tenth of the window would be spent locked out. */
+function runOutLevel(at: number, resetAt: number | null, length: number | null, confidence: Confidence): OutlookLevel {
+  if (confidence === "low" || resetAt === null || length === null) return "warn";
+  return (resetAt - at) / length >= 0.1 ? "crit" : "warn";
+}
+
+// ---- One feed
+
+const STATE_RANK: Record<OutlookState, number> = {
+  "used-up": 0,
+  "runs-out": 1,
+  lasts: 2,
+  "too-early": 2,
+  balance: 3,
+  unknown: 4,
+  idle: 5,
+};
+
+/** Most limiting first. */
+function byLimit(a: WindowOutlook, b: WindowOutlook): number {
+  const rank = STATE_RANK[a.state] - STATE_RANK[b.state];
+  if (rank !== 0) return rank;
+  // Used up twice: the later reset is when it works again.
+  if (a.state === "used-up") return (b.resetAt ?? Infinity) - (a.resetAt ?? Infinity) || 0;
+  if (a.state === "runs-out") {
+    // The screens show the soonest recent estimate, so that one leads.
+    if (a.basis !== b.basis) return a.basis === "recent" ? -1 : 1;
+    return (a.runsOutAt ?? 0) - (b.runsOutAt ?? 0);
+  }
+  return (b.projected ?? b.pct ?? 0) - (a.projected ?? a.pct ?? 0);
+}
+
+function sentenceFor(feed: FeedSnapshot, w: WindowOutlook, now: number): string {
+  const reset = w.resetAt === null ? null : whenWords(w.resetAt, now);
+  switch (w.state) {
+    case "used-up":
+      if (w.code === "BAL") return "The balance is used up.";
+      return reset ? `The ${w.name} is used up until it resets ${reset}.` : `The ${w.name} is used up.`;
+    case "runs-out": {
+      const pace = w.basis === "recent" ? "At the current rate" : "At this pace";
+      const at = aroundWords(w.runsOutAt ?? now, now);
+      if (w.resetAt === null) return `${pace} the ${w.name} runs out ${at}.`;
+      const early = w.resetAt - (w.runsOutAt ?? now);
+      return `${pace} the ${w.name} runs out ${at}, ${early < 5 * MINUTE ? "just" : durationWords(early)} before it resets.`;
+    }
+    case "lasts":
+      if (w.pct === 0) return `Nothing of the ${w.name} is used yet, and it resets ${reset}.`;
+      return `At this pace the ${w.name} ${(w.projected ?? 0) >= TIGHT_PCT ? "only just lasts" : "lasts"}, with about ${pctWords(w.projected ?? 0)} used when it resets ${reset}.`;
+    case "too-early":
+      return `The ${w.name} started over recently, so it is too early to judge the pace.`;
+    case "balance":
+      return w.runsOutAt === null
+        ? `${pctWords(100 - (w.pct ?? 0))} of the balance is left, and a balance never resets.`
+        : `At the current rate the balance runs out ${aroundWords(w.runsOutAt, now)}.`;
+    case "idle":
+      return `The ${w.name} is not running and starts with your next use.`;
+    default:
+      if (feed.stale) {
+        return feed.checkedAt === undefined
+          ? "It has not reported yet, so the pace is unknown."
+          : `The last reading came ${whenWords(feed.checkedAt, now).replace(/^at /, "today at ")}, so the pace is unknown.`;
+      }
+      return w.pct === null
+        ? `The state of the ${w.name} is unknown because ${w.reason}.`
+        : `${pctWords(w.pct)} of the ${w.name} is used, but the pace is unknown because ${w.reason}.`;
+  }
+}
+
+export function feedOutlook(feed: FeedSnapshot, now: number): FeedOutlook {
+  const windows = WINDOW_KEYS.filter((key) => feed.windows[key].metered).map((key) => windowOutlook(feed, feed.windows[key], now));
+  const none = (sentence: string): FeedOutlook => ({ feedId: feed.id, binding: null, windows, level: "unknown", sentence });
+  if (!feed.enabled) return none("This feed is turned off.");
+  if (!feed.configured) return none("This feed is not connected yet.");
+  if (windows.length === 0) return none("Waiting for the first reading.");
+  const binding = [...windows].sort(byLimit)[0];
+  return {
+    feedId: feed.id,
+    binding,
+    windows,
+    level: windows.reduce<OutlookLevel>((level, w) => worse(level, w.level), "unknown"),
+    sentence: sentenceFor(feed, binding, now),
+  };
+}
+
+// ---- The roster
+
+/** Fable's limit sits inside the Claude plan, so Claude's own limits hold it back too. */
+const INSIDE: Partial<Record<FeedSource, FeedSource>> = { "claude-fable": "claude" };
+
+const usable = (feed: FeedSnapshot) => feed.enabled && feed.configured && !feed.ghost;
+
+type Room = { w: WindowOutlook; owner: string | null; left: number; timeLeft: number | null; spare: number };
+
+/** What each running window leaves, tightest first. Null without a single reading. */
+function roomIn(feed: FeedSnapshot, feeds: FeedSnapshot[], now: number): Room[] | null {
+  const outer = feed.source && INSIDE[feed.source];
+  const plan = outer ? feeds.find((f) => f.source === outer && f.enabled && f.configured && !f.stale) : undefined;
+  const own = feedOutlook(feed, now).windows.map((w) => ({ w, owner: null as string | null }));
+  const all = [...own, ...(plan ? feedOutlook(plan, now).windows.map((w) => ({ w, owner: plan.label })) : [])];
+  const known = all.filter(({ w }) => w.code !== "BAL" && w.pct !== null);
+  if (!known.some(({ owner }) => owner === null)) return null;
+  return known
+    .filter(({ w }) => w.state !== "idle")
+    .map(({ w, owner }) => {
+      const left = Math.max(0, 100 - (w.pct ?? 0));
+      const timeLeft = w.elapsed === null ? null : 1 - w.elapsed;
+      // Without a known reset, count on having to stretch it over a whole window.
+      return { w, owner, left: w.state === "used-up" ? 0 : left, timeLeft, spare: Math.min(MAX_SPARE, left / 100 / Math.max(timeLeft ?? 1, 0.01)) };
+    })
+    .sort((a, b) => a.spare - b.spare);
+}
+
+/** Past this, more spare share is no further reason to pick a plan. */
+const MAX_SPARE = 4;
+
+/** A long window about to reset with a lot left over, which short windows never are. */
+function goesUnused({ w, left, timeLeft }: Room, now: number): number | null {
+  if (w.resetAt === null || timeLeft === null || left < 30) return null;
+  const length = (w.resetAt - now) / Math.max(timeLeft, 1e-6);
+  if (length < DAY - MINUTE || w.resetAt - now > Math.min(length * 0.25, 3 * DAY)) return null;
+  const unused = 100 - (w.projected ?? w.pct ?? 0);
+  return unused >= 25 ? unused : null;
+}
+
+/**
+ * Subscriptions to use next, best first: the ones with the most share left for
+ * the time left in their tightest window, so capacity that would expire is spent
+ * first. Plans that are nearly or fully out follow. Balances and API feeds are
+ * paid by use, so they are never suggested.
+ */
+export function bestToUse(feeds: FeedSnapshot[], now: number): Suggestion[] {
+  const order = { ready: 0, low: 1, out: 2 };
+  return feeds
+    .filter((feed) => usable(feed) && !feed.stale && feed.group === "sub")
+    .flatMap((feed): Suggestion[] => {
+      const rooms = roomIn(feed, feeds, now);
+      if (!rooms) return [];
+      const base = { feedId: feed.id, label: feed.label };
+      if (rooms.length === 0) {
+        return [{ ...base, status: "ready", left: 100, spare: MAX_SPARE, expiring: false, reason: "No limit is running, so all of it is available." }];
+      }
+      const named = ({ w, owner }: Room) => (owner ? `${owner}’s ${w.name}` : `the ${w.name}`);
+      const out = rooms.filter((r) => r.w.state === "used-up").sort((a, b) => byLimit(a.w, b.w))[0];
+      const fullest = [...rooms].sort((a, b) => a.left - b.left)[0];
+      const tight = rooms[0];
+      const shared = { ...base, left: fullest.left, spare: tight.spare };
+      const until = (r: Room) => (r.w.resetAt === null ? "" : ` until it resets ${whenWords(r.w.resetAt, now)}`);
+      if (out) return [{ ...shared, status: "out", expiring: false, reason: `${capital(named(out))} is used up${until(out)}.` }];
+      if (fullest.left < NEARLY_OUT_PCT) {
+        return [{ ...shared, status: "low", expiring: false, reason: `Only ${pctWords(fullest.left)} of ${named(fullest)} is left${until(fullest)}.` }];
+      }
+      const lost = rooms.map((r) => ({ r, unused: goesUnused(r, now) })).filter((l) => l.unused !== null).sort((a, b) => (b.unused ?? 0) - (a.unused ?? 0))[0];
+      // Not worth pushing when another limit is in the way.
+      if (lost && tight.spare >= 1 && lost.r.w.resetAt !== null) {
+        return [{
+          ...shared,
+          status: "ready",
+          expiring: true,
+          reason: `Use it or lose it: about ${pctWords(lost.unused ?? 0)} of ${named(lost.r)} would go unused when it resets ${whenWords(lost.r.w.resetAt, now)}.`,
+        }];
+      }
+      const span = tight.w.resetAt === null ? "" : ` for the next ${durationWords(tight.w.resetAt - now).replace(/^an? /, "")}`;
+      const text = `${pctWords(tight.left)} of ${named(tight)} is left${span}`;
+      return [{ ...shared, status: "ready", expiring: false, reason: tight.spare < 0.9 && span ? `Only ${text}, so go easy.` : `${text}.` }];
+    })
+    .sort((a, b) => order[a.status] - order[b.status] || b.spare - a.spare || b.left - a.left);
+}
+
+/** One sentence for the whole roster, worst news first. Ghosted, disabled and unconnected feeds do not count. */
+export function summary(feeds: FeedSnapshot[], now: number): Summary {
+  const roster = feeds.filter(usable).map((feed) => ({ feed, outlook: feedOutlook(feed, now) }));
+  if (roster.length === 0) return { level: "unknown", sentence: "No feeds are connected yet." };
+  const known = roster.filter(({ outlook }) => outlook.binding && outlook.binding.state !== "unknown");
+  if (known.length === 0) return { level: "unknown", sentence: "Nothing has reported recently, so there is no way to tell how you are doing." };
+
+  const silent = roster.length - known.length;
+  const unknownNote = silent === 0 ? "" : silent === 1 ? `, and ${roster.find((r) => !known.includes(r))?.feed.label} cannot be judged` : `, and ${FEW[silent] ?? silent} feeds cannot be judged`;
+  const out = known.filter(({ outlook }) => outlook.binding?.state === "used-up");
+  /** Whether these can be called safe: too early to judge is not. */
+  const safe = (some: typeof known) => some.every(({ outlook }) => outlook.windows.every((w) => w.state === "lasts" || w.state === "idle"));
+  // A balance running down has a time too.
+  const soon = known
+    .filter(({ outlook }) => outlook.binding?.state !== "used-up" && outlook.binding?.runsOutAt != null)
+    .sort((a, b) => (a.outlook.binding?.runsOutAt ?? 0) - (b.outlook.binding?.runsOutAt ?? 0));
+  const level = known.reduce<OutlookLevel>((l, { outlook }) => worse(l, outlook.level), "ok");
+
+  if (out.length > 0) {
+    // The first to come back is the useful one to name.
+    const next = [...out].sort((a, b) => (a.outlook.binding?.resetAt ?? Infinity) - (b.outlook.binding?.resetAt ?? Infinity))[0];
+    const { resetAt } = next.outlook.binding!;
+    const back = resetAt === null ? "" : whenWords(resetAt, now);
+    const lead = out.length === 1
+      ? `${next.feed.label} is used up${back && ` until it resets ${back}`}`
+      : `${capital(FEW[out.length] ?? String(out.length))} feeds are used up${back && `, and ${next.feed.label} is back first, ${back}`}`;
+    const tail = soon.length === 0 ? "" : soon.length === 1 ? `, and ${soon[0].feed.label} is on course to run out` : `, and ${FEW[soon.length] ?? soon.length} more are on course to run out`;
+    return { level, sentence: `${lead}${tail || unknownNote}.` };
+  }
+  if (soon.length > 0) {
+    const first = soon[0];
+    const when = aroundWords(first.outlook.binding!.runsOutAt!, now);
+    const lead = soon.length === 1
+      ? `${first.feed.label} is on course to run out ${when}`
+      : `${capital(FEW[soon.length] ?? String(soon.length))} feeds are on course to run out before they reset, ${first.feed.label} first, ${when}`;
+    const rest = known.filter((r) => !soon.includes(r));
+    const tail = soon.length === 1 && rest.length > 0 && !silent && safe(rest) ? "; everything else lasts" : unknownNote;
+    return { level, sentence: `${lead}${tail}.` };
+  }
+  const tight = known.filter(({ outlook }) => outlook.level === "warn" || outlook.level === "crit");
+  if (tight.length > 0) {
+    const lead = tight.length === 1 ? `${tight[0].feed.label} is close to its limit` : `${capital(FEW[tight.length] ?? String(tight.length))} feeds are close to their limits`;
+    return { level, sentence: `${lead}, but nothing is set to run out before it resets${unknownNote}.` };
+  }
+  if (!safe(known)) return { level, sentence: `Nothing is on course to run out${unknownNote}.` };
+  return { level, sentence: `You are fine: every limit lasts until it resets${unknownNote}.` };
+}
+
+/** Known resets within `horizon`, soonest first. Ghosted, disabled and unconnected feeds are left out. */
+export function upcomingResets(feeds: FeedSnapshot[], now: number, horizon = 7 * DAY): UpcomingReset[] {
+  return feeds
+    .filter(usable)
+    .flatMap((feed) =>
+      feedOutlook(feed, now).windows.flatMap((w): UpcomingReset[] =>
+        w.resetAt === null || w.resetAt <= now || w.resetAt > now + horizon
+          ? []
+          : [{ feedId: feed.id, label: feed.label, color: feed.color, key: w.key, code: w.code, name: w.name, at: w.resetAt, pct: w.pct, projected: w.projected }],
+      ),
+    )
+    .sort((a, b) => a.at - b.at);
+}
