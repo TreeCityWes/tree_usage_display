@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminGuard } from "@/lib/admin-auth";
-import { armFirmware, firmwareStatus, readStaged, readStagedImage } from "@/lib/firmware";
+import { armFirmware, firmwareStatus } from "@/lib/firmware";
 import { OTA_PASSWORD_MAX, OTA_PASSWORD_MIN } from "@/lib/firmware-limits";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const denied = await adminGuard(request);
   if (denied) return denied;
 
-  const body = (await request.json().catch(() => null)) as { otaPassword?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { otaPassword?: unknown; sha256?: unknown } | null;
   const otaPassword = typeof body?.otaPassword === "string" ? body.otaPassword : "";
   if (otaPassword.length < OTA_PASSWORD_MIN || otaPassword.length > OTA_PASSWORD_MAX) {
     return NextResponse.json(
@@ -26,17 +26,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const staged = await readStaged();
-  if (!staged) {
-    return NextResponse.json({ error: "Upload a firmware file first." }, { status: 409 });
-  }
-  // Re-check the bytes on disk so a damaged file is never offered.
-  if (!(await readStagedImage(staged))) {
+  if (typeof body?.sha256 !== "string" || !(await armFirmware(body.sha256, otaPassword))) {
     return NextResponse.json(
-      { error: "The stored firmware file is missing or damaged. Upload it again." },
+      { error: "The selected firmware changed or is unavailable. Review the staged file and confirm again." },
       { status: 409 },
     );
   }
-  await armFirmware(staged, otaPassword);
   return NextResponse.json(await firmwareStatus());
 }

@@ -36,9 +36,15 @@ To move to another computer or keep your history, copy the whole data folder: `d
 With Docker, from the project folder:
 
 ```bash
-docker compose stop
-docker compose cp usage-monitor:/data ./usage-monitor-backup
-docker compose start
+(
+  set -eu
+  umask 077
+  backup=$(mktemp -d "$HOME/usage-monitor-backup-XXXXXX")
+  docker compose stop
+  trap 'docker compose start' EXIT
+  docker compose cp usage-monitor:/data "$backup/data"
+  printf 'Private backup in %s\n' "$backup"
+)
 ```
 
 To restore, stop the server, put the files back, and start it.

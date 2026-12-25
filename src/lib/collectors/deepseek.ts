@@ -64,7 +64,7 @@ export async function collectDeepSeek(): Promise<AdapterResult> {
   const left = usd < 0 ? `-$${Math.abs(usd).toFixed(2)}, overdrawn` : `$${usd.toFixed(2)} left`;
   return {
     feedId: "deepseek",
-    windows: { week: { used: cap - usd, code: "BAL" } },
+    windows: { week: { used: cap - usd, balance: usd, code: "BAL" } },
     status: { state: "ok", detail: available ? left : `${left}. Too low for API calls: top up at platform.deepseek.com` },
   };
 }

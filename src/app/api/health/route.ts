@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { readSessionGuard } from "@/lib/admin-auth";
+import { diagnosticGuard, readSessionGuard } from "@/lib/admin-auth";
 import { needsAttention, overallHealth } from "@/lib/collectors/health";
 import { getCollectorStatus, maybeCollect } from "@/lib/collectors/run";
-import { readStore } from "@/lib/store";
+import { readStore, storageHealth } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -14,22 +14,30 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const denied = readSessionGuard(request);
   if (denied) return denied;
-  void maybeCollect({ wait: false }).catch(() => {});
+  if (new URL(request.url).searchParams.get("passive") !== "1") {
+    void maybeCollect({ wait: false }).catch(() => {});
+  }
   const [store, status] = [await readStore(), getCollectorStatus()];
   const now = Date.now();
   const state = overallHealth(status, now, store.demo === true);
   const failing = state === "degraded" || state === "down";
-  const strict = new URL(request.url).searchParams.get("strict") === "1";
+  const params = new URL(request.url).searchParams;
+  const strict = params.get("strict") === "1";
+  const ageMs = status.lastAt === null ? null : Math.max(0, now - status.lastAt);
+  const ready = !storageHealth().saveFailed && state === "ok" && ageMs !== null && ageMs < 2 * status.staleAfterMs;
+  const unavailable = (strict && failing) || (params.get("ready") === "1" && !ready);
   return NextResponse.json(
     {
       state,
       ok: !failing,
+      ready,
+      ageMs,
       now,
       checkedAt: status.lastAt,
       problems: state === "paused" ? 0 : status.providers.filter((p) => needsAttention(p, now)).length,
       // Nothing is being checked in demo mode, so there is nothing to list.
-      providers: state === "paused" ? [] : status.providers.filter((p) => p.code !== "off" && p.code !== "not-configured"),
+      providers: diagnosticGuard(request) || state === "paused" ? [] : status.providers.filter((p) => p.code !== "off" && p.code !== "not-configured"),
     },
-    { status: strict && failing ? 503 : 200, headers: { "Cache-Control": "no-store" } },
+    { status: unavailable ? 503 : 200, headers: { "Cache-Control": "no-store" } },
   );
 }

@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import type { Metadata, Viewport } from "next";
 import { Archivo, Atkinson_Hyperlegible_Next, Old_Standard_TT, Oxanium, Share_Tech_Mono } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast";
@@ -54,7 +55,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // The boot script sets the remembered palette on <html> before React hydrates.
     <html
@@ -63,7 +65,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${display.variable} ${lcd.variable} ${body.variable} ${almanac.variable} ${numerals.variable} h-full antialiased`}
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: UI_THEME_BOOT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: UI_THEME_BOOT }} />
       </head>
       <body className="flex min-h-full flex-col">
         <ToastProvider>{children}</ToastProvider>

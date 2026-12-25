@@ -34,7 +34,7 @@ const RESULT_TEXT: Record<string, string> = {
   "err:write": "It could not write the update to its memory.",
   "err:verify": "It rejected the file after downloading it.",
   "err:begin": "It could not start the update.",
-  "rolled-back": "The new version could not reach this server, so it went back to the one before.",
+  "rolled-back": "The new version could not confirm a working display and went back to the previous version.",
 };
 
 export function resultText(result: string | undefined): string {

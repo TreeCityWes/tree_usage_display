@@ -159,13 +159,12 @@ export function perimeterCheck(request: Request): Response | null {
   return null;
 }
 
-export function applySecurityHeaders(response: Response): Response {
+function policy(nonce: string) {
   const dev = process.env.NODE_ENV !== "production";
   const csp = [
     "default-src 'self'",
-    // Next's runtime bootstraps with inline scripts; dev additionally needs
-    // eval (react-refresh) and websockets (HMR).
-    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+    // Next and the palette bootstrap share a fresh nonce for each response.
+    `script-src 'self' 'nonce-${nonce}'${dev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
@@ -175,7 +174,11 @@ export function applySecurityHeaders(response: Response): Response {
     "form-action 'self'",
     "frame-ancestors 'none'",
   ].join("; ");
-  response.headers.set("Content-Security-Policy", csp);
+  return csp;
+}
+
+export function applySecurityHeaders(response: Response, nonce = crypto.randomUUID()): Response {
+  response.headers.set("Content-Security-Policy", policy(nonce));
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "no-referrer");
@@ -185,5 +188,9 @@ export function applySecurityHeaders(response: Response): Response {
 export function proxy(request: NextRequest): Response {
   const rejected = perimeterCheck(request);
   if (rejected) return applySecurityHeaders(rejected);
-  return applySecurityHeaders(NextResponse.next());
+  const nonce = crypto.randomUUID();
+  const headers = new Headers(request.headers);
+  headers.set("x-nonce", nonce);
+  headers.set("content-security-policy", policy(nonce));
+  return applySecurityHeaders(NextResponse.next({ request: { headers } }), nonce);
 }

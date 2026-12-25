@@ -1,14 +1,15 @@
 import { agyAvailable } from "@/lib/collectors/antigravity";
+import { PROVIDER_ACCESS } from "@/lib/collectors/health";
 import { reportedSources } from "@/lib/reporters";
-import { credential } from "@/lib/secrets";
+import { credential, readSecrets } from "@/lib/secrets";
 import type { FeedSource } from "@/lib/types";
 
 /** The Kimi Code plan key, whichever env/secret name it arrived under. */
-export async function kimiCodeCandidate(): Promise<string | undefined> {
+export async function kimiCodeCandidate(resolve = credential): Promise<string | undefined> {
   return (
-    (await credential("MOONSHOT_API_KEY")) ||
-    (await credential("KIMI_API_KEY")) ||
-    (await credential("KIMI_CODING_API_KEY"))
+    (await resolve("MOONSHOT_API_KEY")) ||
+    (await resolve("KIMI_API_KEY")) ||
+    (await resolve("KIMI_CODING_API_KEY"))
   );
 }
 
@@ -21,10 +22,10 @@ export function isKimiCodeKey(key: string) {
  * dedicated home; a non-code key left in MOONSHOT_API_KEY keeps working the
  * way it did before the Kimi API feed split out (legacy migration path).
  */
-export async function kimiPlatformKey(): Promise<string | undefined> {
-  const dedicated = await credential("MOONSHOT_PLATFORM_KEY");
+export async function kimiPlatformKey(resolve = credential): Promise<string | undefined> {
+  const dedicated = await resolve("MOONSHOT_PLATFORM_KEY");
   if (dedicated) return dedicated;
-  const legacy = await kimiCodeCandidate();
+  const legacy = await kimiCodeCandidate(resolve);
   return legacy && !isKimiCodeKey(legacy) ? legacy : undefined;
 }
 
@@ -35,35 +36,26 @@ export async function kimiPlatformKey(): Promise<string | undefined> {
  * reads the secret store.
  */
 export async function configuredSources(): Promise<Set<FeedSource>> {
+  const stored = await readSecrets();
+  const resolve = (name: string) => credential(name, stored);
   const out = new Set<FeedSource>();
-  if (await credential("OPENAI_ADMIN_KEY")) out.add("openai");
-  if (await credential("ANTHROPIC_ADMIN_KEY")) out.add("anthropic");
-  // Opt-in flag, not a key: only the literal "1" counts, matching the
-  // collector's own gate in collectors/claude.ts. The Fable feed reads the
-  // same login and the same payload, so the same flag turns it on.
-  if ((await credential("CLAUDE_USAGE")) === "1") {
-    out.add("claude");
-    out.add("claude-fable");
+  // Key-based providers share the registry used for sign-in advice and backoff.
+  // The two Moonshot products need to distinguish key prefixes below.
+  for (const id of Object.keys(PROVIDER_ACCESS) as FeedSource[]) {
+    const access = PROVIDER_ACCESS[id];
+    if (!access || id === "kimi" || id === "kimi-api" || access.kind === "flag") continue;
+    const values = await Promise.all(access.secrets.map(resolve));
+    if (access.kind === "login" ? !values.includes("1") : !values.some(Boolean)) continue;
+    if (id === "grok" && !(await resolve("XAI_TEAM_ID"))) continue;
+    out.add(id);
   }
-  if ((await credential("CODEX_USAGE")) === "1") out.add("codex");
-  if (await credential("OPENCODE_API_KEY")) out.add("opencode");
-  const kimiKey = await kimiCodeCandidate();
+  const kimiKey = await kimiCodeCandidate(resolve);
   if (kimiKey && isKimiCodeKey(kimiKey)) out.add("kimi");
-  if (await kimiPlatformKey()) out.add("kimi-api");
-  // Same key resolution as collectZai — either name turns the feed on.
-  if ((await credential("ZAI_API_KEY")) || (await credential("GLM_API_KEY"))) out.add("zai");
-  if ((await credential("XAI_MANAGEMENT_KEY")) && (await credential("XAI_TEAM_ID"))) out.add("grok");
-  if ((await credential("GROK_USAGE")) === "1") out.add("grok-sub");
-  if (await credential("CURSOR_COOKIE")) out.add("cursor");
-  if (await credential("OPENROUTER_API_KEY")) out.add("openrouter");
-  if (await credential("DEEPSEEK_API_KEY")) out.add("deepseek");
-  if (await credential("ELEVENLABS_API_KEY")) out.add("elevenlabs");
-  if (await credential("COPILOT_USAGE_TOKEN")) out.add("copilot");
-  if (await credential("OLLAMA_API_KEY")) out.add("ollama");
+  if (await kimiPlatformKey(resolve)) out.add("kimi-api");
   // One agy run feeds both pools, so one flag turns on both. A host without
   // agy (the phone, usually) keeps them off the roster instead of showing two
   // permanently waiting rows.
-  if ((await credential("ANTIGRAVITY_USAGE")) === "1" && agyAvailable()) {
+  if ((await resolve("ANTIGRAVITY_USAGE")) === "1" && agyAvailable()) {
     out.add("antigravity");
     out.add("antigravity-3p");
   }

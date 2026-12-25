@@ -42,6 +42,8 @@ The portal only ever runs when the device is un-provisioned: after first flash, 
 
 ## Web firmware updates (from /config)
 
+Only upload trusted portal-only app builds with the `portal-v1` marker. Older unmarked images, bench builds and builds with embedded settings are USB-only. A marker is a packaging check, not proof of authorship. Verify the published SHA-256 before uploading. The approval includes the reviewed digest, so replacing the staged file requires fresh approval.
+
 Once a board runs a build with the web updater (this one or later) and has an **OTA password**, you can update it from the browser:
 
 1. Build the app image: `npm run firmware:bundle` writes `public/firmware/usage-monitor-app.bin` (or use `firmware/.pio/build/cyd/firmware.bin`). Bump `FW_VERSION` in `src/main.cpp` so you can tell builds apart.
@@ -58,7 +60,7 @@ Once a board runs a build with the web updater (this one or later) and has an **
    - ESP-IDF verifies the image before it becomes bootable.
 
    The panel shows a progress bar, then the board restarts into the new build.
-5. **Automatic rollback:** a new build has 10 minutes to fetch a good frame from the server. If it cannot, the bootloader switches back to the previous build, and the BOARDS list on `/config` shows `rolled back`. That exact file is not offered to that board again; upload a fixed build. The timer pauses while someone is connected to the setup network.
+5. **Automatic rollback:** a new build has 10 minutes to validate a device payload, render a frame (even with the backlight off during quiet hours) and confirm the partition with the bootloader. If it cannot, the bootloader switches back to the previous build, and the BOARDS list on `/config` shows `rolled back`. That exact file is not offered to that board again; upload a fixed build. The timer pauses while someone is connected to the setup network.
 
 The BOARDS list shows each board's id (`usage-monitor-xxxx`), version, last poll, and the outcome of its last update. A board that refused or failed a download waits 30 minutes before trying that file again. **STOP OFFERING THIS UPDATE** withdraws it; boards that already installed it keep it.
 
@@ -251,3 +253,15 @@ done
 ```
 
 `cyd_roster_test`, `cyd_touch_test` and `cyd_link_test` also print tables into `tests/golden/`, and vitest checks the web preview against the same files. After a deliberate change, run the test with `--write` and change `src/lib/cyd-screen.ts` or `src/lib/roster-layout.ts` to match.
+
+## Hardware release checks
+
+Use a spare board with a known working previous slot and a USB recovery image. Record board revision, app digest, server build and result for each step.
+
+1. Provision over the portal. Verify portrait and landscape, touch navigation, page changes, partial redraws and the fallback face.
+2. Interrupt Wi-Fi and restore it. Confirm stale and recovered screens, then check quiet hours with the backlight off.
+3. Approve a clean app image. Verify that a changed upload requires review, a wrong OTA password fails, and the board confirms only after rendering a valid frame.
+4. On a test listener return malformed JSON, then a valid JSON error object. Leave the board without a usable frame for the verification interval. Check the previous build returns and reports rollback.
+5. Repeat a successful upgrade during quiet hours. Check the panel stays dark, wakes on schedule and reports the expected digest after reboot.
+
+Never use a production board for deliberate failure tests.

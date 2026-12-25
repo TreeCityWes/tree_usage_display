@@ -99,5 +99,16 @@ export type ServerInfo = {
   port: number | null;
   /** True when displays must send DEVICE_TOKEN. The token itself is never sent. */
   needsToken: boolean;
+  diagnostics?: {
+    build: string;
+    uptime: number;
+    background: boolean;
+    collectedAt: number | null;
+    savedAt: number | null;
+    saveFailed: boolean;
+    historyFailed: boolean;
+    lastPoint: number | null;
+    retries: number;
+  };
 };
 

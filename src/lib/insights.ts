@@ -1,4 +1,4 @@
-import { WINDOW_CODE, windowMs } from "@/lib/quotas";
+import { WINDOW_CODE, windowMs } from "@/lib/window-duration";
 import { WINDOW_KEYS, type AlertLevel, type FeedSnapshot, type FeedSource, type WindowKey, type WindowSnapshot } from "@/lib/types";
 
 /**

@@ -56,7 +56,8 @@ export function FeedState({ entry: { feed, outlook }, now }: { entry: Entry; now
   if (feed.ghost) return <StatusPill state="off">Dimmed</StatusPill>;
   if (feed.stale && outlook.binding) return <StatusPill state="stale">Old reading</StatusPill>;
   const { state, word } = pill(outlook, now);
-  return <StatusPill state={state}>{word}</StatusPill>;
+  const uncertain = outlook.binding?.confidence === "low" && outlook.binding.basis === "recent";
+  return <StatusPill state={state}>{uncertain ? `Estimate · ${word}` : word}</StatusPill>;
 }
 
 /** The level of a feed's big number: its bar's. */

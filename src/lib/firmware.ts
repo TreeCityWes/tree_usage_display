@@ -154,13 +154,17 @@ export function validateFirmwareImage(buf: Buffer): FirmwareValidation {
   }
   const markerEnd = buf.indexOf(0, markerAt);
   const marker = buf.subarray(markerAt, markerEnd < 0 ? markerAt + 128 : Math.min(markerEnd, markerAt + 128)).toString("latin1");
-  const [, board = "", version = "", built = ""] = marker.split("|");
+  const [, board = "", version = "", built = "", distribution] = marker.split("|");
   if (board !== FIRMWARE_BOARD) {
     return fail(
       checks,
       "Usage Monitor firmware for this board",
       `Built for "${board || "unknown"}", not this board (${FIRMWARE_BOARD}).`,
     );
+  }
+  // This is a build safety interlock, not a signature. Admins must still trust the source.
+  if (distribution !== "portal-v1") {
+    return fail(checks, "Portal provisioning", "Private or older build. Use a clean portal-provisioned app image (0.8.1 or newer). Personalized images are USB only.");
   }
   checks.push({ label: "Usage Monitor firmware for this board", ok: true, detail: `version ${version}` });
 
@@ -190,6 +194,7 @@ export function firmwareTag(otaPassword: string, sha256: string, size: number): 
 export type StagedFirmware = {
   info: FirmwareInfo;
   uploadedAt: number;
+  portalOnly?: true;
   /** Present once armed: the HMAC tag, never the OTA password. */
   armed?: { tag: string; at: number };
 };
@@ -202,14 +207,14 @@ const metaPath = () => path.join(firmwareDir(), "staged.json");
 
 async function writeAtomic(file: string, data: Buffer | string) {
   const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, data);
+  await writeFile(tmp, data, { mode: 0o600 });
   await rename(tmp, file);
 }
 
 export async function readStaged(): Promise<StagedFirmware | null> {
   try {
     const meta = JSON.parse(await readFile(metaPath(), "utf8")) as StagedFirmware;
-    return meta?.info?.sha256 ? meta : null;
+    return meta?.info?.sha256 && meta.portalOnly === true ? meta : null;
   } catch {
     return null;
   }
@@ -226,17 +231,39 @@ export async function readStagedImage(staged: StagedFirmware): Promise<Buffer | 
   }
 }
 
-export async function stageFirmware(bytes: Buffer, info: FirmwareInfo): Promise<StagedFirmware> {
+// Serialise across Next route bundles within the single writer process.
+const LOCK = Symbol.for("usage-monitor.firmware-writes");
+function exclusive<T>(work: () => Promise<T>): Promise<T> {
+  const shared = globalThis as typeof globalThis & { [LOCK]?: Promise<void> };
+  const task = (shared[LOCK] ?? Promise.resolve()).then(work);
+  shared[LOCK] = task.then(() => {}, () => {});
+  return task;
+}
+
+export function stageFirmware(bytes: Buffer, info: FirmwareInfo) {
+  return exclusive(() => stage(bytes, info));
+}
+
+async function stage(bytes: Buffer, info: FirmwareInfo) {
   await mkdir(firmwareDir(), { recursive: true });
   // Drop the old metadata first so a crash mid-write never pairs old meta with new bytes.
   await rm(metaPath(), { force: true });
   await writeAtomic(binPath(), bytes);
-  const staged: StagedFirmware = { info, uploadedAt: Date.now() };
+  const staged: StagedFirmware = { info, uploadedAt: Date.now(), portalOnly: true };
   await writeAtomic(metaPath(), JSON.stringify(staged, null, 2));
   return staged;
 }
 
-export async function armFirmware(staged: StagedFirmware, otaPassword: string): Promise<StagedFirmware> {
+export function armFirmware(expected: string, otaPassword: string) {
+  return exclusive(async () => {
+    const staged = await readStaged();
+    if (!staged || staged.info.sha256 !== expected || !(await readStagedImage(staged))) return false;
+    await arm(staged, otaPassword);
+    return true;
+  });
+}
+
+async function arm(staged: StagedFirmware, otaPassword: string) {
   const armed: StagedFirmware = {
     ...staged,
     armed: { tag: firmwareTag(otaPassword, staged.info.sha256, staged.info.size), at: Date.now() },
@@ -245,9 +272,11 @@ export async function armFirmware(staged: StagedFirmware, otaPassword: string): 
   return armed;
 }
 
-export async function clearFirmware(): Promise<void> {
-  await rm(metaPath(), { force: true });
-  await rm(binPath(), { force: true });
+export function clearFirmware(): Promise<void> {
+  return exclusive(async () => {
+    await rm(metaPath(), { force: true });
+    await rm(binPath(), { force: true });
+  });
 }
 
 // ---- device reports --------------------------------------------------------

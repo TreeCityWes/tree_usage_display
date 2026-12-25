@@ -47,7 +47,7 @@ export async function collectGrok(): Promise<AdapterResult> {
     windows: {
       // Overdraft pushes used past the cap (crit); a balance above the cap goes
       // negative and the snapshot layer shows the true remaining dollars.
-      week: { used: cap - remaining, code: "BAL" },
+      week: { used: cap - remaining, balance: remaining, code: "BAL" },
     },
     status: {
       state: "ok",

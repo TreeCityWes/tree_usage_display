@@ -326,7 +326,7 @@ function wantsSecure(request: Request): boolean {
   // Behind a reverse proxy: only trust X-Forwarded-Proto when TRUST_PROXY is
   // set, matching clientIp — otherwise an attacker on plain HTTP can forge
   // the header and force a Secure cookie that their own browser then drops.
-  if (process.env.TRUST_PROXY) {
+  if (process.env.TRUST_PROXY === "1") {
     return request.headers.get("x-forwarded-proto") === "https";
   }
   return false;
@@ -355,7 +355,7 @@ export function clientIp(request: Request): string {
   // would hand out a fresh rate-limit bucket every try. Without a proxy every
   // client shares one bucket — a brief lockout for the household beats an
   // unthrottled brute force.
-  if (process.env.TRUST_PROXY) {
+  if (process.env.TRUST_PROXY === "1") {
     const forwarded = request.headers.get("x-forwarded-for");
     if (forwarded) {
       const first = forwarded.split(",")[0]?.trim();
@@ -434,9 +434,8 @@ function setupRequired(): Response {
  * Admin-level access: a browser session, or the QUOTA_TOKEN machine path.
  *
  * Precedence matters: when QUOTA_TOKEN is set the API answers 401 (bad/missing
- * token) exactly like the old mutationGuard did. Without it, an instance that
- * has not finished first-run setup refuses mutations outright — an open API
- * next to a locked page would make the setup screen theater.
+ * token) for a failed token check. Without it, an instance that
+ * has not finished setup accepts only an explicitly configured machine token.
  */
 export async function adminGuard(request: Request): Promise<Response | null> {
   if (sessionValid(request)) return null;
@@ -452,9 +451,16 @@ export async function adminGuard(request: Request): Promise<Response | null> {
 }
 
 /**
- * Read-level access: a browser session, else the existing DEVICE_TOKEN
- * semantics (open when unset — the ESP32 depends on that default).
+ * Detailed readings always require a session or an explicit token.
  */
+export function diagnosticGuard(request: Request): Response | null {
+  if (sessionValid(request)) return null;
+  for (const token of [process.env.DEVICE_TOKEN, process.env.QUOTA_TOKEN]) {
+    if (token && tokenMatches(request, token)) return null;
+  }
+  return unauthorized();
+}
+
 export function readSessionGuard(request: Request): Response | null {
   if (sessionValid(request)) return null;
   return readGuard(request);

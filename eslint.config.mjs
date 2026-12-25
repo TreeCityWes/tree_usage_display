@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".venv/**",
+    "firmware/.pio/**",
     // npm run phone:bundle output (built, minified server).
     "dist/**",
     "out/**",

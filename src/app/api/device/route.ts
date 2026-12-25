@@ -13,7 +13,9 @@ export async function GET(request: Request) {
   if (unauthorized) return unauthorized;
   // Newer firmware reports its build on every poll; the updater panel shows it.
   const runningDigest = noteDeviceReport(request);
-  void maybeCollect({ wait: false });
+  if (new URL(request.url).searchParams.get("passive") !== "1") {
+    void maybeCollect({ wait: false }).catch(() => {});
+  }
   const [store, configured, staged] = await Promise.all([
     readStore(),
     configuredSources(),

@@ -23,6 +23,8 @@ The overlay shows percentages and reset times, never dollar amounts.
 
 ## With a device token
 
+An authorization rejection clears the last frame. If access changes, update the token and reload the source. A temporary network outage can still show the last reading.
+
 If the server has a `DEVICE_TOKEN`, add this line to the source's **Custom CSS** in OBS, with your token:
 
 ```css

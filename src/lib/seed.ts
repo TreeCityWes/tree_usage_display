@@ -1,4 +1,4 @@
-import { emptyWindows } from "@/lib/quotas";
+import { emptyWindows, uniqueId } from "@/lib/quota-core";
 import { isValidFaceKey } from "@/lib/faces";
 import { parseProgramme } from "@/lib/programme";
 import { parseSavedThemes } from "@/lib/saved-themes";
@@ -277,7 +277,12 @@ export function migrateStore(loaded: Store, now = Date.now()): Store {
 
   // Labels and shorts are user configuration (edited at /config) — they are
   // deliberately NOT synced back to DEFAULT_FEEDS, or every read would undo a rename.
-  const feeds = store.feeds.map((feed) => {
+  // Earlier versions could append a second copy after restore. Collection
+  // always targeted the first one. Keep that identity and its configuration.
+  const unique = store.feeds.filter((feed, index, all) =>
+    !feed.source || feed.source === "manual" || all.findIndex((other) => other.source === feed.source) === index,
+  );
+  const feeds = unique.map((feed) => {
     let next = feed;
     // Backfill only: once `group` exists it is the user's configuration.
     if (next.group === undefined) {
@@ -293,9 +298,15 @@ export function migrateStore(loaded: Store, now = Date.now()): Store {
     }
     return next;
   });
-  const known = new Set(feeds.map((feed) => feed.id));
-  const missing = DEFAULT_FEEDS.filter((feed) => !known.has(feed.id));
-  const feedsMigrated = feeds.some((feed, i) => feed !== store.feeds[i]);
+  // Restore identifies live feeds by source. A manual feed can own the preferred id.
+  const ids = feeds.map((feed) => feed.id);
+  const missing = DEFAULT_FEEDS.filter((preset) => !feeds.some((f) => f.source === preset.source))
+    .map((preset) => {
+      const id = uniqueId(preset.id, ids);
+      ids.push(id);
+      return { ...preset, id };
+    });
+  const feedsMigrated = feeds.length !== store.feeds.length || feeds.some((feed, i) => feed !== store.feeds[i]);
   const title = typeof store.title === "string" && store.title.trim() ? store.title : DEFAULT_TITLE;
   const needsTitle = title !== store.title;
   // Theme backfill: undefined stays undefined in the type (resolveTheme defaults it),

@@ -11,6 +11,7 @@ import { FaceStage } from "@/components/phone/face-stage";
 import { useLocal, writeLocal } from "@/components/phone/local";
 import { LookPicker } from "@/components/phone/look-picker";
 import { NightView } from "@/components/phone/night-view";
+import { usePageTimer } from "@/components/phone/use-page-timer";
 import { useDeviceFeed } from "@/components/phone/use-device-feed";
 import { useElementSize } from "@/components/phone/use-element-size";
 import { useLook } from "@/components/phone/use-look";
@@ -48,8 +49,7 @@ import type { DeviceFeed } from "@/lib/types";
  */
 
 const CONTROLS_MS = 6000;
-/** A plan opened by hand goes back to all plans after this long. */
-const RETURN_MS = 60_000;
+
 /** A tap in quiet hours shows the face for this long. */
 const PEEK_MS = 20_000;
 const DEFAULT_TITLE = "USAGE MONITOR";
@@ -320,11 +320,7 @@ export function PhoneDisplay() {
   // Taking turns (?rotate=), or going back to all plans after a while on one.
   const every = (look.rotate ?? 0) * 1000;
   const paused = picking || controls || !turnable;
-  useEffect(() => {
-    if (paused || (every === 0 && focus === null)) return;
-    const id = window.setTimeout(() => (every > 0 ? turn(1) : turnTo(null, 0)), every || RETURN_MS);
-    return () => window.clearTimeout(id);
-  }, [paused, every, focus, uses, turn, turnTo]);
+  usePageTimer(paused, every, focus, uses, () => (every > 0 ? turn(1) : turnTo(null, 0)));
 
   // ---- what it all says
 

@@ -4,7 +4,10 @@ import { adminGuard } from "@/lib/admin-auth";
 import type { ServerInfo } from "@/lib/day-clock";
 import { activeLook } from "@/lib/programme";
 import { reachableAddresses } from "@/lib/reach";
-import { readStore } from "@/lib/store";
+import { readBook } from "@/lib/alert-book";
+import { getCollectorStatus } from "@/lib/collectors/run";
+import { historyHealth } from "@/lib/history";
+import { readStore, storageHealth } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +33,15 @@ export async function GET(request: Request) {
     addresses: addresses(),
     port: Number(process.env.PORT) || null,
     needsToken: Boolean(process.env.DEVICE_TOKEN?.trim()),
+    diagnostics: {
+      build: process.env.MONITOR_BUILD ?? "development",
+      uptime: Math.floor(process.uptime()),
+      background: Boolean(process.env.MONITOR_ORIGIN),
+      collectedAt: getCollectorStatus().lastAt,
+      retries: (await readBook()).retries.length,
+      ...storageHealth(),
+      ...historyHealth(),
+    },
   };
   return NextResponse.json(info, { headers: { "Cache-Control": "no-store" } });
 }

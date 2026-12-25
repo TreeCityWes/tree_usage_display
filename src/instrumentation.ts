@@ -8,4 +8,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { announceSetupCode } = await import("./lib/admin-auth");
   await announceSetupCode();
+  if (process.env.MONITOR_ORIGIN) {
+    const { startHeartbeat } = await import("./lib/heartbeat");
+    startHeartbeat(process.env.MONITOR_ORIGIN);
+  }
 }

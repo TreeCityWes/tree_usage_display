@@ -43,7 +43,10 @@ export function FirmwareUpdater() {
   const plain = origin.startsWith("http:") && !isLoopback(origin);
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [fileName, setFileName] = useState("");
-  const [otaPassword, setOtaPassword] = useState("");
+  const [approval, setApproval] = useState({ sha256: "", password: "" });
+  const sha256 = status?.staged?.sha256 ?? "";
+  const otaPassword = approval.sha256 === sha256 ? approval.password : "";
+  const setOtaPassword = (password: string) => setApproval({ sha256, password });
   const [busy, setBusy] = useState<"upload" | "send" | "cancel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -97,7 +100,7 @@ export function FirmwareUpdater() {
       const res = await fetch("/api/firmware/arm", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ otaPassword }),
+        body: JSON.stringify({ otaPassword, sha256 }),
       });
       const body = (await res.json().catch(() => null)) as (FirmwareStatus & { error?: string }) | null;
       if (!res.ok) {
@@ -153,7 +156,7 @@ export function FirmwareUpdater() {
           ) : (
             <>
               <p>
-                Pick the app image, a .bin file. In the project folder, <code className="t-num text-text">npm run firmware:bundle</code> makes it at:
+                Pick a clean app image (0.8.1 or newer), built without secrets.h. In the project folder, <code className="t-num text-text">npm run firmware:bundle</code> makes it at:
               </p>
               <div className="mt-2 flex items-center gap-2 rounded-sm border border-edge bg-well py-1 pr-1 pl-3">
                 <code className="t-num min-w-0 flex-1 break-all text-text">{APP_IMAGE}</code>

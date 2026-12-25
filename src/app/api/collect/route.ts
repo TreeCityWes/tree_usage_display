@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { adminGuard, readSessionGuard } from "@/lib/admin-auth";
+import { adminGuard, diagnosticGuard } from "@/lib/admin-auth";
 import { getCollectorStatus, isCollectorSource, maybeCollect } from "@/lib/collectors/run";
 
 export const dynamic = "force-dynamic";
 
 /** Collector status names providers and error text — reads-tier, not public. */
 export async function GET(request: Request) {
-  const denied = readSessionGuard(request);
+  const denied = diagnosticGuard(request);
   if (denied) return denied;
   return NextResponse.json(getCollectorStatus(), { headers: { "Cache-Control": "no-store" } });
 }

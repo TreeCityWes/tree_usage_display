@@ -70,6 +70,16 @@ describe("DEVICE_TOKEN read guard", () => {
     expect((await GET(get(DEVICE_URL, "device"))).status).toBe(200);
   });
 
+  it("keeps private diagnostics closed on a LAN with open displays", async () => {
+    const { GET } = await importSnapshot();
+    const collect = await import("../src/app/api/collect/route");
+    const request = get("http://localhost/api/snapshot");
+    expect((await GET(request)).status).toBe(401);
+    expect((await collect.GET(request)).status).toBe(401);
+    process.env.QUOTA_TOKEN = "admin";
+    expect((await GET(get(request.url, "admin"))).status).toBe(200);
+  });
+
   it("guards the snapshot GET the same way", async () => {
     process.env.DEVICE_TOKEN = "shh";
     const { GET } = await importSnapshot();

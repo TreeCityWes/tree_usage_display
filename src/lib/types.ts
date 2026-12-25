@@ -62,6 +62,8 @@ export type UsageSample = {
 
 export type WindowState = {
   used: number;
+  /** Signed cash reported by a prepaid provider, independent of the gauge reference. */
+  balance?: number;
   startedAt: number;
   resetAt?: number;
   /** Display label override from the collector ("5H", "M", "BAL"); at most 3 characters; default is H/D/W. */

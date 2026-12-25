@@ -44,13 +44,14 @@ const appTarget = path.join(bundleDir, appBinName);
 copyFileSync(appBin, appTarget);
 
 const bytes = readFileSync(target);
+const portalOnly = readFileSync(appTarget).includes(Buffer.from("|portal-v1\0"));
 const manifest = {
   env: "cyd",
   file: factoryBinName,
   size: statSync(target).size,
   sha256: sha256(bytes),
   // Read by publicImageProblem before an image goes anywhere public.
-  secretsHeader: headerBefore || secretsHeaderExists(),
+  secretsHeader: headerBefore || secretsHeaderExists() || !portalOnly,
   images: { [factoryBinName]: sha256(bytes), [appBinName]: sha256(readFileSync(appTarget)) },
   builtAt: new Date().toISOString(),
 };
@@ -59,6 +60,7 @@ writeFileSync(path.join(bundleDir, "version.json"), JSON.stringify(manifest, nul
 console.log(`Bundled ${factoryBinName} (${(manifest.size / 1024 / 1024).toFixed(2)} MB) → public/firmware/`);
 console.log(`sha256 ${manifest.sha256}`);
 if (manifest.secretsHeader) {
-  console.warn("Built with firmware/include/secrets.h: for your own boards only. The public packagers will refuse it.");
+  console.warn("Private or unclassified build. Use USB only. Web updates and public packaging require a clean portal build.");
+  process.exit(0);
 }
 console.log(`App image for the web updater: public/firmware/${appBinName} (${(statSync(appTarget).size / 1024).toFixed(0)} KB)`);

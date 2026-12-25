@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readSessionGuard } from "@/lib/admin-auth";
+import { diagnosticGuard } from "@/lib/admin-auth";
 import { configuredSources } from "@/lib/collectors/configured";
 import { getCollectorStatus, maybeCollect } from "@/lib/collectors/run";
 import { withSparks } from "@/lib/history";
@@ -28,11 +28,13 @@ function boundedFirstCollect(): Promise<void> {
 }
 
 export async function GET(request: Request) {
-  const unauthorized = readSessionGuard(request);
+  const unauthorized = diagnosticGuard(request);
   if (unauthorized) return unauthorized;
   const first = getCollectorStatus().lastAt === null;
-  if (first) await boundedFirstCollect();
-  else void maybeCollect({ wait: false });
+  if (new URL(request.url).searchParams.get("passive") !== "1") {
+    if (first) await boundedFirstCollect();
+    else void maybeCollect({ wait: false }).catch(() => {});
+  }
   const [store, configured] = await Promise.all([readStore(), configuredSources()]);
   const now = Date.now();
   const snapshot = toSnapshot(store, now, configured);

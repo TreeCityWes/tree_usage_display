@@ -19,15 +19,8 @@ function denied(): Response {
   return NextResponse.json({ error: "Missing or invalid token." }, { status: 401 });
 }
 
-/** Guards mutating routes with QUOTA_TOKEN (env-only). No-op when unset. */
-export function mutationGuard(request: Request): Response | null {
-  const expected = process.env.QUOTA_TOKEN;
-  if (!expected) return null;
-  return tokenMatches(request, expected) ? null : denied();
-}
-
 /**
- * Guards the read-only device/snapshot GETs with DEVICE_TOKEN (env-only, like
+ * Guards the read-only device GET with DEVICE_TOKEN (env-only, like
  * QUOTA_TOKEN — deliberately not settable from /config). Unset means open, the
  * right default on a trusted LAN; set it when the server is reachable beyond it.
  * QUOTA_TOKEN also passes, so a single-token setup keeps working.

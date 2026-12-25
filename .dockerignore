@@ -23,3 +23,7 @@ artifacts
 *.log
 Dockerfile
 docker-compose.yml
+
+# Legacy full backups contain credentials and usage history.
+usage-monitor-backup*
+usage-monitor-before-upgrade*

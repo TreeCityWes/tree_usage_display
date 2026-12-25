@@ -25,7 +25,7 @@ cd tree_usage_display
 docker compose up -d
 ```
 
-Or with Node.js 20.9 or newer, in the same folder:
+Or with a current Node.js 22 release or newer, in the same folder:
 
 ```bash
 npm install
@@ -33,6 +33,8 @@ npm run dev
 ```
 
 Both listen on port `43127` on all network interfaces. Docker keeps its data in the `monitor-data` volume, Node.js in `data/`.
+
+**Before sharing the server**, set `DEVICE_TOKEN` to protect the display feed and aggregate health. They are open on your network by default. [Access rules](docs/security.md). For unattended collection, set `MONITOR_ORIGIN=http://127.0.0.1:43127` and restart. Use the machine’s numeric LAN address if the service listens only there.
 
 Claude, Codex, SuperGrok and Antigravity are read through programs signed in on the server's own computer. Inside Docker those sign-ins are not visible, so run the server with Node.js if you use them. Feeds that need a key work in both.
 
@@ -80,7 +82,7 @@ npm test
 
 `npm run build` and `npm start` run it without the development tools. Conventions for contributors and coding agents are in [AGENTS.md](AGENTS.md).
 
-`npm run smoke` checks the API of a running server. Use a disposable one: it creates a manual `SMOKE` feed and leaves it there. `SMOKE_BASE` changes the address. Without the server's `QUOTA_TOKEN` it only runs the checks that read.
+`npm run smoke` checks a running server with read-only requests. Export `SMOKE_BASE` and, for a protected display, `DEVICE_TOKEN` in the shell. After `npm run build`, use `npm run smoke:integration` to exercise writes, unattended collection and repeatability on an isolated temporary server.
 
 ## License
 

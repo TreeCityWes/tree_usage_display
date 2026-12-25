@@ -244,7 +244,7 @@ export function PaceList({ feeds, now }: { feeds: FeedSnapshot[]; now: number })
               </div>
               <p className="mt-1 text-sm text-pretty text-text">{outlook.sentence}</p>
               {outlook.binding?.confidence === "low" && outlook.binding.basis === "recent" && (
-                <p className="mt-0.5 text-[0.8125rem] text-dim">A rough estimate: it rests on the last half hour.</p>
+                <p className="mt-0.5 text-[0.8125rem] text-dim">Rough estimate based on recent readings. A change in pace can move this time.</p>
               )}
               {outlook.windows.length > 0 && (
                 <div className="mt-3 flex flex-col gap-2.5">

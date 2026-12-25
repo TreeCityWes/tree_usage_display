@@ -58,7 +58,7 @@ export async function collectOpenRouter(): Promise<AdapterResult> {
   const left = remaining < 0 ? `-$${Math.abs(remaining).toFixed(2)}, overdrawn` : `$${remaining.toFixed(2)} credits left`;
   return {
     feedId: "openrouter",
-    windows: { week: { used: cap - remaining, code: "BAL" } },
+    windows: { week: { used: cap - remaining, balance: remaining, code: "BAL" } },
     status: { state: "ok", detail: grants ? `${left}. Grants shown separately: $${grants.toFixed(2)}` : left },
   };
 }

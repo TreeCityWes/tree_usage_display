@@ -186,7 +186,7 @@ describe("admin auth", () => {
   });
 
   it("ignores x-forwarded-for unless TRUST_PROXY declares a reverse proxy", async () => {
-    delete process.env.TRUST_PROXY;
+    process.env.TRUST_PROXY = "0";
     await claimPassword();
     const { POST: login } = await importLogin();
     const from = (ip: string) => ({ "x-forwarded-for": ip });

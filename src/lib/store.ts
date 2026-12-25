@@ -47,7 +47,7 @@ function validStoreShape(parsed: unknown): parsed is Store {
  */
 async function backupCorrupt(raw: string) {
   const backup = `${storePath()}.corrupt-${Date.now()}`;
-  await writeFile(backup, raw);
+  await writeFile(backup, raw, { mode: 0o600 });
   console.error(`store.json was unreadable — saved the old file to ${backup}`);
 }
 
@@ -76,10 +76,25 @@ async function loadFromDisk(): Promise<Store | null> {
   return null;
 }
 
+let savedAt: number | null = null;
+let saveFailed = false;
+export const storageHealth = () => ({ savedAt, saveFailed });
+
 async function persist(store: Store) {
+  try {
+    await save(store);
+    savedAt = Date.now();
+    saveFailed = false;
+  } catch (error) {
+    saveFailed = true;
+    throw error;
+  }
+}
+
+async function save(store: Store) {
   await mkdir(dataDir(), { recursive: true });
   const tmpPath = `${storePath()}.tmp`;
-  await writeFile(tmpPath, JSON.stringify(store, null, 2));
+  await writeFile(tmpPath, JSON.stringify(store, null, 2), { mode: 0o600 });
   await rename(tmpPath, storePath());
 }
 
@@ -95,8 +110,9 @@ function enqueue<T>(op: () => Promise<T>): Promise<T> {
 async function readThrough(): Promise<Store> {
   if (!memory) {
     const loaded = await loadFromDisk();
-    memory = loaded ? migrateStore(loaded) : createDefaultStore();
-    if (memory !== loaded) await persist(memory);
+    const initial = loaded ? migrateStore(loaded) : createDefaultStore();
+    if (initial !== loaded) await persist(initial);
+    memory = initial;
   }
   memory = tickStore(memory, Date.now());
   return memory;
@@ -109,8 +125,9 @@ export function readStore(): Promise<Store> {
 export function writeStore(mutator: (store: Store) => Store): Promise<Store> {
   return enqueue(async () => {
     const current = await readThrough();
-    memory = tickStore(mutator(current), Date.now());
-    await persist(memory);
+    const candidate = tickStore(mutator(structuredClone(current)), Date.now());
+    await persist(candidate);
+    memory = candidate;
     return memory;
   });
 }

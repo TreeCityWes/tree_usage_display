@@ -66,3 +66,7 @@ firmware/flash.log
 
 # Python bytecode from firmware/tools
 __pycache__/
+
+# Legacy full backups contain credentials and usage history.
+usage-monitor-backup*
+usage-monitor-before-upgrade*

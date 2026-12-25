@@ -47,7 +47,7 @@ export type FeedMarks = {
 export type AlertMarks = { checkedAt: number; feeds: Record<string, FeedMarks> };
 
 /** A delivery that failed at one destination while another got the message. */
-export type AlertRetry = { key: string; logId: string; message: AlertMessage };
+export type AlertRetry = { key: string; destination: string; logId: string; message: AlertMessage };
 
 export type AlertBook = {
   marks?: AlertMarks;
@@ -84,7 +84,7 @@ function soundBook(raw: unknown): AlertBook {
     held: listOf<AlertEvent>(raw.held, isEvent),
     retries: listOf<AlertRetry>(
       raw.retries,
-      (r) => typeof r.key === "string" && isObject(r.message) && Array.isArray(r.message.items) && Array.isArray(r.message.events),
+      (r) => typeof r.key === "string" && typeof r.destination === "string" && isObject(r.message) && Array.isArray(r.message.items) && Array.isArray(r.message.events),
     ),
     log: listOf<AlertLogEntry>(
       raw.log,

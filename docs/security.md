@@ -12,9 +12,9 @@ The server works like a home router. One password, chosen on the first visit, pr
 
 ## First visit
 
-Until there is a password, every page shows only the set-up screen, and every change through the API answers `403 setup required`.
+Before password setup, the administrative pages require a setup code. A configured `QUOTA_TOKEN` already grants machine access. Keep it private.
 
-Choosing the password needs a one-time **setup code** such as `ABCD-EFGH`. The server prints it when it starts (Docker: `docker compose logs`). Only the person who started the server can see it, so nobody else on the network can claim it first. Wrong codes count like wrong passwords.
+Choosing the password needs a one-time **setup code** such as `ABCD-EFGH`. The server prints it when it starts (Docker: `docker compose logs`). Anyone who can read the server logs may see the code. Restrict log access. Wrong codes count like wrong passwords.
 
 The password has at least 8 characters. It is stored as a salted scrypt hash in `data/auth.json`.
 
@@ -58,8 +58,8 @@ A [reporter](reporters.md) has its own kind of token, made in Settings. It can s
 | `/api/auth/password` | A session and the current password. Wrong ones count toward the sign-in lockout |
 | `/api/auth/logout-all` | A session **or** `QUOTA_TOKEN` |
 | `POST /api/readings` | A reporter's own token in `X-Reporter-Token`. No other access works here |
-| `GET /api/history` | A session, `QUOTA_TOKEN` or `DEVICE_TOKEN`. Never open: months of readings show when you are at your desk |
-| `GET /api/snapshot`, `/api/collect`, `/api/health` | Nothing, unless `DEVICE_TOKEN` is set. Then a session, that token or `QUOTA_TOKEN` |
+| `GET /api/history`, `/api/snapshot`, `GET /api/collect` and provider details in health | A session, `QUOTA_TOKEN` or `DEVICE_TOKEN`. Never open: months of readings show when you are at your desk |
+| Aggregate `GET /api/health` | Nothing, unless `DEVICE_TOKEN` is set. Then a session, that token or `QUOTA_TOKEN` |
 | `GET /api/device`, `GET /api/firmware/image` | Nothing, unless `DEVICE_TOKEN` is set. Then that token or `QUOTA_TOKEN` |
 | `/display` | No password. It reads `/api/device` like the CYD. With `DEVICE_TOKEN` set, it uses the browser's session |
 | `/reporter.mjs` | Nothing. It is the public script from this project and holds no secret |
@@ -74,13 +74,13 @@ Provider keys stay on the server, in `secrets.json` or the environment, and are 
 
 - **Host names.** The server answers to IP addresses, `localhost` and Tailscale `*.ts.net` names. Any other name gets a 403 unless it is in `ALLOWED_HOSTS`, separated by commas. This stops a hostile web page from reaching the server through your own browser (DNS rebinding).
 - **Changes from a browser** must come from the same address, and must be JSON of at most 256 KB. The exception is a firmware upload, which is `application/octet-stream` and may be as large as the 1.9 MB update slot. Add `Content-Type: application/json` to your `curl` commands.
-- **Sign-in attempts** are limited for each IP address: 5 free tries, then a wait that doubles from 30 seconds to 15 minutes.
+- **Sign-in attempts** share one limit unless a trusted proxy supplies client addresses with `TRUST_PROXY=1`. The limit is 5 free tries, then a wait that doubles from 30 seconds to 15 minutes.
 - **Comparisons** of passwords and tokens take constant time.
-- **Every answer** has a strict content security policy, `X-Frame-Options: DENY` and `nosniff`.
+- **Every answer** has a content security policy with a per-response script nonce in production and inline styles allowed, `X-Frame-Options: DENY` and `nosniff`.
 
 ## Reaching it from outside your network
 
-Plain HTTP is fine between two devices at home. Over the internet, anyone on the way could read your usage and copy your session or token. In order of preference:
+Plain HTTP exposes readings and credentials to anyone able to observe the connection. Over the internet, anyone on the way could read your usage and copy your session or token. In order of preference:
 
 ### 1. A private network
 

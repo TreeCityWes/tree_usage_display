@@ -7,7 +7,7 @@ import { boardView } from "@/lib/boards";
 import { PhoneCard } from "./phone-card";
 import { SetupGuide } from "./setup-guide";
 import { useBoards } from "./use-boards";
-import { useServerNow } from "./use-server";
+import { useServer, useServerNow } from "./use-server";
 
 function BoardList() {
   const { status, at } = useBoards();
@@ -37,6 +37,38 @@ function BoardList() {
         );
       })}
     </ul>
+  );
+}
+
+function Diagnostics() {
+  const { info } = useServer();
+  const d = info?.diagnostics;
+  if (!d) return null;
+  const stamp = (time: number | null) => time === null ? "None since startup" : new Date(time).toLocaleString();
+  const rows = [
+    ["Web build", d.build],
+    ["Uptime", `${Math.floor(d.uptime / 60)} min`],
+    ["Collection", d.background ? "Background polling enabled" : "While clients poll"],
+    ["Last collection", stamp(d.collectedAt)],
+    ["Settings and readings", d.saveFailed ? "Last save failed" : stamp(d.savedAt)],
+    ["History", d.historyFailed ? "Last write failed" : stamp(d.lastPoint)],
+    ["Pending alert retries", String(d.retries)],
+  ];
+  return (
+    <Card>
+      <CardHeader title="Server diagnostics" description="Updated every five minutes. Times use this browser’s clock." />
+      <dl className="divide-y divide-line text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex flex-wrap justify-between gap-2 py-2">
+            <dt className="text-dim">{label}</dt><dd className="t-num">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-sm text-dim">
+        {info?.needsToken ? "Displays require a device token." :
+          "Anyone who can reach this server can read the display. Set DEVICE_TOKEN on the server and displays to restrict access."}
+      </p>
+    </Card>
   );
 }
 
@@ -74,6 +106,7 @@ export function DeviceSection() {
         </div>
       </details>
       <FirmwareUpdater />
+      <Diagnostics />
     </div>
   );
 }

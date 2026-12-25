@@ -34,7 +34,7 @@ Alerts can also wait for quiet hours to end. You then get one summary.
 
 ## When nothing arrives
 
-- **Something must be asking for readings.** The server only collects while a display, an open dashboard or an uptime monitor polls it. With nothing on, there is no alert. A monitor that opens `/api/health` every few minutes is enough.
+- **For unattended alerts**, set `MONITOR_ORIGIN=http://127.0.0.1:43127` to the server’s numeric local HTTP listener and restart. A minute timer requests health and the normal collector schedule still applies. Without it, keep a display, dashboard or health monitor polling.
 - **Dimmed feeds and stale readings** never cause a usage alert.
 - **Demo mode** pauses all alerts.
 - **Recent alerts** in Settings lists the last 50, with the answer for each.

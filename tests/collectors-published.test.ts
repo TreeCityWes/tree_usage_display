@@ -239,12 +239,12 @@ describe("collecting", () => {
     reply((url) => ({ body: url.includes("openrouter") ? OPENROUTER : { is_available: true, balance_infos: [usdWallet("4.50")] } }));
     expect(await collector.openrouter()).toEqual({
       feedId: "openrouter",
-      windows: { week: { used: 20 - 74.75, code: "BAL" } },
+      windows: { week: { used: 20 - 74.75, balance: 74.75, code: "BAL" } },
       status: { state: "ok", detail: "$74.75 credits left" },
     });
     expect(await collector.deepseek()).toEqual({
       feedId: "deepseek",
-      windows: { week: { used: 15.5, code: "BAL" } },
+      windows: { week: { used: 15.5, balance: 4.5, code: "BAL" } },
       status: { state: "ok", detail: "$4.50 left" },
     });
     expect(calls.map((c) => [c.url, c.headers.Authorization])).toEqual([

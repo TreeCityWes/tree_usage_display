@@ -493,6 +493,26 @@ describe("alert runs", () => {
       expect(sent).toHaveLength(1);
     });
 
+    it("does not replay a missed notification to a replacement webhook", async () => {
+      setEnv("WEBHOOK_URL_2", SECOND);
+      network[SECOND] = 500;
+      await at(92);
+      restart();
+      setEnv("WEBHOOK_URL_2", "https://hooks.example.com/new");
+      await at(94);
+      expect(sent.map((m) => m.url)).toEqual([HOOK]);
+    });
+
+    it("does not announce an old critical reading while collection is failing", async () => {
+      network[HOOK] = 500;
+      await at(95);
+      network = {};
+      await run(12, { claude: { code: "network" } });
+      expect(sent).toEqual([]);
+      await at(95);
+      expect(sent).toHaveLength(1);
+    });
+
     it("sends to every destination, and later only to the one that missed it", async () => {
       setEnv("WEBHOOK_URL_2", SECOND);
       network[SECOND] = 500;
@@ -506,6 +526,21 @@ describe("alert runs", () => {
       expect((await log())[0]).toMatchObject({ status: "sent", attempts: 2 });
       await at(94);
       expect(sent).toHaveLength(2);
+    });
+
+    it("retries the still-critical part of a mixed batch", async () => {
+      setEnv("WEBHOOK_URL_2", SECOND);
+      await prefs({ onRecover: false });
+      await patch({ feeds: [feed("claude"), feed("codex")] });
+      readings = { claude: { pct: 92, resetAt: T0 + 5 * HOUR }, codex: { pct: 97, resetAt: T0 + 90 * HOUR, code: "W" } };
+      network[SECOND] = 500;
+      await run();
+      network = {};
+      readings.claude.pct = 5;
+      await run();
+      expect(sent.map((m) => m.url)).toEqual([HOOK, SECOND]);
+      expect(sent[1].text).toContain("Codex");
+      expect(sent[1].text).not.toContain("Claude");
     });
 
     it("does not deliver the missed copy once the alert is over", async () => {

@@ -1,6 +1,6 @@
 import { findFace, isValidFaceKey } from "@/lib/faces";
 import { dropMissingThemes, parseProgramme } from "@/lib/programme";
-import { emptyWindows, feedThresholds, isEnabledFeed, isLiveFeed, isReservedId, isValidHhMm, uniqueId } from "@/lib/quotas";
+import { emptyWindows, feedThresholds, isEnabledFeed, isLiveFeed, isReservedId, isValidHhMm, rebaseLimits, uniqueId } from "@/lib/quotas";
 import { HEX_COLOR_RE, parseSavedThemes } from "@/lib/saved-themes";
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { onlyKeys, SettingError } from "@/lib/setting-error";
@@ -315,7 +315,9 @@ export function restoreBackup(store: Store, raw: unknown, now: number): { store:
   next.state = {};
   const alerts: NonNullable<Store["alerts"]> = {};
   for (const { feed, from } of placed) {
-    next.state[feed.id] = (from && store.state[from.id]) ?? { windows: emptyWindows(now) };
+    next.state[feed.id] = from && store.state[from.id]
+      ? rebaseLimits(store.state[from.id], from, feed)
+      : { windows: emptyWindows(now) };
     const alert = from && store.alerts?.[from.id];
     if (alert) alerts[feed.id] = alert;
   }

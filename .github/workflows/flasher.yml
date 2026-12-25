@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install firmware build tools
-        run: python -m pip install platformio "esptool>=5,<6"
+        run: python -m pip install platformio==6.2.0 esptool==5.7.0
       - name: Build firmware (cyd)
         run: node scripts/firmware-bundle.mjs
       - name: Assemble flasher site

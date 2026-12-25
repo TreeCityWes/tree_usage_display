@@ -22,53 +22,23 @@ grep -oE '^(OLLAMA_API_KEY|ELEVENLABS_API_KEY|COPILOT_USAGE_TOKEN|OPENROUTER_API
 
 ## Before you start
 
-- The build needs internet access, for the packages and for the fonts it packs into the app. The finished server serves the fonts itself.
-- `git status` must show no changed files. Commit or undo yours first.
-- Expect the server to be off for about a minute. The CYD says `LINK DOWN` or `LINK LOST` meanwhile and recovers by itself.
-
-The commands use a service called `usage-monitor`. Run each block in the same terminal, from the project folder.
+Use a clean Git checkout, current Node.js 22, Bash, GNU tools and a single Linux user service named `usage-monitor.service`. Confirm its working directory is the checkout and identify the actual data directory, including any `STORE_DIR` override. Check free space for a second build in the parent directory. Take a [private full backup](backup.md#everything) before upgrading. Do not change settings during the switch.
 
 ## Upgrade
 
-Fetch the new version first. Nothing changes yet:
+Fetch and review the exact revision you intend to run. Run the following from the project root, substituting the reviewed commit, absolute store directory and server’s numeric local HTTP listener. Use the script from the reviewed revision even when upgrading from an older release.
 
 ```bash
-git fetch
-git tag -f before-upgrade
+(
+  set -eu
+  revision=$(git rev-parse --verify 'origin/main^{commit}')
+  git show "$revision:scripts/deploy.sh" | bash -s -- "$revision" "$PWD/data" http://127.0.0.1:43127
+)
 ```
 
-Stop the server and set the old version aside, with a copy of the data. The copy holds your keys, so only you can open it:
+The script requires a fast-forward and builds the target from tracked files in a private sibling directory. It runs isolated integration checks before stopping the service. It retains the original commit ID, build, dependencies and settings snapshot in the printed recovery directory, switches to a detached commit and runs read-only checks. A failed switch or smoke check triggers recovery. Reboots and hard kills still require manual inspection. The smoke check loads `.env`. Export the matching `DEVICE_TOKEN` if it comes from a separate service environment.
 
-```bash
-BACKUP=~/usage-monitor-before-upgrade
-mkdir -m 700 "$BACKUP"
-systemctl --user stop usage-monitor
-cp -a data "$BACKUP/data"
-mv .next node_modules "$BACKUP/"
-```
-
-If `mkdir` says the folder exists, an older copy is there. Choose another name.
-
-If `.env` sets `STORE_DIR`, copy that folder instead of `data`.
-
-Get the new version, build it and start it:
-
-```bash
-git merge --ff-only
-npm ci
-npm run build
-systemctl --user start usage-monitor
-```
-
-`git merge --ff-only` takes the branch yours follows. To take another one, name it: `git merge --ff-only modernize`.
-
-If one of these fails, do not start the server. [Roll back](#roll-back) and look at the message in peace.
-
-Check it, with the address the server listens on. Without a `QUOTA_TOKEN` this only reads:
-
-```bash
-SMOKE_BASE=http://127.0.0.1:43127 npm run smoke
-```
+The build uses default build-time settings. For custom builds or a different supervisor, follow the same sequence with your own build settings. Keep the recovery directory private. Remove it after accepting the new build and verifying a separate backup.
 
 ## The first five minutes
 
@@ -89,36 +59,45 @@ If `agy` is signed in on a PC and not on the server, that PC can send the readin
 
 More in [reporters.md](reporters.md).
 
-### Firmware 0.8.0 on the CYD
+### Firmware 0.8.1 on the CYD
 
-This is optional and can wait. It adds the faces Numerals, Canopy and Departures, taps on the top and bottom of a page, a 12-hour clock, and an explanation when the connection is lost. If the board still has 0.6.0, it also gets Runway on Drawer Meters and the right colours: 0.6.0 paints every palette sent by the server slightly wrong. Until then a CYD shows those three faces as Classic, in their palette.
+This is optional and can wait. Only a clean portal build is eligible for the web updater. Verify the digest and follow the [hardware release checks](../firmware/README.md#hardware-release-checks) before rollout. Compared with 0.7 it adds the faces Numerals, Canopy and Departures, taps on the top and bottom of a page, a 12-hour clock, and an explanation when the connection is lost. If the board still has 0.6.0, it also gets Runway on Drawer Meters and the right colours: 0.6.0 paints every palette sent by the server slightly wrong. Until then a CYD shows those three faces as Classic, in their palette.
 
 1. On a computer with PlatformIO, run `npm run firmware:bundle`. It writes `public/firmware/usage-monitor-app.bin`.
 2. In Settings, Device, choose that file, and enter the OTA password you gave the board when you set it up.
-3. The board installs it after its next request. If the new version cannot reach the server within 10 minutes, the board returns to the old one.
+3. The board installs it after its next request. If the new version cannot confirm a working frame within 10 minutes, the board returns to the old one.
 
 ## Roll back
 
-The old version starts at once, because it was only set aside:
+For a completed upgrade, set `BACKUP` to the printed absolute recovery directory and `STORE` to your actual data directory. This restores the settings snapshot and retains the newer settings for inspection. Credentials and history stay in place. If the automatic recovery already succeeded, no manual rollback is needed.
 
 ```bash
-BACKUP=~/usage-monitor-before-upgrade
-systemctl --user stop usage-monitor
-rm -rf .next node_modules
-cp -a "$BACKUP/.next" "$BACKUP/node_modules" .
-git switch --detach before-upgrade
-cp data/store.json "$BACKUP/store-from-new-version.json"
-cp "$BACKUP/data/store.json" data/store.json
-systemctl --user start usage-monitor
+(
+  set -eu
+  umask 077
+  : "${BACKUP:?Set the recovery directory}" "${STORE:?Set the data directory}"
+  test -z "$(git status --porcelain)"
+  test "$(git rev-parse HEAD)" = "$(cat "$BACKUP/target")"
+  previous=$(git rev-parse --verify "$(cat "$BACKUP/previous")^{commit}")
+  test -d "$BACKUP/.next" && test -d "$BACKUP/node_modules" || exit 1
+  test -s "$BACKUP/store.json"
+  test -s "$STORE/store.json"
+  newer=$(mktemp -d "$BACKUP/newer-XXXXXX")
+  systemctl --user stop usage-monitor
+  cp "$STORE/store.json" "$newer/store.json"
+  mv .next node_modules "$newer/"
+  git switch --detach "$previous"
+  mv "$BACKUP/.next" "$BACKUP/node_modules" .
+  cp "$BACKUP/store.json" "$STORE/store.json"
+  systemctl --user start usage-monitor
+)
 ```
 
-This puts your old settings and look back. Settings you changed since the upgrade are gone, and the readings are replaced within minutes. Your keys, your password and the history stay.
-
-To go forward again, run `git switch -`. Then follow the upgrade from `BACKUP=` on, with another folder name.
+Check the service status and open the dashboard. If interrupted, inspect both directories before retrying. Retain both until you have confirmed a working build.
 
 ### What the old version does with new settings
 
-You can leave out the two `cp` lines for `store.json`. The old version starts and reads the new file, with these effects:
+If you skip restoring the settings snapshot, review these compatibility risks. The old version starts and reads the new file, with these effects:
 
 | You had chosen | The old version shows |
 | --- | --- |
@@ -137,11 +116,13 @@ A CYD that already has firmware 0.8.0 works with the old server.
 **Docker.** The volume is kept. Make [a copy of it](backup.md#everything) first, then:
 
 ```bash
-docker tag treecity-usage-monitor treecity-usage-monitor:before-upgrade
-git pull --ff-only
-docker compose up -d --build
+previous=$(docker image inspect treecity-usage-monitor --format '{{.Id}}') || exit 1
+rollback="treecity-usage-monitor:rollback-${previous#sha256:}"
+docker tag "$previous" "$rollback" || exit 1
+printf 'Retain this rollback tag: %s\n' "$rollback"
+git fetch origin && git merge --ff-only origin/main && docker compose up -d --build
 ```
 
-To go back: `docker compose down`, `docker tag treecity-usage-monitor:before-upgrade treecity-usage-monitor`, `docker compose up -d --no-build`.
+To go back in the same shell, run `docker tag "$rollback" treecity-usage-monitor && docker compose up -d --no-build`.
 
 **A server on a phone.** Build a new bundle and unpack it over the old one, as in [phone.md](phone.md#run-the-server-on-an-old-android-phone). The data is outside that folder and stays.

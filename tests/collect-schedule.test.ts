@@ -285,7 +285,11 @@ describe("collector schedule and health", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body).toMatchObject({ state: "down", ok: false, problems: 1, checkedAt: T0 });
-      expect(body.providers.map((p: CollectorProviderStatus) => p.id)).toEqual(["opencode"]);
+      expect(body.providers).toEqual([]);
+      expect((await get("?ready=1")).status).toBe(503);
+      vi.stubEnv("QUOTA_TOKEN", "admin");
+      const details = await (await get("", { "X-Quota-Token": "admin" })).json();
+      expect(details.providers.map((p: CollectorProviderStatus) => p.id)).toEqual(["opencode"]);
       expect((await get("?strict=1")).status).toBe(503);
       vi.stubEnv("DEVICE_TOKEN", "screen-token");
       expect((await get()).status).toBe(401);

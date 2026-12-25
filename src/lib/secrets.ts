@@ -276,7 +276,7 @@ export function writeSecrets(patch: Record<string, string>): Promise<SecretRecor
 }
 
 /** Resolves a credential: process.env first, then secrets.json. */
-export async function credential(name: string): Promise<string | undefined> {
+export async function credential(name: string, snapshot?: SecretRecord): Promise<string | undefined> {
   const fromEnv = process.env[name]?.trim();
   if (fromEnv) {
     // Env flags skip writeSecrets normalization — apply the same truthy → "1" here.
@@ -286,7 +286,7 @@ export async function credential(name: string): Promise<string | undefined> {
     }
     return fromEnv;
   }
-  const stored = (await readSecrets())[name]?.trim();
+  const stored = (snapshot ?? await readSecrets())[name]?.trim();
   return stored ? stored : undefined;
 }
 

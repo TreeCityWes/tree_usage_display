@@ -2,6 +2,14 @@
 
 Newest first. [docs/upgrading.md](docs/upgrading.md) explains how to upgrade, and how to go back.
 
+## Unreleased · server 0.2.0 and firmware 0.8.1
+
+- Failed writes leave the previous settings active. Restore preserves provider identity and prepaid dollars. Unknown reset times no longer create countdowns.
+- Detailed readings require authentication. Compact device reads retain the existing default. OBS clears rejected readings and phone paging survives frequent refreshes.
+- Stale readings no longer create fresh usage events. Retries stay bound to their original destination. Optional `MONITOR_ORIGIN` enables unattended collection.
+- The web updater accepts portal-only builds and binds approval to the reviewed file. New firmware confirms boot after rendering a valid response.
+- Added passive and readiness checks, isolated smoke tests and a staged systemd upgrade with recovery. Review [access](docs/security.md) and [upgrade instructions](docs/upgrading.md) before switching.
+
 ## 2026-12-24: a new interface, and firmware 0.8.0
 
 A store from before this version shows the same feeds, order, face and palette on every display. Everything new is off or hidden until you choose it.

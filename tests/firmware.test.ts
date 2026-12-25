@@ -14,7 +14,7 @@ type ImageOptions = { marker?: string; chipId?: number; hashAppended?: boolean }
 
 /** A minimal but structurally valid ESP-IDF app image: one segment, checksum, appended SHA-256. */
 function buildImage({ marker, chipId = 0, hashAppended = true }: ImageOptions = {}): Buffer {
-  const text = marker ?? `USAGE-MONITOR-FW|${FIRMWARE_BOARD}|1.2.3|Nov 19 2026 10:00:00`;
+  const text = marker ?? `USAGE-MONITOR-FW|${FIRMWARE_BOARD}|1.2.3|Nov 19 2026 10:00:00|portal-v1`;
   const descriptor = Buffer.alloc(4);
   descriptor.writeUInt32LE(0xabcd5432);
   let data = Buffer.concat([descriptor, Buffer.alloc(28), Buffer.from(text + "\0", "latin1"), Buffer.alloc(64, 0x5a)]);
@@ -52,6 +52,11 @@ describe("validateFirmwareImage", () => {
     expect(result.info.sha256).toBe(createHash("sha256").update(image).digest("hex"));
     expect(result.info.digest).toBe(image.subarray(image.length - 32).toString("hex"));
     expect(result.checks.every((check) => check.ok)).toBe(true);
+  });
+
+  it.each(["private", ""])("refuses private and unclassified builds (%s)", (kind) => {
+    const marker = `USAGE-MONITOR-FW|${FIRMWARE_BOARD}|1.0|today|${kind}`;
+    expect(validateFirmwareImage(buildImage({ marker })).ok).toBe(false);
   });
 
   it("tolerates flash padding after the image", () => {
@@ -200,7 +205,7 @@ describe("firmware routes", () => {
     return new Request("http://localhost/api/firmware/arm", {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ otaPassword }),
+      body: JSON.stringify({ otaPassword, sha256: createHash("sha256").update(buildImage()).digest("hex") }),
     });
   }
 
@@ -267,6 +272,19 @@ describe("firmware routes", () => {
     // Cancel: the offer is gone on the next poll.
     expect((await main.DELETE(new Request("http://localhost/api/firmware", { method: "DELETE", headers: AUTH }))).status).toBe(200);
     expect(((await (await device.GET(devicePoll())).json()) as { fw?: unknown }).fw).toBeUndefined();
+  });
+
+  it("serializes replacement uploads and refuses stale approval", async () => {
+    const { main, arm: armRoute } = await routes();
+    const other = buildImage({ marker: `USAGE-MONITOR-FW|${FIRMWARE_BOARD}|2.0|today|portal-v1` });
+    await main.POST(upload(buildImage()));
+    await main.POST(upload(other));
+    expect((await armRoute.POST(arm(PASSWORD))).status).toBe(409);
+    const { stageFirmware, clearFirmware, readStaged } = await import("@/lib/firmware");
+    const checked = validateFirmwareImage(other);
+    if (!checked.ok) throw Error(checked.error);
+    await Promise.all([stageFirmware(other, checked.info), clearFirmware()]);
+    expect(await readStaged()).toBeNull();
   });
 
   it("never serves or arms a staged file that changed on disk", async () => {

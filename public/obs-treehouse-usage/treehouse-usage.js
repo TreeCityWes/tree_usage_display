@@ -14,6 +14,12 @@
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const response = await fetch(endpoint, {cache:'no-store', signal:controller.signal, credentials:'omit'});
+      if (response.status === 401 || response.status === 403) {
+        rail.querySelectorAll('.feed,.placeholder').forEach(el => el.remove());
+        status.textContent = 'SIGN IN REQUIRED';
+        document.documentElement.dataset.usageState = 'locked';
+        return;
+      }
       if (!response.ok) throw new Error('Usage unavailable');
       const data = await response.json();
       if (!Array.isArray(data.f)) throw new Error('Invalid usage payload');

@@ -102,7 +102,7 @@ export async function collectKimiApi(): Promise<AdapterResult> {
     windows: {
       // Negative used = balance above the budget line; the true dollars survive
       // to the display instead of capping at the configured budget.
-      week: { used: cap - available, code: "BAL" },
+      week: { used: cap - available, balance: available, code: "BAL" },
     },
     status: { state: "ok", detail: `$${available.toFixed(2)} remaining (Open Platform)` },
   };

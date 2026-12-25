@@ -748,9 +748,9 @@ describe("5H windows keep their burn history", () => {
     expect(later.state.cursor.samples?.week?.map((s) => s.used)).toEqual([40, 41]);
     const plain = applyCollectorWindows(store, "antigravity", { week: { used: 5, resetAt } }, now);
     expect(plain.state.antigravity.windows.week.startedAt).toBe(resetAt - 7 * 24 * 60 * 60 * 1000);
-    // Without a provider reset the fallback is the window's own length, not the slot's.
+    // Window length does not tell us how much of this cycle remains.
     const noReset = applyCollectorWindows(store, "antigravity", { hour: { used: 5, code: "5H" } }, now);
     const feed = toDevicePayload({ ...noReset, feeds: noReset.feeds.map((f) => ({ ...f, enabled: f.id === "antigravity" })) }, now, new Set(["antigravity"])).f[0];
-    expect(feed.w.find((w) => w.k === "5H")?.r).toBe(300);
+    expect(feed.w.find((w) => w.k === "5H")?.r).toBeUndefined();
   });
 });

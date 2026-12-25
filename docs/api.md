@@ -2,7 +2,7 @@
 
 Everything the displays and the website use is plain HTTP with JSON. In the examples, set `SERVER` to your server's address, such as `http://192.168.1.80:43127`.
 
-- **Reading** needs nothing on a default server. With a `DEVICE_TOKEN` set, send it as `X-Quota-Token`.
+- **Reading** the compact display and aggregate health is open unless `DEVICE_TOKEN` is set. Snapshots, history and detailed provider status always require a session or a device or admin token in `X-Quota-Token`.
 - **Changing** needs `QUOTA_TOKEN` as `X-Quota-Token`, or a signed-in browser.
 - Changes are sent as JSON with `Content-Type: application/json`, at most 256 KB. Send a body even when none is needed (`-d '{}'`): a change without a length is refused.
 - Errors answer with a fitting status and `{"error": "what is wrong"}`.
@@ -29,12 +29,12 @@ What the CYD, the phone and the overlay draw. Its keys are short to keep it smal
 | `f[].em` | Minutes until that run-out. Only together with `eta` |
 | `f[].ol` | How the forecast looks: `warn` when a limit runs out early or only just lasts, `crit` when it runs out soon. Left out when all is well |
 | `f[].rw` | Drawer Meters only, on the feed that hits a limit first: the limit `k` and the minutes left `m`, `0` when it is full |
-| `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv` (the worse of its marks and its forecast, so a window can be `crit` at 60%), and minutes to the reset `r`. `o` (`OUT ~SUN 2AM`) is there when this limit runs out too, after the one in the feed's `eta` |
+| `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv` (the worse of its marks and its forecast, so a window can be `crit` at 60%), and minutes to the reset `r` when known and active. `o` (`OUT ~SUN 2AM`) is there when this limit runs out too, after the one in the feed's `eta` |
 | `dim`, `demo`, `o`, `th`, `fc` | Quiet hours, demo mode, landscape, palette and face. Left out when they are at their defaults |
 
 ### `GET /api/snapshot`
 
-The same feeds in full, for the dashboard: every limit with its reset time as milliseconds since 1970, `spark` (the last 24 hours, one value for each half hour), and `checkedAt`, the last good reading. `device` holds the payload above.
+The dashboard receives full readings. Ignore `resetAt` when `noReset` or `idle` is true. Otherwise the reset is milliseconds since 1970. Each feed includes `spark` (the last 24 hours, one value for each half hour), and `checkedAt`, the last good reading. `device` holds the payload above.
 
 ### `GET /api/history`
 
@@ -82,11 +82,13 @@ The codes are `ok`, `off`, `not-configured`, `login-expired`, `key-rejected`, `n
 
 With `?strict=1` it answers status 503 while the state is `degraded` or `down`. Use that if your monitor only looks at the status.
 
-Asking also starts a collection when one is due. A monitor therefore keeps readings and [alerts](alerts.md) going when no display is on.
+Use `?passive=1` on health, device or snapshot for a probe without triggering collection. Health with `?ready=1` returns 503 unless the state is healthy, the last collection is less than two stale intervals old and the last store write has not failed. Anonymous health responses omit provider details.
+
+By default, asking also starts a collection when one is due. A monitor therefore keeps readings and [alerts](alerts.md) going when no display is on.
 
 ### `GET /api/collect`
 
-The result of the last collection for every provider.
+The last result for each provider. Requires a session or a device or admin token.
 
 ## Sending numbers
 
@@ -181,7 +183,7 @@ Saves keys by name, such as `{"OPENROUTER_API_KEY": "…"}`. An empty value dele
 
 ## Firmware
 
-For the CYD's updates over Wi-Fi: `POST /api/firmware` uploads an app image as `application/octet-stream`. `POST /api/firmware/arm` with `{"otaPassword": "…"}` offers it to the boards. `GET /api/firmware` shows its state and the boards seen, and `DELETE` withdraws it. Boards download it from `/api/firmware/image`. See [the firmware guide](../firmware/README.md#web-firmware-updates-from-config).
+For the CYD's updates over Wi-Fi: `POST /api/firmware` uploads an app image as `application/octet-stream`. `POST /api/firmware/arm` with `{"otaPassword": "…", "sha256": "…"}` offers the reviewed file to the boards. Use the SHA-256 shown by the upload response. A different or missing digest returns 409. `GET /api/firmware` shows its state and the boards seen, and `DELETE` withdraws it. Boards download it from `/api/firmware/image`. See [the firmware guide](../firmware/README.md#web-firmware-updates-from-config).
 
 ## Signing in
 

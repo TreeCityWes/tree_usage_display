@@ -8,6 +8,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,14 +20,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install firmware build tools
-        run: python -m pip install platformio "esptool>=5,<6"
+        run: python -m pip install platformio==6.2.0 esptool==5.7.0
       - name: Build firmware (cyd)
         run: node scripts/firmware-bundle.mjs
       - name: Collect artifact
         run: |
           mkdir -p out
-          cp public/firmware/firmware.factory.bin out/
-          sha256sum out/firmware.factory.bin > out/firmware.factory.bin.sha256
+          node -e "if (require('./public/firmware/version.json').secretsHeader !== false) process.exit(1)"
+          cp public/firmware/{firmware.factory.bin,usage-monitor-app.bin} out/
+          cd out
+          for image in *.bin; do sha256sum "$image" > "$image.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-factory
@@ -33,4 +38,4 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/firmware.factory.bin out/firmware.factory.bin.sha256
+        run: gh release upload "${{ github.event.release.tag_name }}" out/*.bin out/*.sha256

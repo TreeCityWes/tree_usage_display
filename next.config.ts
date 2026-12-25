@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  env: { MONITOR_BUILD: process.env.MONITOR_BUILD || process.env.npm_package_version || "local" },
   // `npm run dev` binds 0.0.0.0, so the dev server is reachable from the LAN —
   // but Next only trusts dev-asset requests from origins listed here. Browsing
   // the dev server from another machine? Add your LAN host, e.g.

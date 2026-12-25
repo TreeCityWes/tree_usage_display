@@ -59,7 +59,13 @@ async function read(signal: AbortSignal): Promise<DevicePayload | "locked"> {
   let nested = false;
   if (res.status === 401) {
     // A browser that is signed in (the studio's) may read the same payload here.
-    res = await get("/api/snapshot");
+    // A failed fallback cannot undo an explicit device authorization denial.
+    try {
+      res = await get("/api/snapshot");
+    } catch {
+      return "locked";
+    }
+    if (!res.ok) return "locked";
     nested = true;
   }
   if (res.status === 401 || res.status === 403) return "locked";
@@ -94,6 +100,7 @@ export function useOverlayFeed(): OverlayFeed {
     const page = new AbortController();
     let timer = 0;
     let failures = 0;
+    let denied = false;
     const poll = async () => {
       const attempt = new AbortController();
       const stop = () => attempt.abort();
@@ -106,9 +113,11 @@ export function useOverlayFeed(): OverlayFeed {
         if (result === "locked") {
           failures += 1;
           delay = retryDelay(failures);
-          // Numbers already on screen stay, marked old: a restart also ends sign-ins for a moment.
-          setFeed((prev) => ({ payload: prev.payload, live: failures < FAILURES_SHOWN, locked: true }));
+          denied = true;
+          try { localStorage.removeItem(CACHE_KEY); } catch { /* storage unavailable */ }
+          setFeed({ payload: null, live: false, locked: true });
         } else {
+          denied = false;
           failures = 0;
           delay = Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, Number(result.i) || 8000));
           remember(result);
@@ -118,7 +127,7 @@ export function useOverlayFeed(): OverlayFeed {
         if (page.signal.aborted) return;
         failures += 1;
         delay = retryDelay(failures);
-        if (failures >= FAILURES_SHOWN) setFeed((prev) => ({ payload: prev.payload ?? cached(), live: false, locked: false }));
+        if (!denied && failures >= FAILURES_SHOWN) setFeed({ payload: cached(), live: false, locked: false });
       } finally {
         window.clearTimeout(deadline);
         page.signal.removeEventListener("abort", stop);

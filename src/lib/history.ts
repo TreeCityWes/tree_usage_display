@@ -209,7 +209,7 @@ async function compact(state: Cache, now: number): Promise<void> {
  * every reading without ever resetting.
  */
 export function resetBetween(prev: HistoryPoint, window: WindowSnapshot, now: number): number | undefined {
-  if (prev.r === undefined) return undefined;
+  if (prev.r === undefined || window.noReset) return undefined;
   const pct = window.idle ? 0 : window.pct;
   const jump = Math.max(5 * MINUTE, windowMs(window.key, window.code) * 0.1);
   if (!window.idle && window.resetAt - prev.r <= jump) return undefined;
@@ -239,13 +239,15 @@ export function nextPoint(
     w: window.key,
     c: window.code,
     p: Math.round(window.pct * 10) / 10,
-    ...(window.idle ? { i: 1 as const } : { r: Math.round(window.resetAt) }),
+    ...(window.idle ? { i: 1 as const } : window.noReset ? {} : { r: Math.round(window.resetAt) }),
     ...(level !== "ok" ? { l: level } : {}),
     ...(reset !== undefined ? { x: Math.round(reset) } : {}),
   };
 }
 
 let warned = false;
+export const historyHealth = () => ({ historyFailed: warned, lastPoint: lastPointAt });
+let lastPointAt: number | null = null;
 
 /**
  * Records the metered windows of the feeds `include` picks. Called after a
@@ -283,6 +285,7 @@ export async function recordHistory(
           else state.series.set(key, [point]);
         }
         state.count += points.length;
+        lastPointAt = now;
       }
       if (now - state.compactedAt >= COMPACT_EVERY_MS || state.count > HISTORY_MAX_POINTS * 1.1) {
         await compact(state, now);

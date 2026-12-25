@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { TOKEN_HEADER, mutationGuard } from "@/lib/auth";
+import { TOKEN_HEADER } from "@/lib/auth";
+import { adminGuard } from "@/lib/admin-auth";
 
 const URL_BASE = "http://localhost/api/ingest";
 const ENV_KEY = "QUOTA_TOKEN";
 
-describe("mutationGuard", () => {
+describe("adminGuard", () => {
   const original = process.env[ENV_KEY];
 
   beforeEach(() => {
@@ -19,28 +20,28 @@ describe("mutationGuard", () => {
     }
   });
 
-  it("returns null for any request when env is unset", () => {
+  it("requires an admin when the token is unset", async () => {
     const request = new Request(URL_BASE, { headers: {} });
     request.headers.set(TOKEN_HEADER, "anything");
-    expect(mutationGuard(request)).toBeNull();
+    expect(await adminGuard(request)).not.toBeNull();
   });
 
-  it("returns null when header token matches", () => {
+  it("returns null when header token matches", async () => {
     process.env[ENV_KEY] = "secret-token";
     const request = new Request(URL_BASE, { headers: {} });
     request.headers.set(TOKEN_HEADER, "secret-token");
-    expect(mutationGuard(request)).toBeNull();
+    expect(await adminGuard(request)).toBeNull();
   });
 
   it("returns 401 JSON when header token mismatches", async () => {
     process.env[ENV_KEY] = "secret-token";
     const request = new Request(URL_BASE, { headers: {} });
     request.headers.set(TOKEN_HEADER, "wrong-token");
-    const response = mutationGuard(request);
+    const response = await adminGuard(request);
     expect(response).not.toBeNull();
     expect(response!.status).toBe(401);
     await expect(response!.json()).resolves.toEqual({
-      error: "Missing or invalid token.",
+      error: "Authentication required.",
     });
   });
 
@@ -49,7 +50,7 @@ describe("mutationGuard", () => {
     const request = new Request(`${URL_BASE}?token=secret-token`, {
       headers: {},
     });
-    const response = mutationGuard(request);
+    const response = await adminGuard(request);
     expect(response).not.toBeNull();
     expect(response!.status).toBe(401);
   });
@@ -57,11 +58,11 @@ describe("mutationGuard", () => {
   it("returns 401 when no token provided at all", async () => {
     process.env[ENV_KEY] = "secret-token";
     const request = new Request(URL_BASE, { headers: {} });
-    const response = mutationGuard(request);
+    const response = await adminGuard(request);
     expect(response).not.toBeNull();
     expect(response!.status).toBe(401);
     await expect(response!.json()).resolves.toEqual({
-      error: "Missing or invalid token.",
+      error: "Authentication required.",
     });
   });
 });

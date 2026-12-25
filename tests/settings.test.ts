@@ -25,7 +25,7 @@ function metered(): Store {
     week: { used: 71, resetAt: T0 + 36e6, code: "W" },
   }, T0);
   s = applyCollectorWindows(s, "claude-fable", { week: { used: 20, resetAt: T0 + 36e6, code: "W" } }, T0);
-  return applyCollectorWindows(s, "openai", { day: { used: 3.5 } }, T0);
+  return applyCollectorWindows(s, "openai", { day: { used: 3.5, resetAt: T0 + 86_400_000 } }, T0);
 }
 const CONFIGURED = new Set(["cursor", "claude", "claude-fable", "openai"] as const);
 /** Without the forecast: `eta` is worded in the server's own time zone, and `em` and `ol` came with it later. */

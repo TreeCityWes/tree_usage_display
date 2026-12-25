@@ -23,6 +23,30 @@ describe("store", () => {
     return import("../src/lib/store");
   }
 
+  it("discards a failed rename before retrying an additive write", async () => {
+    const fs = await import("node:fs/promises");
+    const rename = vi.fn(fs.rename);
+    vi.doMock("node:fs/promises", () => ({ ...fs, rename }));
+    try {
+      const { readStore, writeStore, storageHealth } = await importStore();
+      const before = await readStore();
+      const add = (store: Store) => {
+        store.title = (store.title ?? "") + "x";
+        return store;
+      };
+      rename.mockRejectedValueOnce(new Error("rename refused"));
+      await expect(writeStore(add)).rejects.toThrow("rename refused");
+      expect(storageHealth().saveFailed).toBe(true);
+      expect((await readStore()).title).toBe(before.title);
+      await writeStore(add);
+      expect(storageHealth().saveFailed).toBe(false);
+      const disk = JSON.parse(await readFile(path.join(storeDir, "store.json"), "utf8"));
+      expect(disk.title).toBe((before.title ?? "") + "x");
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
+  });
+
   it("applies all mutations from concurrent writeStore calls", async () => {
     const { readStore, writeStore } = await importStore();
     const tasks = Array.from({ length: 50 }, () =>
@@ -36,6 +60,22 @@ describe("store", () => {
     expect(new Set(results.map((store) => store.pollIntervalMs))).toHaveLength(50);
     const final = await readStore();
     expect(final.pollIntervalMs).toBe(8000 + 50);
+  });
+
+  it("does not publish or replay rejected writes and retries initialization", async () => {
+    const tmp = path.join(storeDir, "store.json.tmp");
+    const { readStore, writeStore } = await importStore();
+    await mkdir(tmp);
+    await expect(readStore()).rejects.toThrow();
+    await expect(readStore()).rejects.toThrow();
+    await rm(tmp, { recursive: true });
+    const original = await readStore();
+    await mkdir(tmp);
+    await expect(writeStore((s) => ({ ...s, title: "rejected" }))).rejects.toThrow();
+    expect((await readStore()).title).toBe(original.title);
+    await rm(tmp, { recursive: true });
+    await writeStore((s) => ({ ...s, demo: true }));
+    expect(JSON.parse(await readFile(path.join(storeDir, "store.json"), "utf8")).title).toBe(original.title);
   });
 
   it("persists mutations to the JSON file on disk", async () => {
