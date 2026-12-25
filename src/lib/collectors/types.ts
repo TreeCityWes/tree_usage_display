@@ -16,6 +16,7 @@ export type AdapterStatus = {
   fix?: FixStep[];
 };
 
+/** `readAt`: when the reading was taken, for a source another computer may also report. Absent means just now. */
 export type AdapterResult =
-  | { status: AdapterStatus; windows?: CollectorWindows; feedId: string }
+  | { status: AdapterStatus; windows?: CollectorWindows; feedId: string; readAt?: number }
   | { status: AdapterStatus; windows?: undefined; feedId?: string };

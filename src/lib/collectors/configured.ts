@@ -1,4 +1,5 @@
 import { agyAvailable } from "@/lib/collectors/antigravity";
+import { reportedSources } from "@/lib/reporters";
 import { credential } from "@/lib/secrets";
 import type { FeedSource } from "@/lib/types";
 
@@ -66,5 +67,7 @@ export async function configuredSources(): Promise<Set<FeedSource>> {
     out.add("antigravity");
     out.add("antigravity-3p");
   }
+  // Another computer has sent readings for these, so nothing is needed here.
+  for (const source of await reportedSources()) out.add(source);
   return out;
 }

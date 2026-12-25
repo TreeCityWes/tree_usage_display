@@ -348,6 +348,8 @@ export function buildSnapshots(
     ),
     ...(feed.source && store.collectors?.okAt?.[feed.source] !== undefined
       ? { checkedAt: store.collectors.okAt[feed.source] } : {}),
+    ...(feed.source && store.collectors?.via?.[feed.source]
+      ? { from: store.collectors.via[feed.source]?.name } : {}),
   }));
 
   return { feeds };

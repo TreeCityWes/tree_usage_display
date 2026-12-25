@@ -22,6 +22,7 @@ import type { AdapterResult, AdapterStatus } from "@/lib/collectors/types";
 import { collectZai } from "@/lib/collectors/zai";
 import { recordHistory } from "@/lib/history";
 import { applyCollectorWindows, isEnabledFeed } from "@/lib/quotas";
+import { type Reading, reportedStatus, withReporters } from "@/lib/reporters";
 import { readStore, writeStore } from "@/lib/store";
 import type { CollectorProviderStatus, CollectorRunLog, CollectorStatus, FeedSource, Store } from "@/lib/types";
 
@@ -217,22 +218,27 @@ async function flush(items: Finished[]): Promise<void> {
 /** Writes readings to the store, publishes the statuses, then records history and sends alerts. */
 async function land(items: Finished[]): Promise<void> {
   const { values, envKey } = await credentialsInUse();
-  const results = items.map((item) => ({
-    ...item,
-    status: publicStatus(item.entry, item.status, values, envKey(item.entry.id)),
-  }));
+  const own = items.map((item) => publicStatus(item.entry, item.status, values, envKey(item.entry.id)));
+  const reported = await withReporters(own);
+  const results = items.map((item, i) => ({ ...item, status: reported[i] }));
   const patches = results.flatMap(({ result }) =>
-    result?.windows && result.feedId ? [{ feedId: result.feedId, windows: result.windows }] : [],
+    result?.windows && result.feedId ? [{ feedId: result.feedId, windows: result.windows, at: result.readAt }] : [],
   );
-  const okNow = results.flatMap(({ status }) => (status.state === "ok" ? [status.id] : []));
+  // What this host read itself: a reporter's readings were dated when they arrived.
+  const okNow = own.flatMap((status) => (status.state === "ok" ? [status.id] : []));
   const now = Date.now();
 
   const written = await writeStore((store) => {
-    const patched = patches.reduce(
-      (next, patch) => applyCollectorWindows(next, patch.feedId, patch.windows, now),
-      store,
+    const log = store.collectors;
+    // A reporter may have sent a newer reading while this host was collecting; the newest one stays.
+    const beaten = new Set<string>(
+      patches.flatMap(({ feedId, at }) => (at !== undefined && at < (log?.okAt[feedId as FeedSource] ?? 0) ? [feedId] : [])),
     );
-    const log = patched.collectors;
+    const patched = patches
+      .filter((patch) => !beaten.has(patch.feedId))
+      .reduce((next, patch) => applyCollectorWindows(next, patch.feedId, patch.windows, now), store);
+    const readHere = okNow.filter((id) => !beaten.has(id));
+    const via = Object.entries(log?.via ?? {}).filter(([id]) => !readHere.includes(id as FeedSource));
     const health = results.reduce(
       (next, { status }) => nextHealthLog(next, log, status.id, status.code, now),
       log?.health ?? {},
@@ -242,8 +248,9 @@ async function land(items: Finished[]): Promise<void> {
       collectors: {
         firstRunAt: log?.firstRunAt ?? now,
         lastRunAt: now,
-        okAt: { ...log?.okAt, ...Object.fromEntries(okNow.map((id) => [id, now])) },
+        okAt: { ...log?.okAt, ...Object.fromEntries(readHere.map((id) => [id, now])) },
         health,
+        ...(via.length ? { via: Object.fromEntries(via) } : {}),
       },
     };
   });
@@ -283,6 +290,74 @@ async function land(items: Finished[]): Promise<void> {
   } catch {
     // Intentionally ignored.
   }
+}
+
+/**
+ * Stores readings another computer sent, the same way a collection stores its
+ * own: windows, staleness, history and alerts. The newest reading of a source
+ * wins, whichever side took it. Returns why any were not used: "off" (the feed
+ * is switched off or removed) or "older" (a newer reading is already shown).
+ */
+export async function storeReported(
+  reporter: { id: string; name: string },
+  readings: Reading[],
+  now = Date.now(),
+): Promise<{ source: FeedSource; reason: "off" | "older" }[]> {
+  let ignored: { source: FeedSource; reason: "off" | "older" }[] = [];
+  let used: Reading[] = [];
+  const written = await writeStore((store) => {
+    ignored = [];
+    used = [];
+    for (const reading of readings) {
+      const feed = store.feeds.find((f) => f.source === reading.source);
+      if (!feed || !isEnabledFeed(feed)) ignored.push({ source: reading.source, reason: "off" });
+      else if (reading.at < (store.collectors?.okAt[reading.source] ?? 0)) ignored.push({ source: reading.source, reason: "older" });
+      else used.push(reading);
+    }
+    if (used.length === 0) return store;
+    const patched = used.reduce((next, r) => applyCollectorWindows(next, r.source, r.windows, r.at), store);
+    const log = store.collectors;
+    return {
+      ...patched,
+      collectors: {
+        firstRunAt: log?.firstRunAt ?? now,
+        lastRunAt: log?.lastRunAt ?? now,
+        okAt: { ...log?.okAt, ...Object.fromEntries(used.map((r) => [r.source, r.at])) },
+        health: used.reduce((next, r) => nextHealthLog(next, log, r.source, "ok", now), log?.health ?? {}),
+        via: { ...log?.via, ...Object.fromEntries(used.map((r) => [r.source, { id: reporter.id, name: reporter.name }])) },
+      },
+    };
+  });
+  if (used.length === 0 || written.demo) return ignored;
+
+  const sources = new Set(used.map((r) => r.source));
+  await recordHistory(written, now, (feed) => feed.source !== undefined && sources.has(feed.source));
+  try {
+    await notifyAlerts(now);
+  } catch {
+    // Best effort, as after a collection.
+  }
+  // The change shows now rather than after the next collection.
+  for (const { source, at } of used) {
+    const slot = slots.get(source);
+    if (!slot) continue;
+    slot.status = { ...reportedStatus(slot.status, reporter.name), checkedAt: now, lastOkAt: at };
+    // Back to regular checks, which also notice when the reports stop.
+    slot.failures = 0;
+    slot.nextAt = Math.min(slot.nextAt, now + COLLECT_STALE_MS);
+  }
+  return ignored;
+}
+
+/** Forgets that a revoked reporter supplied the latest readings. The readings themselves age out as usual. */
+export async function forgetReporter(id: string): Promise<void> {
+  const from = (store: Store) => Object.entries(store.collectors?.via ?? {});
+  if (!from(await readStore()).some(([, v]) => v.id === id)) return;
+  await writeStore((store) => {
+    if (!store.collectors) return store;
+    const kept = from(store).filter(([, v]) => v.id !== id);
+    return { ...store, collectors: { ...store.collectors, via: kept.length ? Object.fromEntries(kept) : undefined } };
+  });
 }
 
 export const DEMO_PAUSED_DETAIL = "Demo mode is on: collectors are paused.";

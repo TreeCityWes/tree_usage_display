@@ -10,11 +10,13 @@ import {
   type AgyRun,
   agyCwd,
   agyEnv,
+  agyLocalStatus,
   collectAntigravity,
   collectAntigravityPartner,
   isTrustedEnvelope,
   parseAgyUsage,
   resolveAgy,
+  resumeAgy,
   runAgyWith,
   setAgyForTests,
   spentQuota,
@@ -357,6 +359,24 @@ describe("runAgyWith", () => {
     expect(run).toEqual({ stdout: '{"ok":1}', code: 0, signal: null, timedOut: false, overflow: false });
   });
 
+  it("asks stderr only whether agy wants a login, and keeps none of it", async () => {
+    const say = async (text: string) => {
+      const child = fakeChild();
+      const spawnFn = vi.fn(() => {
+        queueMicrotask(() => {
+          child.emit("spawn");
+          child.stdout.end();
+          child.stderr.end(text);
+          setTimeout(() => child.emit("close", 1, null), 5);
+        });
+        return child;
+      });
+      return runAgyWith(spawnFn as never)("/abs/agy");
+    };
+    expect(await say("someone@example.com is not signed in")).toEqual({ stdout: "", code: 1, signal: null, timedOut: false, overflow: false, signIn: true });
+    expect(await say("signed in as someone@example.com, then crashed")).not.toHaveProperty("signIn");
+  });
+
   it("reports a spawn failure before launch as not started", async () => {
     const child = fakeChild();
     const spawnFn = vi.fn(() => {
@@ -633,6 +653,46 @@ describe("Antigravity collector", () => {
     vi.stubEnv("AGY_BIN", bin);
     vi.stubEnv("ANTIGRAVITY_USAGE", "");
     expect(await onRoster()).toEqual([false, false]);
+  });
+
+  it("tells apart off, not installed, signed out, paused and unsupported, each with a next step", async () => {
+    vi.stubEnv("ANTIGRAVITY_USAGE", "");
+    expect(await agyLocalStatus()).toEqual({ state: "off", paused: false });
+    vi.stubEnv("ANTIGRAVITY_USAGE", "1");
+    expect(await agyLocalStatus()).toMatchObject({ state: "problem", paused: false, title: "agy is not installed", next: expect.stringMatching(/AGY_BIN/) });
+
+    install(async () => good());
+    expect(await agyLocalStatus()).toEqual({ state: "waiting", paused: false });
+    await collectAntigravity();
+    expect(await agyLocalStatus()).toMatchObject({ state: "ok", okAt: expect.any(Number) });
+
+    const after = async (run: AgyRun) => {
+      install(async () => run);
+      await collectAntigravity();
+      return agyLocalStatus();
+    };
+    const signedOut = { state: "problem", paused: true, title: "agy is signed out", next: expect.stringMatching(/sign in/) };
+    expect(await after(ok("Please sign in at https://example.com/"))).toMatchObject(signedOut);
+    // It may say so on stderr, or print its address and then wait for a browser.
+    expect(await after({ ...ok(""), code: 1, signIn: true })).toMatchObject(signedOut);
+    expect(await after({ ...ok("Log in to continue: https://example.com/"), timedOut: true, code: null })).toMatchObject(signedOut);
+    expect(await after({ ...ok(""), code: 1 })).toMatchObject({ paused: true, title: "agy stopped with an error" });
+    expect(await after({ ...ok(""), timedOut: true, code: null })).toMatchObject({ paused: true, title: expect.stringMatching(/did not answer/) });
+    expect(await after(ok(JSON.stringify(envelope([], { num_turns: 1 }))))).toMatchObject({ paused: true, title: expect.stringMatching(/spent a model turn/) });
+    expect(await after(ok(JSON.stringify(envelope([], { command: { name: "usage", data: {} } }))))).toMatchObject({ paused: false, title: expect.stringMatching(/format changed/) });
+  });
+
+  it("starts agy once more after Try again, and pauses again if it still misbehaves", async () => {
+    const run = install(async () => ok(JSON.stringify(envelope([], { num_turns: 1 }))));
+    await collectAntigravity();
+    await collectAntigravity();
+    expect(run).toHaveBeenCalledTimes(1);
+    resumeAgy();
+    expect(await agyLocalStatus()).toEqual({ state: "waiting", paused: false });
+    await Promise.all([collectAntigravity(), collectAntigravityPartner()]);
+    await collectAntigravity();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect((await agyLocalStatus()).paused).toBe(true);
   });
 
   it("errors for a pool the CLI did not report", async () => {

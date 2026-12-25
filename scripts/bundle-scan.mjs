@@ -7,6 +7,8 @@ import path from "node:path";
 export const STANDALONE_KEEP = ["server.js", "package.json", ".next", "node_modules"];
 // The web updater's app image: the one binary that may ship (phone-bundle.mjs leaves it out when secrets.h exists).
 export const APP_IMAGE = "public/firmware/usage-monitor-app.bin";
+// The reporter other computers download; the same file as scripts/reporter.mjs.
+export const REPORTER = "public/reporter.mjs";
 
 const ROOT_KEEP = new Set([...STANDALONE_KEEP, "public", "start.sh", "PHONE.txt"]);
 const BAD_DIR = /^(data|backups|dist|\.git|design-council|flasher)$/i;
@@ -44,7 +46,7 @@ export function findForbidden(dir, rel = "") {
       hits.push(relPath);
       continue;
     }
-    if (inModules || relPath === APP_IMAGE) continue;
+    if (inModules || relPath === APP_IMAGE || relPath === REPORTER) continue;
     const lower = relPath.toLowerCase();
     if (KEY_FILE.test(entry.name)) hits.push(relPath);
     else if (lower.startsWith("public/") && !lower.startsWith("public/icons/")) hits.push(relPath);

@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { APP_IMAGE, findForbidden, STANDALONE_KEEP } from "./bundle-scan.mjs";
+import { APP_IMAGE, findForbidden, REPORTER, STANDALONE_KEEP } from "./bundle-scan.mjs";
 import { repoRoot } from "./pio-util.mjs";
 
 const distDir = path.join(repoRoot, "dist");
@@ -102,8 +102,9 @@ for (const name of runtimesNamed(path.join(appDir, ".next", "server"))) {
 if (added.length) console.log(`Added Next runtimes the trace missed: ${added.join(", ")}`);
 // server.js serves these itself once they sit next to it.
 cpSync(path.join(repoRoot, ".next", "static"), path.join(appDir, ".next", "static"), { recursive: true });
-// public/ by allowlist: the icons, and the app image for the web updater (the factory image is USB-only).
+// public/ by allowlist: the icons, the reporter for other computers, and the app image for the web updater (the factory image is USB-only).
 cpSync(path.join(repoRoot, "public", "icons"), path.join(appDir, "public", "icons"), { recursive: true });
+cpSync(path.join(repoRoot, "scripts", "reporter.mjs"), path.join(appDir, ...REPORTER.split("/")));
 const appImage = path.join(repoRoot, ...APP_IMAGE.split("/"));
 if (existsSync(path.join(repoRoot, "firmware", "include", "secrets.h"))) {
   // A filled-in secrets.h compiles the Wi-Fi and OTA passwords into the image (flasher-site.mjs refuses too).

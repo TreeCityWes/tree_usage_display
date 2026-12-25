@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { APP_IMAGE, findForbidden } from "../scripts/bundle-scan.mjs";
+import { APP_IMAGE, findForbidden, REPORTER } from "../scripts/bundle-scan.mjs";
 
 let root: string;
 
@@ -26,6 +26,7 @@ function legitTree() {
   put("node_modules/some-pkg/prebuilt/addon.bin", "x");
   put("node_modules/some-pkg/test/fixture.pem", "x");
   put("public/icons/icon-192.png", "png");
+  put(REPORTER, "export {}");
   put(APP_IMAGE, Buffer.from("esp32 image nvs.net80211 sta.pswd"));
 }
 

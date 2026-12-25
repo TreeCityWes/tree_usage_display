@@ -103,6 +103,8 @@ export type CollectorRunLog = {
   okAt: Partial<Record<FeedSource, number>>;
   /** The providers that are failing now: the latest cause, and when the unbroken run of failures began. */
   health?: Partial<Record<FeedSource, { code: HealthCode; since: number }>>;
+  /** Sources whose latest reading came from another computer (src/lib/reporters.ts), and which one. */
+  via?: Partial<Record<FeedSource, { id: string; name: string }>>;
 };
 
 /** The nine palette roles as #rrggbb (THEME_ROLES in src/lib/theme.ts is the wire order). */
@@ -241,6 +243,8 @@ export type WindowSnapshot = {
 export type FeedSnapshot = {
   /** Last successful provider collection, milliseconds since epoch. */
   checkedAt?: number;
+  /** Name of the computer that reported the latest reading; absent when this server took it itself. */
+  from?: string;
   id: string;
   label: string;
   short: string;
