@@ -79,7 +79,7 @@ static inline int sceneFeeds(const Scenes& s, const Scene& sc, CydFaceFeed* out)
   for (const std::string& id : sc.ids) {
     const SceneFeed& f = s.feeds.at(id);
     CydFaceFeed& x = out[n++];
-    x = CydFaceFeed{f.name.c_str(), (uint8_t)f.state, (uint8_t)f.nW, (int16_t)f.wa, (int16_t)f.ca, f.pd.c_str(), f.eta.c_str(), -1, {}};
+    x = CydFaceFeed{f.name.c_str(), (uint8_t)f.state, (uint8_t)f.nW, (int16_t)f.wa, (int16_t)f.ca, f.pd.c_str(), f.eta.c_str(), -1, {}, false, "", -1};
     for (int k = 0; k < 3; k++) {
       const bool has = k < f.nW;
       x.w[k] = CydFaceWin{has ? f.k[k].c_str() : "", has ? f.pct[k] : 0, (uint8_t)(has ? f.lv[k] : 0), has ? f.reset[k] : -1,

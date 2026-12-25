@@ -126,6 +126,22 @@ describe("collectors in demo mode", () => {
     expect(status.providers.every((p) => p.state === "ok")).toBe(true);
   });
 
+  it("persists only CLI login failures and clears them on recovery", async () => {
+    await setDemo(false);
+    const { CollectorError } = await import("@/lib/collectors/http");
+    const { maybeCollect } = await import("@/lib/collectors/run");
+    const { readStore } = await import("@/lib/store");
+    spies.collectClaude.mockRejectedValueOnce(new CollectorError("session expired", 401));
+    spies.collectCodex.mockRejectedValueOnce(new CollectorError("timeout"));
+    spies.collectOpenAI.mockRejectedValueOnce(new CollectorError("invalid key", 401));
+    await maybeCollect({ force: true });
+    const signedOut = async () =>
+      Object.entries((await readStore()).collectors?.health ?? {}).flatMap(([id, h]) => (h.code === "login-expired" ? [id] : []));
+    expect(await signedOut()).toEqual(["claude"]);
+    await maybeCollect({ force: true });
+    expect(await signedOut()).toEqual([]);
+  });
+
   it("sends no alert and reports paused when demo is switched on during a collect", async () => {
     await setDemo(false);
     let release = () => {};

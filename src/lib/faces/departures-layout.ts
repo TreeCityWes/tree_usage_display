@@ -40,6 +40,7 @@
 import { resetDuration } from "@/lib/display";
 import { singleLines, sunPosition } from "@/lib/faces/canopy-layout";
 import { clamp, estW, orderedWindows } from "@/lib/faces/meridian-layout";
+import { etaForms } from "@/lib/faces/plain-words";
 import { feedState, hasReset, isIdle, pctText, WINDOW_WORDS, type Box } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
 
@@ -135,8 +136,8 @@ export function asides(feed: DeviceFeed, w: number, size: number): Aside[] {
 /** The projection as printed text, in the longest form that fits, or "". */
 export function etaPrinted(feed: DeviceFeed, w: number, size: number): string {
   if (!feed.eta || feedState(feed)) return "";
-  const at = /^FULL ~(.+)$/i.exec(feed.eta.trim());
-  const forms = at ? [`Full at about ${at[1]}`, `Full ~${at[1]}`, `~${at[1]}`] : [/^FULL NOW$/i.test(feed.eta.trim()) ? "Full now" : feed.eta];
+  const words = etaForms(feed.eta);
+  const forms = words.length > 1 ? [...words, words[1].slice(5)] : words;
   return forms.find((t) => estW(t, size, 0.58) <= w) ?? "";
 }
 

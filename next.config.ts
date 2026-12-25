@@ -17,11 +17,6 @@ const nextConfig: NextConfig = {
   // The tracer sees `path.join(cwd, "data", "firmware")` in the updater and
   // copies the firmware sources and route files into the standalone output.
   // The server never reads them.
-  // Next 16.4 loads this runtime by name, which the tracer misses: without it every API route in the
-  // Docker image answers 500 ("Cannot find module …/app-route-turbo.runtime.prod.js").
-  outputFileTracingIncludes: {
-    "/**": ["node_modules/next/dist/compiled/next-server/app-{page,route}-turbo.runtime.prod.js"],
-  },
   outputFileTracingExcludes: {
     // backups/ and dist/ hold flash dumps and old bundles (a CYD dump carries Wi-Fi credentials).
     // Best effort only: on Windows the tracer joins these into backslash globs that may match nothing.

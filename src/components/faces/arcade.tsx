@@ -301,7 +301,7 @@ export function ArcadeSingleView({ feed, spec, width, height, dpr, offline, snap
   const lines = [
     { text: fitLetters(feed.n, p.w - 8), fill: r.muted ? ink.dim : ink.text, blink: false },
     { text: firstFitting(r.words, p.w - 8), fill: ink[r.tone], blink: r.tone === "crit" },
-    { text: !r.muted && feed.eta ? fitLetters(feed.eta.replace("~", "AT "), p.w - 8) : "", fill: ink.dim, blink: false },
+    { text: !r.muted && feed.eta ? fitLetters(feed.eta.replace(/~(?=\d)/, "AT ").replace("~", ""), p.w - 8) : "", fill: ink.dim, blink: false },
   ].filter((l) => l.text);
   const linesH = lines.length * (LETTER_H + 4) - 4;
   // The name doubles where the card has the room.

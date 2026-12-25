@@ -7,6 +7,8 @@ coverage
 firmware/.pio
 firmware/.vscode
 firmware/include/secrets.h
+# Local firmware images: one built with secrets.h carries Wi-Fi and OTA passwords, and the image copies public/.
+public/firmware
 agent-tools
 # Flash dumps (a CYD dump carries Wi-Fi credentials), old phone bundles, the static flasher.
 backups

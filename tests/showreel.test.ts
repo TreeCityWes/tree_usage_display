@@ -188,6 +188,16 @@ describe("showreel story", () => {
 });
 
 describe("device payload: showreel and sync fields", () => {
+  it("shows Runway on the five-gauge Drawer Meters demo and clears it at reset", () => {
+    const store = demoStore({ face: "drawer-meters" });
+    const frames = Array.from({ length: 8 }, (_, k) => toDevicePayload(store, at(k)));
+    expect(frames.every(({ f }) => f.length === 5 && f[4].p === 50)).toBe(true);
+    const forecast = { k: "D", m: 6 };
+    expect(frames.map(({ f }) => f[0].rw)).toEqual([
+      undefined, undefined, undefined, forecast, forecast, undefined, undefined, undefined,
+    ]);
+    expect(frames.map(({ a }) => a)).toEqual([0, 1, 1, 1, 1, 0, 0, 0]);
+  });
   it("serves the showreel by default when demo is on, with e and do", () => {
     const payload = toDevicePayload(demoStore(), at(3));
     expect(payload.demo).toBe(1);

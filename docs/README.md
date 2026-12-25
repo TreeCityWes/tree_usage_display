@@ -8,6 +8,7 @@ New here? Start with the [quick start](../README.md#quick-start), then open the 
 | [settings.md](settings.md) | Settings, environment variables and data files |
 | [phone.md](phone.md) | The phone display, and running the server on an old phone |
 | [cyd.md](cyd.md) | The small desk display |
+| [drawer-meters-bench.md](drawer-meters-bench.md) | Checking Drawer Meters on a real CYD |
 | [overlay.md](overlay.md) | The OBS overlay |
 | [alerts.md](alerts.md) | Messages when a limit fills up |
 | [reporters.md](reporters.md) | Antigravity on another computer |

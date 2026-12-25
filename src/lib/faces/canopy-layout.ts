@@ -39,6 +39,7 @@
  */
 
 import { resetDuration } from "@/lib/display";
+import { etaForms } from "@/lib/faces/plain-words";
 import { clamp, estW, fitEst, numText, orderedWindows, paceText, windowElapsed } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import { feedState, hasReset, IDLE_WORD, isIdle, pctText, type Box } from "@/lib/tile-layout";
@@ -272,13 +273,6 @@ export function firstFit(options: string[], w: number, size: number): string {
 
 export const fitName = (name: string, w: number, size: number) => fitEst(name, w, size, CAPS_W);
 
-/** `FULL ~3:40PM` as a sentence. */
-function etaText(eta: string): string[] {
-  const at = /^FULL ~(.+)$/i.exec(eta.trim());
-  if (!at) return [/^FULL NOW$/i.test(eta.trim()) ? "Full now" : eta];
-  return [`Full at about ${at[1]}`, `Full ~${at[1]}`];
-}
-
 const moneyText = (w: DeviceWindow) => (w.d ? `${w.d} ${w.k === "BAL" ? "left" : "spent"}` : "");
 
 /** How a feed that is not live says so. */
@@ -303,7 +297,7 @@ export function rosterLines(feed: DeviceFeed, w: number, size: number): { first:
   const state = stateWord(feed);
   if (state || !win) return { first: { text: firstFit([state ?? "Waiting", (state ?? "Waiting").split(/[, ]/)[0]], w, size), level: "quiet" }, others };
   if (isIdle(win)) return { first: { text: firstFit([`${win.k}, not running`, win.k], w, size), level: "quiet" }, others };
-  if (feed.eta) return { first: { text: firstFit([...etaText(feed.eta).map((t) => `${win.k} · ${t}`), etaText(feed.eta).at(-1) ?? ""], w, size), level: "note" }, others };
+  if (feed.eta) return { first: { text: firstFit([...etaForms(feed.eta).map((t) => `${win.k} · ${t}`), etaForms(feed.eta).at(-1) ?? ""], w, size), level: "note" }, others };
   if (win.k !== "BAL" && hasReset(win)) {
     const left = softDuration(win.r);
     return { first: { text: firstFit([`${win.k} · resets in ${left}`, `${win.k} · ${left}`, left], w, size), level: "quiet" }, others };
@@ -340,7 +334,7 @@ export function headNote(feed: DeviceFeed, offline: boolean, w: number, size: nu
   const state = stateWord(feed);
   if (state) return { text: firstFit([state], w, size), level: "quiet" };
   if (offline) return { text: firstFit(["Last reading, link lost", "Link lost"], w, size), level: "quiet" };
-  if (feed.eta) return { text: firstFit(etaText(feed.eta), w, size), level: "note" };
+  if (feed.eta) return { text: firstFit(etaForms(feed.eta), w, size), level: "note" };
   if (feed.w.length > 0 && feed.w.every(isIdle)) return { text: "Idle", level: "quiet" };
   if (feed.p >= 100) return { text: firstFit(["At the limit"], w, size), level: "crit" };
   if (feed.lv === "crit") return { text: firstFit(["Nearly used up"], w, size), level: "crit" };

@@ -25,7 +25,7 @@ export const GLOSSARY = {
   marks: { term: "Warning and critical marks", text: "The percentages at which a feed turns high and critical. They are 70% and 90% unless you change them for that feed.", section: "read" },
   pace: { term: "Pace", text: "How fast you are using a limit, compared with how fast its time is passing. Half used at half time is an even pace.", section: "pace" },
   forecast: { term: "Forecast", text: "An estimate of where a limit ends up if you carry on at the same rate. It cannot know what you will do next.", section: "pace" },
-  full: { term: "FULL ~3:40PM", text: "The time a limit runs out if you keep up the rate of roughly the last half hour. It is shown only when that is before the reset.", section: "pace" },
+  full: { term: "FULL ~3:40PM", text: "The time a limit runs out if you keep up the rate of roughly the last half hour. A later day is named, as in FULL ~TUE 5PM. It is shown only when that is before the reset.", section: "pace" },
   stale: { term: "Stale", text: "The provider has not given a reading for ten minutes, so the number shown is an old one. It is drawn dim and causes no usage alerts.", section: "words" },
   waiting: { term: "Waiting", text: "The feed is set up, but its first reading has not arrived yet.", section: "words" },
   idle: { term: "Idle", text: "The limit exists, but its clock is not running. It starts with your next use.", section: "words" },

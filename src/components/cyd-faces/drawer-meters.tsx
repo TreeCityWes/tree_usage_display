@@ -20,6 +20,7 @@ import {
   DM_PARK_DEG,
   DM_SCALE_R,
   DM_WIN_SEG,
+  STATE_STALE,
   dmCardLayout,
   dmDeg,
   dmDegI,
@@ -30,13 +31,14 @@ import {
   dmNameText,
   dmPack,
   dmPoint,
+  dmSeparateLabel,
   dmWantLines,
   dmWinText,
   dmWinValue,
   type DmCard,
   type DmFeed,
 } from "@/lib/cyd-faces/drawer-meters-layout";
-import { tftWidth, type TftFont } from "@/lib/roster-layout";
+import { durFull, fitTft, tftWidth, type TftFont } from "@/lib/roster-layout";
 import { digitLayout, digitMetrics, SUFFIX_PLUS } from "@/lib/segments";
 import { unlitColor, type ThemeSpec } from "@/lib/theme";
 
@@ -111,13 +113,13 @@ const levelInk = (spec: ThemeSpec, lv: number, muted: boolean): string =>
   muted ? spec.dim : lv >= 2 ? spec.crit : lv === 1 ? spec.warn : spec.glow;
 
 /** dmWindow: the lead percent in seven segments, or the window's text, in the level colour. */
-function drawWindow(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: string, muted: boolean) {
+function drawWindow(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: string, offline: boolean) {
   if (c.win.w <= 0) return;
   p.rect(c.win.x, c.win.y, c.win.w, c.win.h, spec.bg);
-  let col = spec.dim;
-  if (dmHasDial(f)) {
+  let col = f.login && !offline ? spec.warn : spec.dim;
+  if (dmHasDial(f) && !f.login && f.state !== STATE_STALE) {
     const w = f.w[f.dial];
-    col = levelInk(spec, w.lv, muted);
+    col = levelInk(spec, w.lv, dmMuted(f, offline));
     if (c.winKind === DM_WIN_SEG) {
       const z = digitMetrics(c.segH);
       const L = digitLayout(w.pct, c.segH, 0);
@@ -182,15 +184,18 @@ function drawCard(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: stri
     if (fine) for (let i = 0; i <= 10; i++) tick(i * 10, i % 5 ? 4 : 7, i % 5 ? 1 : 2);
     else for (let i = 0; i <= 4; i++) tick(i * 25, c.r >= 30 ? 5 : 3, 1.5);
     if (c.r >= DM_SCALE_R) {
-      ([0, 50, 100] as const).forEach((m) => {
-        const at = dmPoint(c.cx, c.cy, c.r - 18, dmDeg(m));
-        p.text(String(m), Math.round(at.x), Math.round(at.y), 2, mark, "MC");
-      });
+      const dx = Math.trunc(c.r * 60 / 100);
+      p.text("0", c.cx - dx, c.cy - 4, 2, mark, "MC");
+      p.text("100", c.cx + dx, c.cy - 4, 2, mark, "MC");
     }
-    if (c.label && hasDial && f.w[f.dial].k) p.text(f.w[f.dial].k, c.cx, c.cy - 4, 2, mark, "BC");
+    if (c.label && hasDial && !f.login && f.state !== STATE_STALE && dmSeparateLabel(c)) {
+      const x = c.side ? c.win.x + Math.trunc(c.win.w / 2) : Math.trunc((c.plate.x + c.win.x) / 2);
+      const y = c.side ? c.win.y - 8 : c.win.y + Math.trunc(c.win.h / 2);
+      p.text(f.w[f.dial].k, x, y, 2, mark, "MC");
+    }
   }
 
-  drawWindow(p, c, f, spec, unlit, muted);
+  drawWindow(p, c, f, spec, unlit, offline);
 
   if (c.r >= 6) {
     const needle = (deg: number, reach: number, wd: number, col: string, ring: boolean) => {
@@ -239,12 +244,26 @@ function drawCard(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: stri
   }
 }
 
-/** dmDrawEmpty: an empty bay keeps a short last row racked. */
-function drawEmpty(p: Painter, b: CydRect, spec: ThemeSpec) {
+/** dmDrawRunway: the first projected limit appears only in an otherwise empty cell. */
+function drawRunway(p: Painter, b: CydRect, spec: ThemeSpec, feeds: DmFeed[], offline: boolean) {
+  const live = feeds.filter((f) => !dmMuted(f, offline) && !f.login && dmHasDial(f));
+  const next = live.find((f) => f.runway?.k && f.runway.m >= 0);
+  const rw = next?.runway;
+  let title = rw ? `RUNWAY ${rw.k}` : "RUNWAY";
+  if (rw && tftWidth(title, 2) > b.w - 6) title = `ETA ${rw.k}`;
+  const value = !rw ? "NO ETA" : rw.m === 0 ? "FULL" : `~${durFull(rw.m)}`;
+  const detail = next ? fitTft(next.name, b.w - 6, 2, 24) : offline ? "OFFLINE" : `${live.length} LIVE`;
+  const col = !rw ? spec.dim : rw.m === 0 ? spec.crit : spec.warn;
+  const cx = b.x + Math.trunc(b.w / 2);
+  const cy = b.y + Math.trunc(b.h / 2);
+  const font = b.h >= 70 && tftWidth(value, 4) <= b.w - 8 ? 4 : 2;
+  const half = b.h >= 70 ? 14 : 11;
   p.rect(b.x, b.y, b.w, b.h, spec.line);
   p.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, spec.panel);
-  if (tftWidth("EMPTY", 2) <= b.w - 8)
-    p.text("EMPTY", b.x + Math.trunc(b.w / 2), b.y + Math.trunc(b.h / 2), 2, spec.dim, "MC");
+  p.rect(b.x + 3, cy - half, b.w - 6, 2 * half, spec.bg);
+  p.text(title, cx, b.y + 10, 2, offline ? spec.dim : spec.accent, "MC");
+  p.text(value, cx, cy, font, col, "MC");
+  p.text(detail, cx, b.y + b.h - 10, 2, cydFaceTextInk(spec, offline), "MC");
 }
 
 /**
@@ -259,12 +278,13 @@ export function DrawerMetersCydFace({ feeds, spec, landscape, offline }: CydFace
   const g = cydFaceGrid(box, n, DM_GAP);
   const unlit = unlitColor(spec);
   const p = new Painter();
+  const roster = feeds.slice(0, n).map(dmFeedIn);
   for (let i = 0; i < n; i++) {
-    const f = dmFeedIn(feeds[i]);
+    const f = roster[i];
     const cell = cydFaceCell(box, g, i);
     drawCard(p, dmCardLayout(cell, dmWantLines(f, cell)), f, spec, unlit, offline);
   }
-  for (let i = n; i < g.cols * g.rows; i++) drawEmpty(p, cydFaceCell(box, g, i), spec);
+  if (n < g.cols * g.rows) drawRunway(p, cydFaceCell(box, g, n), spec, roster, offline);
   return (
     <svg width={size.w} height={size.h} style={{ position: "absolute", inset: 0 }} aria-hidden="true">
       {p.els}

@@ -33,7 +33,7 @@ static int leaves() {
   size_t last = 0;
   const CydRect box = cydFaceBox(240, 320);
   for (int pct = 0; pct <= 100; pct++) {
-    CydFaceFeed f = {"CLAUDE", 0, 1, 70, 90, "", "", 0, {}};
+    CydFaceFeed f = {"CLAUDE", 0, 1, 70, 90, "", "", 0, {}, false, "", -1};
     f.w[0] = CydFaceWin{"W", pct, 0, -1, "", false};
     RoleDev d;
     cydFaceCanopy(d, box, &f, 1, roleInk(true));

@@ -219,7 +219,7 @@ export function DisplaySection() {
             value={demoFull ? "full" : "showreel"}
             onValueChange={(next) => void onDemoFull(next === "full")}
             options={[
-              { value: "showreel", title: "A short story", note: "Four feeds for 64 seconds: one climbs to critical, then resets. It starts over each time you switch the demo on." },
+              { value: "showreel", title: "A short story", note: "Four feeds for 64 seconds: one climbs to critical, then resets. Drawer Meters adds a steady 50% gauge and a Runway forecast. It starts over each time you switch the demo on." },
               { value: "full", title: "All your feeds", note: "Made-up numbers on every feed you have, to see how a full screen looks." },
             ]}
           />

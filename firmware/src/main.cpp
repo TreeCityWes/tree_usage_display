@@ -42,7 +42,7 @@ using NetworkClientSecure = WiFiClientSecure;
 // Firmware identity for the web updater (/config -> FIRMWARE UPDATE). Bump
 // FW_VERSION when you ship a build; the board and version label show there.
 #ifndef FW_VERSION
-#define FW_VERSION "0.7.0"
+#define FW_VERSION "0.8.0"
 #endif
 #define FW_BOARD "cyd-2432s029"
 // The server refuses any upload without this marker (or for another board),
@@ -171,8 +171,6 @@ constexpr uint8_t TOUCH_IRQ_PIN = 36;
 #ifndef TOUCH_SWAP_XY
 #define TOUCH_SWAP_XY 0
 #endif
-
-#define C565(r, g, b) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
 
 // Runtime palette, one C565 slot per role. The server can repaint every screen
 // remotely by sending `th` ("RRGGBB RRGGBB ..." in role order) in /api/device —
@@ -313,6 +311,9 @@ struct FeedData {
   uint8_t lv;
   uint8_t ghost;  // tracked but not comparable; render dim
   uint8_t stale;  // collector has been failing; numbers are old — render dim
+  bool login;
+  char runwayKey[4];  // empty unless this is the first visible limit
+  long runwayMin;
   int16_t wa;     // warn threshold tick, percent
   int16_t ca;     // crit threshold tick, percent
   uint8_t nWins;  // 0..3 — only the windows the provider actually meters; 0 = no reading yet
@@ -1455,6 +1456,9 @@ int faceFeeds(CydFaceFeed *out) {
     x.ca = f.ca;
     x.pd = f.worstDisp;
     x.eta = f.eta;
+    x.login = f.login;
+    x.runwayKey = f.runwayKey;
+    x.runwayMin = f.runwayMin;
     x.dial = (int8_t)dialIndex(f);
     for (int k = 0; k < 3; k++) {
       const bool has = k < x.nW;
@@ -1492,6 +1496,11 @@ uint32_t faceSig(uint32_t h, uint32_t *cells = nullptr) {
     h = cydFnvStr(h, f.name);
     h = cydFnvStr(h, f.worstDisp);
     h = cydFnvStr(h, f.eta);
+    if (fullDur) {
+      h = cydFnv(h, &f.login, sizeof(f.login));
+      h = cydFnvStr(h, f.runwayKey);
+      h = cydFnv(h, &f.runwayMin, sizeof(f.runwayMin));
+    }
     for (int k = 0; k < f.nWins && k < 3; k++) {
       const WinData &w = f.w[k];
       const int32_t wv[3] = {w.pct, w.lv, w.idle};
@@ -2966,7 +2975,10 @@ void parseFeeds(JsonDocument &doc) {
     f.worst = item["p"] | 0;
     f.lv = parseLevel(item["lv"] | "ok");
     f.ghost = (item["g"] | 0) ? 1 : 0;
-    f.stale = (item["st"] | 0) ? 1 : 0;
+    f.login = (item["login"] | 0) != 0;
+    f.stale = f.login || (item["st"] | 0);
+    strlcpy(f.runwayKey, item["rw"]["k"] | "", sizeof(f.runwayKey));
+    f.runwayMin = item["rw"]["m"] | -1L;
     // Threshold ticks, whole percents (spec §6 defaults 70/90).
     f.wa = item["wa"] | 70;
     f.ca = item["ca"] | 90;
@@ -3487,6 +3499,9 @@ FetchResult fetchWith(NetworkClient &client, bool tls, bool &relink) {
   return FETCH_NEW;
 }
 
+// Drawer Meters tells the story on the roster. Other faces focus on the climbing feed's detail.
+int demoStoryPage() { return g_face == CYD_FACE_DRAWER_METERS ? 0 : pageCount; }
+
 // Whether the showreel pin may hold the page (rule 7): the demo clock, a roster to leave, and nothing over or
 // instead of the page (quiet hours, the reset countdown, an OTA failure line, a dark panel).
 bool pinAllowed() {
@@ -3561,12 +3576,12 @@ bool fetchDevice() {
     const int64_t sn = serverNowMs();
     startAt = now + cydDemoStartDelay(cydDemoTweenStart(lastPayloadE > 0 ? lastPayloadE : sn, demoOriginMs), sn);
   }
-  // Booting inside the pin window (Day 8 fix 3): the self-test enters the pinned detail page itself, rather than
+  // Booting inside the pin window (Day 8 fix 3): the self-test enters the pinned page itself, rather than
   // charging the roster for the loop to cancel at once.
   if (bootSelfTest && haveGood && pinAllowed() &&
       cydPinActive(serverNowMs(), demoOriginMs, pinPark,
                    cydHoldActive(manualHold, millis(), manualHoldStart, MANUAL_HOLD_MS))) {
-    screen = pageCount;
+    screen = demoStoryPage();
     pinActive = true;
   }
   const int pageNow = animPage();
@@ -4391,7 +4406,7 @@ void loop() {
     if (demoClock()) pinPark = cydPinParkHeld(pinPark, serverNowMs(), demoOriginMs, held);
     const bool pinOk = pinAllowed();
     const bool pinNow = pinOk && cydPinActive(serverNowMs(), demoOriginMs, pinPark, held);
-    if (pinNow && screen != pageCount) enterScreen(pageCount);
+    if (pinNow && screen != demoStoryPage()) enterScreen(demoStoryPage());
     if (pinActive && !pinNow) {
       if (pinOk && !held && screen != 0) enterScreen(0);
       lastCycleMs = nowMs;

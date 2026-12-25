@@ -23,7 +23,7 @@ The server only sends to these addresses. It does not follow redirects, and it r
 
 | Event | At first |
 | --- | --- |
-| A feed turns critical (90% unless you changed it) | On, at most once an hour for each feed |
+| A feed turns critical (90% unless you changed it) | On, at most once an hour for each feed. One held back by that is sent when the hour is over, if the feed is still critical |
 | A feed that was critical is back to normal, below its warning mark | On |
 | A feed turns high (70% unless you changed it) | Off |
 | A limit resets, if at least half of it was used | Off |

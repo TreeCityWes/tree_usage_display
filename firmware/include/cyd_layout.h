@@ -10,6 +10,12 @@
 #include "segments.h"
 #include "touch_navigation.h"
 
+// ---- 8-bit RGB to the panel's RGB565. A function, not a macro: as a macro with bare parameters, `v & 0xFF` for
+// blue became `v & (0xFF >> 3)`, and every theme the server sent was painted in the wrong colours.
+static constexpr uint16_t C565(uint32_t r, uint32_t g, uint32_t b) {
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xFF) >> 3));
+}
+
 // ---- Bands (half-open). Header [0,24) with its rule at y 24; content [26, H-26);
 // footer rule at H-25 and contents in [H-24, H).
 #define CYD_HEADER_H 24
@@ -487,7 +493,7 @@ static inline uint8_t cydFrameMode(bool linkUp, bool haveGood) {
   return haveGood ? CYD_FRAME_MUTED : CYD_FRAME_COLD;
 }
 // Whether a failed poll pushes a frame: once per transition (or when nothing link-lost is on screen yet), and
-// again when the reason it prints changes (the explanation page and, since 0.7.0, the footer of a muted page).
+// again when the reason it prints changes (the explanation page and, since 0.8.0, the footer of a muted page).
 static inline bool cydLinkLostPush(bool wasUp, bool linkFrameShown, bool reasonChanged) {
   return wasUp || !linkFrameShown || reasonChanged;
 }

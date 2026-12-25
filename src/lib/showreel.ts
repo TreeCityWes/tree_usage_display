@@ -141,13 +141,14 @@ function feedOf(
 }
 
 /**
- * The four showreel feeds at server time `now`. `formatEta` is injected so the
+ * The showreel feeds at server time `now`. `formatEta` is injected so the
  * projection uses the server's local clock like real feeds do.
  */
 export function showreelFeeds(
   now: number,
   origin: number,
   formatEta: (at: number) => string,
+  drawerMeters = false,
 ): DeviceFeed[] {
   const { global, step } = showreelStep(now, origin);
   const cycleStart = origin + (global - step) * SHOWREEL_STEP_MS;
@@ -171,5 +172,13 @@ export function showreelFeeds(
       cast.windows.map((w, i) => windowAt(w, i === 0 ? lead : Math.floor(lead * 0.6), w.resetMin)),
     );
   });
+  if (drawerMeters) {
+    // A steady center needle for checking label clearance, plus an open bay for Runway.
+    const reference: Cast = {
+      id: "demo-lab", n: "LAB API", base: 50, windows: [{ k: "D", budget: 100, resetMin: 720 }],
+    };
+    rest.push(feedOf(reference, reference.windows.map((w) => windowAt(w, reference.base, w.resetMin))));
+    if (climber.eta) climber.rw = { k: climber.w[0].k, m: ETA_AHEAD_MS / 60_000 };
+  }
   return [climber, ...rest];
 }

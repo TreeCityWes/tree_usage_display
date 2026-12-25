@@ -24,7 +24,9 @@ What the CYD, the phone and the overlay draw. Its keys are short to keep it smal
 | `f[].wa`, `ca` | Warning and critical marks |
 | `f[].st` | `1` when stale |
 | `f[].g` | `1` when ghosted |
-| `f[].eta` | `FULL ~3:40PM`, when a limit is about to run out |
+| `f[].login` | `1` when the program behind the feed has to be signed in again on the server. `st` is then `1` too |
+| `f[].eta` | `FULL ~3:40PM`, `FULL ~TUE 5PM` or `FULL ~JAN 12`: when a limit runs out at the present rate |
+| `f[].rw` | Drawer Meters only, on the feed that hits a limit first: the limit `k` and the minutes left `m`, `0` when it is full |
 | `f[].w[]` | Its limits: code `k` (`5H`, `W`, `M`, `BAL`), used `u`, limit `l`, percent `p`, level `lv`, and minutes to the reset `r` |
 | `dim`, `demo`, `o`, `th`, `fc` | Quiet hours, demo mode, landscape, palette and face. Left out when they are at their defaults |
 

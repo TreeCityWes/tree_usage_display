@@ -105,11 +105,32 @@ export function windowSentence(feed: DeviceFeed, w: DeviceWindow | undefined, { 
   return parts.join(", ");
 }
 
+/**
+ * The projection taken apart (`formatEta` in quotas.ts makes the three forms): `FULL ~3:40PM` has a
+ * clock, `FULL ~TUE 5PM` the day "Tue" and a clock, `FULL ~JAN 12` only the day "Jan 12". Null for other text.
+ */
+export function etaParts(eta: string | undefined): { day: string; clock: string; half: string } | null {
+  const m = /^FULL ~(?:([A-Z]{3}) (?:(\d{1,2})$)?)?(?:(\d{1,2}(?::\d{2})?)\s*(AM|PM))?$/i.exec(eta?.trim() ?? "");
+  if (!m || (!m[2] && !m[3])) return null;
+  const name = m[1] ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : "";
+  return { day: m[2] ? `${name} ${m[2]}` : name, clock: m[3] ?? "", half: (m[4] ?? "").toUpperCase() };
+}
+
+/** The projection for print, longest first: "Full at about 3:40PM", "Full about Tue 5PM", then "Full ~Tue 5PM". */
+export function etaForms(eta: string): string[] {
+  const p = etaParts(eta);
+  if (!p) return [/^FULL NOW$/i.test(eta.trim()) ? "Full now" : eta];
+  const at = [p.day, p.clock + p.half].filter(Boolean).join(" ");
+  return [`Full ${p.day ? "about" : "at about"} ${at}`, `Full ~${at}`];
+}
+
 /** The burn-rate projection in words: `FULL ~3:40PM` reads `At this pace, full around 3:40 pm`. */
 export function etaSentence(eta: string | undefined): string {
   if (!eta) return "";
-  const m = /^FULL ~(\d{1,2}:\d{2})\s*(AM|PM)$/i.exec(eta.trim());
-  return m ? `At this pace, full around ${m[1]}\u00a0${m[2].toLowerCase()}` : eta;
+  const p = etaParts(eta);
+  if (!p) return eta;
+  const at = [p.day, p.clock && `${p.clock}\u00a0${p.half.toLowerCase()}`].filter(Boolean).join(" ").replace(/ /g, "\u00a0");
+  return `At this pace, full around ${at}`;
 }
 
 const LEVEL_RANK = { ok: 1, warn: 2, crit: 3 } as const;

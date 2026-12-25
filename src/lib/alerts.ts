@@ -103,12 +103,14 @@ export function windowEvent(
   };
 }
 
-type LevelStep = { kind?: Exclude<AlertKind, "stale" | "reset"> };
+type LevelStep = { kind?: Exclude<AlertKind, "stale" | "reset">; held?: true };
 
 /**
  * What a level change calls for. The hourly limit holds back repeat criticals
  * and warnings; a recovery is the all-clear and always goes out, once, when the
- * feed is normal again. Easing into the warning band is not that yet.
+ * feed is normal again. Easing into the warning band is not that yet. A critical
+ * that is `held` must not be recorded: that would hide it from every later run,
+ * so a feed still critical when the hour is up is told then.
  */
 function levelStep(
   feed: FeedSnapshot,
@@ -124,7 +126,7 @@ function levelStep(
   const within = (at: number | undefined, ms: number) => at !== undefined && now - at < ms;
   if (feed.level === "ok") return wasCrit && prefs.onRecover ? { kind: "recover" } : {};
   if (feed.level === "crit" && prefs.onCrit) {
-    if (prevLevel !== "crit") return within(lastAt, ALERT_COOLDOWN_MS) ? {} : { kind: "crit" };
+    if (prevLevel !== "crit") return within(lastAt, ALERT_COOLDOWN_MS) ? { held: true } : { kind: "crit" };
     const due = prefs.reminderMin > 0 && !within(lastAt, prefs.reminderMin * 60_000 - REMINDER_SLACK_MS);
     // Nothing new to say about a number that is no longer being read.
     return due && !quiet && !feed.stale ? { kind: "reminder" } : {};
@@ -232,14 +234,17 @@ export function alertTransitions(
     } else {
       const lastAt = remote ? prev?.notifiedAt : mark.notedAt;
       const wasCrit = prev?.level === "crit" || (prev?.level === "warn" && mark.crit === true);
-      const { kind } = levelStep(feed, prev?.level ?? "ok", wasCrit, prefs, now, lastAt, mark.warnedAt, quiet);
+      const { kind, held } = levelStep(feed, prev?.level ?? "ok", wasCrit, prefs, now, lastAt, mark.warnedAt, quiet);
       if (kind) found.push(windowEvent(kind, config, state, feed, now));
-      if (feed.level === "crit" || (feed.level === "warn" && wasCrit)) mark.crit = true;
-      else delete mark.crit;
+      if (!held) {
+        if (feed.level === "crit" || (feed.level === "warn" && wasCrit)) mark.crit = true;
+        else delete mark.crit;
+      }
       if (kind === "warn") mark.warnedAt = now;
       else if (kind && !remote) mark.notedAt = now;
       const notifiedAt = kind && kind !== "warn" && remote ? now : prev?.notifiedAt;
-      alerts[feed.id] = { level: feed.level, ...(notifiedAt !== undefined ? { notifiedAt } : {}) };
+      const level = held ? (prev?.level ?? "ok") : feed.level;
+      alerts[feed.id] = { level, ...(notifiedAt !== undefined ? { notifiedAt } : {}) };
     }
 
     for (const key of WINDOW_KEYS) {

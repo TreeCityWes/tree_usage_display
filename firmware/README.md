@@ -114,10 +114,10 @@ Never commit `secrets.h`.
 | `QUOTA_TLS_CA` *(optional)* | PEM root CA to pin the server; without it TLS encrypts but doesn't verify identity |
 | `STATUS_LED` *(optional)* | Rear RGB status LED, default `1`; set `0` to disable |
 | `LED_R_PIN` / `LED_G_PIN` / `LED_B_PIN` *(optional)* | LED pins, default `4`/`16`/`17` (stock CYD); `LED_ACTIVE_LOW` default `1` |
-| `LED_WARN_GREEN_DUTY` *(optional)* | Green PWM mixed into red for the warn amber, default `40`; raise if amber looks red, lower if it looks green |
 | `TOUCH_ZONES` *(optional)* | What a tap does depends on where it lands, default `1`; `0` makes every tap turn the page |
 | `TOUCH_RAW_LEFT` / `_RIGHT` / `_TOP` / `_BOTTOM` *(optional)* | Raw touch readings at the edges with the picture in landscape; defaults `200`/`3700`/`240`/`3800`. Swap a pair if that axis is mirrored |
 | `TOUCH_SWAP_XY` *(optional)* | `1` if the panel reports its axes exchanged, default `0` |
+| `LED_GAIN_R` / `LED_GAIN_G` / `LED_GAIN_B` *(optional)* | Per-channel brightness correction, each defaults to `1.0f` |
 | `AUTO_DIM` *(optional)* | Ambient backlight dimming, default `1`; set `0` for always-full brightness |
 | `LDR_PIN` *(optional)* | Light sensor pin, default `34`; `LDR_LOW_IS_BRIGHT` default `1` (stock CYD reads lower when brighter) |
 | `BL_FULL` / `BL_MED` / `BL_LOW` *(optional)* | Backlight PWM duty per tier, defaults `255`/`120`/`40` |
@@ -202,14 +202,16 @@ The board polls every 5 to 10 seconds, as `i` in the payload asks. After 4 failu
 
 ## LED & dimming
 
-- **Status LED** (rear RGB, GPIO 4/16/17, active-low on stock CYDs): shows the worst level among fresh feeds — **red** for critical, **amber** for warning, and the palette's own `glow` colour when all is well. It blinks twice when a feed crosses a mark. A slow amber blink means the link is lost; dark means quiet hours or no fresh data. Disable with `#define STATUS_LED 0` in `secrets.h`.
+- **Status LED** (rear RGB, GPIO 4/16/17, active-low on stock CYDs): follows the worst fresh, metered, non-ghost feed. The palette's own `glow` colour breathes every six seconds while all is well, amber breathes every 2.4 seconds at warning, and red pulses at critical. It blinks twice when a feed crosses a mark. A faint amber blink now and then means the link is lost; dark means quiet hours or no fresh data. At startup it shows red, green and blue in turn. Disable with `#define STATUS_LED 0` in `secrets.h`.
 - **Ambient auto-dim**: the onboard light sensor (GPIO 34) steps the backlight through three PWM tiers (full/medium/low) with hysteresis and a running average, sampled every couple of seconds. Stock CYD sensors read *lower* in bright rooms; if yours dims in daylight, set `LDR_LOW_IS_BRIGHT 0`. Every change fades: 0.4 seconds between tiers, 1.5 seconds into quiet hours. Tier changes are logged to serial (`ldr raw=... bright=... tier=...`) to help calibrate. Disable with `#define AUTO_DIM 0`.
 - **Quiet hours**: when the server payload carries `dim: 1` (the window is evaluated against the **server's** local clock, not the device's), the backlight and LED switch off and the screen stops repainting. A tap or BOOT press wakes the panel at low brightness for 30 seconds without changing screens. The panel comes back on its own when the server clears the flag.
 
 Optional payload fields, all safe to leave out:
 
 - `st: 1` (stale): the feed's numbers dim and it says `STALE`. Its page adds how old the reading is and where to look: `STALE 45M, see /config`.
-- `eta`: `FULL ~3:40PM` on the feed's page.
+- `eta`: `FULL ~3:40PM` on the feed's page, `FULL ~TUE 5PM` on a later day, `FULL ~JAN 12` after six days.
+- `login: 1`: the program this feed is read through has to be signed in again on the server. The feed counts as stale, and Drawer Meters says `LOGIN`.
+- `rw`: sent on one feed, the first expected to hit a limit. Drawer Meters shows it as Runway: `k` is the limit, `m` the minutes left, `0` for full now.
 - `ck`: how to print the clock. `12` is 12-hour, `12s` is 12-hour without seconds and `24s` is 24-hour without seconds; left out, it is 24-hour with seconds. `t` is always `HH:MM:SS`.
 - `fc`: the display face. A face this firmware does not have draws the classic page.
 - `o: 1`: landscape. `demo: 1`: the footer says `DEMO`.

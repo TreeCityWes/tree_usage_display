@@ -11,13 +11,13 @@ struct Draw {
 };
 
 static CydFaceFeed one(int state, int pct, uint8_t lv, const char* eta) {
-  CydFaceFeed f = {"X", (uint8_t)state, 1, 70, 90, "", eta, 0, {}};
+  CydFaceFeed f = {"X", (uint8_t)state, 1, 70, 90, "", eta, 0, {}, false, "", -1};
   f.w[0] = CydFaceWin{"W", pct, lv, 60, "", false};
   return f;
 }
 // Worst level, then a projected fill, then percent; anything live beats stale, and stale beats tracked and waiting.
 static int order() {
-  CydFaceFeed waiting = {"X", 1, 0, 70, 90, "", "", -1, {}};
+  CydFaceFeed waiting = {"X", 1, 0, 70, 90, "", "", -1, {}, false, "", -1};
   const CydFaceFeed up[] = {waiting, one(3, 99, 2, ""), one(2, 99, 2, ""), one(0, 0, 0, ""), one(0, 69, 0, ""), one(0, 20, 0, "FULL"), one(0, 71, 1, ""), one(0, 91, 2, ""), one(0, 400, 2, "")};
   int bad = 0;
   for (size_t i = 1; i < sizeof(up) / sizeof(up[0]); i++)

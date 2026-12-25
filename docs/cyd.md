@@ -49,7 +49,7 @@ npm run firmware:bundle && npm run flasher:site
 npx serve dist/flasher-site
 ```
 
-The script refuses to pack an image if `firmware/include/secrets.h` exists, because your Wi-Fi password would end up in a public download.
+The script refuses to pack an image that was built while `firmware/include/secrets.h` existed, because your Wi-Fi password would end up in a public download.
 
 ## Connect it
 
@@ -78,9 +78,15 @@ Reserve the server's address in your router, so it does not change.
 
 During quiet hours the screen is dark. A tap or a press wakes it for 30 seconds.
 
-`FULL ~3:40PM` means a limit will run out at that time if you keep up the rate of the last half hour. `STALE` means the server has had no new reading for that feed, and its page says for how long. `2 ALERTS` counts feeds that are at or over a mark.
+`FULL ~3:40PM` means a limit will run out at that time if you keep up the rate of the last half hour. A later day is named, as in `FULL ~TUE 5PM`. `STALE` means the server has had no new reading for that feed, and its page says for how long. `LOGIN`, on Drawer Meters, means a program on the server has to be signed in again. `2 ALERTS` counts feeds that are at or over a mark.
 
-The light shows the worst level: the palette's own colour, then amber, then red. A slow amber blink means the board lost the server.
+### Runway on Drawer Meters
+
+With three, five or seven feeds, Drawer Meters has a spare gauge, and firmware 0.7.0 or newer uses it for **Runway**: the first limit expected to fill before it resets, and about how long that takes. It can be another limit than the highest one on the dials. `FULL` means a limit is already reached. `NO ETA` means there is nothing to predict, or fewer than ten minutes of readings. Dimmed and idle feeds do not count.
+
+### The light
+
+It shows the worst level: the palette's own colour, then amber, then red. A faint amber blink now and then means the board lost the server.
 
 ## Updating the firmware
 

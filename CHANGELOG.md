@@ -2,7 +2,7 @@
 
 Newest first. [docs/upgrading.md](docs/upgrading.md) explains how to upgrade, and how to go back.
 
-## 2026-12-24: a new interface, and firmware 0.7.0
+## 2026-12-24: a new interface, and firmware 0.8.0
 
 A store from before this version shows the same feeds, order, face and palette on every display. Everything new is off or hidden until you choose it.
 
@@ -26,7 +26,7 @@ A store from before this version shows the same feeds, order, face and palette o
 - Sign-in, dashboard and settings are redrawn, follow the palette of the displays, and work with a keyboard and on a phone.
 - Alerts found at the same time are sent as one message, in new words. Generic webhooks still get `text`.
 - A failing provider is asked less and less often, up to every 30 minutes, and at once after a new key or sign-in.
-- **Firmware 0.7.0**: taps to open a feed and go back, the reason when the connection is lost, a 12-hour clock, limits on slow requests, and a watchdog. Firmware 0.6.0 keeps working with this server.
+- **Firmware 0.8.0**: taps to open a feed and go back, the reason when the connection is lost, a 12-hour clock, limits on slow requests, and a watchdog. Firmware 0.6.0 and 0.7.0 keep working with this server.
 
 ### Fixed
 

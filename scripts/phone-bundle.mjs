@@ -15,15 +15,15 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { APP_IMAGE, findForbidden, REPORTER, STANDALONE_KEEP } from "./bundle-scan.mjs";
-import { repoRoot } from "./pio-util.mjs";
+import { APP_IMAGE, findForbidden, publicImageProblem, REPORTER, STANDALONE_KEEP } from "./bundle-scan.mjs";
+import { appBinName, bundleDir, repoRoot } from "./pio-util.mjs";
+import { addMissingRuntimes } from "./standalone-runtimes.mjs";
 
 const distDir = path.join(repoRoot, "dist");
 const stageRoot = path.join(distDir, "phone");
@@ -74,44 +74,29 @@ if (dropped.length) console.log(`Left out of the bundle (traced, not needed): ${
 // Build leftovers that can carry cached responses or a nested copy of the tree.
 for (const name of ["cache", "standalone"]) rmSync(path.join(appDir, ".next", name), { recursive: true, force: true });
 
-// The tracer misses Next runtimes that the server chunks load by name (Next 16.4: every API route failed with
-// "Cannot find module next/dist/compiled/next-server/app-route-turbo.runtime.prod.js", pages still served).
-// Copy each one the built chunks name from this repo's own next package, so the bundle starts complete.
-const RUNTIME_DIR = ["node_modules", "next", "dist", "compiled", "next-server"];
-const RUNTIME_REF = /next\/dist\/compiled\/next-server\/([\w.-]+\.runtime\.prod\.js)/g;
-function runtimesNamed(dir, found = new Set()) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) runtimesNamed(full, found);
-    else if (entry.name.endsWith(".js")) for (const m of readFileSync(full, "utf8").matchAll(RUNTIME_REF)) found.add(m[1]);
-  }
-  return found;
+// See standalone-runtimes.mjs: without these every API route fails while pages still work.
+try {
+  const added = addMissingRuntimes(appDir, repoRoot);
+  if (added.length) console.log(`Added Next runtimes the trace missed: ${added.join(", ")}`);
+} catch (err) {
+  console.error(`${err.message} Refusing to pack.`);
+  process.exit(1);
 }
-const added = [];
-for (const name of runtimesNamed(path.join(appDir, ".next", "server"))) {
-  const dest = path.join(appDir, ...RUNTIME_DIR, name);
-  if (existsSync(dest)) continue;
-  const src = path.join(repoRoot, ...RUNTIME_DIR, name);
-  if (!existsSync(src)) {
-    console.error(`The build loads ${name}, which neither the trace nor node_modules/next has; refusing to pack.`);
-    process.exit(1);
-  }
-  cpSync(src, dest);
-  added.push(name);
-}
-if (added.length) console.log(`Added Next runtimes the trace missed: ${added.join(", ")}`);
 // server.js serves these itself once they sit next to it.
 cpSync(path.join(repoRoot, ".next", "static"), path.join(appDir, ".next", "static"), { recursive: true });
 // public/ by allowlist: the icons, the reporter for other computers, and the app image for the web updater (the factory image is USB-only).
 cpSync(path.join(repoRoot, "public", "icons"), path.join(appDir, "public", "icons"), { recursive: true });
 cpSync(path.join(repoRoot, "scripts", "reporter.mjs"), path.join(appDir, ...REPORTER.split("/")));
 const appImage = path.join(repoRoot, ...APP_IMAGE.split("/"));
-if (existsSync(path.join(repoRoot, "firmware", "include", "secrets.h"))) {
-  // A filled-in secrets.h compiles the Wi-Fi and OTA passwords into the image (flasher-site.mjs refuses too).
-  console.warn("firmware/include/secrets.h exists, so the local app image may hold credentials: leaving it out.");
-} else if (existsSync(appImage)) {
-  mkdirSync(path.join(appDir, "public", "firmware"), { recursive: true });
-  cpSync(appImage, path.join(appDir, ...APP_IMAGE.split("/")));
+if (existsSync(appImage)) {
+  // An image built with secrets.h holds the Wi-Fi and OTA passwords (flasher-site.mjs refuses it too).
+  const problem = publicImageProblem(bundleDir, appBinName);
+  if (problem) {
+    console.warn(`Leaving public/firmware/${appBinName} out of the bundle: ${problem}.`);
+  } else {
+    mkdirSync(path.join(appDir, "public", "firmware"), { recursive: true });
+    cpSync(appImage, path.join(appDir, ...APP_IMAGE.split("/")));
+  }
 }
 
 // sharp is Next's image optimizer, unused here (no next/image), and its

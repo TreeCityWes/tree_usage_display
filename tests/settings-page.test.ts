@@ -259,7 +259,7 @@ describe("small displays", () => {
   const now = 10 * HOUR;
   const device = { id: "usage-monitor-ab12", version: "0.6.0", digest: "a".repeat(64), seenAt: now - 5000 };
   const staged = (armed: boolean, digest: string): FirmwareStatus["staged"] => ({
-    size: 1, sha256: "", digest, version: "0.7.0", built: "", board: "cyd-2432s029", uploadedAt: 0, armed, armedAt: armed ? now : null,
+    size: 1, sha256: "", digest, version: "0.8.0", built: "", board: "cyd-2432s029", uploadedAt: 0, armed, armedAt: armed ? now : null,
   });
 
   it("says how each one is doing", () => {

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,47 @@ describe("secrets", () => {
     await writeFile(path.join(storeDir, "secrets.json"), "{not json", "utf8");
     const { readSecrets } = await importSecrets();
     await expect(readSecrets()).resolves.toEqual({});
+  });
+
+  it("copies a damaged secrets.json aside before a save replaces it", async () => {
+    const damaged = '{"ZAI_API_KEY":"zai-old","CURSOR_COOKIE":"cur';
+    await writeFile(path.join(storeDir, "secrets.json"), damaged, "utf8");
+    const { readSecrets, writeSecrets } = await importSecrets();
+    await writeSecrets({ OPENAI_ADMIN_KEY: "new" });
+    await expect(readSecrets()).resolves.toEqual({ OPENAI_ADMIN_KEY: "new" });
+    const backups = (await readdir(storeDir)).filter((name) => name.startsWith("secrets.json.corrupt-"));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(path.join(storeDir, backups[0]), "utf8")).toBe(damaged);
+  });
+
+  it("refuses to save when secrets.json exists but cannot be read, and keeps the other keys", async () => {
+    const file = path.join(storeDir, "secrets.json");
+    await (await importSecrets()).writeSecrets({ ZAI_API_KEY: "one", CURSOR_COOKIE: "two" });
+    const saved = await readFile(file, "utf8");
+
+    vi.resetModules();
+    let failing = true;
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const real = await importOriginal<typeof import("node:fs/promises")>();
+      const flaky = (async (...args: Parameters<typeof real.readFile>) => {
+        if (failing) throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+        return real.readFile(...args);
+      }) as typeof real.readFile;
+      return { ...real, default: { ...real, readFile: flaky }, readFile: flaky };
+    });
+    try {
+      const { readSecrets, writeSecrets } = await importSecrets();
+      await expect(writeSecrets({ OPENAI_ADMIN_KEY: "new" })).rejects.toThrow("resource busy");
+      expect(await readFile(file, "utf8")).toBe(saved);
+
+      failing = false;
+      await writeSecrets({ OPENAI_ADMIN_KEY: "new" });
+      await expect(readSecrets()).resolves.toEqual({
+        ZAI_API_KEY: "one", CURSOR_COOKIE: "two", OPENAI_ADMIN_KEY: "new",
+      });
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
   });
 
   it("masks values down to a four-character tail", async () => {

@@ -1,5 +1,6 @@
 /** What an overlay says about a feed, and when a change is worth a callout. Pure. */
 
+import { etaParts } from "@/lib/faces/plain-words";
 import { hhmm } from "@/lib/phone-chrome";
 import { dialWindow, isIdle } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DevicePayload, DeviceWindow } from "@/lib/types";
@@ -62,7 +63,7 @@ export function readFeed(feed: DeviceFeed, link: LinkInfo): Reading {
   else if (link.demo) note = "Sample numbers";
   else if (!main) note = "Idle";
   else if (main.k !== "BAL" && typeof main.r === "number") note = main.r < 1 ? "Resets now" : `Resets in ${countdown(main.r)}`;
-  const full = !muted && !link.demo ? /^FULL ~(\d{1,2}:\d{2})([AP]M)$/.exec(feed.eta ?? "") : null;
+  const full = !muted && !link.demo ? etaParts(feed.eta) : null;
   return {
     id: feed.id,
     name: feed.n,
@@ -74,7 +75,7 @@ export function readFeed(feed: DeviceFeed, link: LinkInfo): Reading {
     muted,
     note,
     codedNote: main ? note.replace(/^Resets/, `${main.k} resets`) : note,
-    ...(full ? { eta: `Full around ${full[1]} ${full[2]}` } : {}),
+    ...(full ? { eta: `Full around ${[full.day, full.clock, full.half].filter(Boolean).join(" ")}` } : {}),
   };
 }
 

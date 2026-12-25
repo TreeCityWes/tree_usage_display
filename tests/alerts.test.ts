@@ -144,6 +144,39 @@ describe("notifyAlerts", () => {
     ]);
   });
 
+  it("sends a crit held back by the cooldown once the hour is up, if the feed is still crit", async () => {
+    const { notifyAlerts } = await import("@/lib/alerts");
+    const now = Date.now();
+    await seed(92);
+    await notifyAlerts(now);
+    await seed(10);
+    await notifyAlerts(now + 10 * MINUTE);
+    expect(posts).toHaveLength(2);
+
+    // Crit again inside the cooldown, and it stays there.
+    await seed(95);
+    expect(await notifyAlerts(now + 20 * MINUTE)).toEqual([]);
+    expect(await notifyAlerts(now + 69 * MINUTE)).toEqual([]);
+    expect(await notifyAlerts(now + 71 * MINUTE)).toEqual(["AI Usage Monitor: Claude at 95% of its 5-hour limit."]);
+    // Once only.
+    expect(await notifyAlerts(now + 80 * MINUTE)).toEqual([]);
+    expect(posts).toHaveLength(3);
+  });
+
+  it("sends no recovery for a crit that was held back and never announced", async () => {
+    const { notifyAlerts } = await import("@/lib/alerts");
+    const now = Date.now();
+    await seed(92);
+    await notifyAlerts(now);
+    await seed(10);
+    await notifyAlerts(now + 10 * MINUTE);
+    await seed(95);
+    await notifyAlerts(now + 20 * MINUTE);
+    await seed(10);
+    expect(await notifyAlerts(now + 30 * MINUTE)).toEqual([]);
+    expect(posts).toHaveLength(2);
+  });
+
   it("retries a transition whose webhook send failed on the next run", async () => {
     vi.stubGlobal(
       "fetch",

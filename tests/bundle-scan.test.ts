@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { APP_IMAGE, findForbidden, REPORTER } from "../scripts/bundle-scan.mjs";
+import { APP_IMAGE, findForbidden, publicImageProblem, REPORTER, sha256 } from "../scripts/bundle-scan.mjs";
 
 let root: string;
 
@@ -100,5 +100,41 @@ describe("findForbidden", () => {
       return; // Windows without symlink rights: nothing to check
     }
     expect(findForbidden(root)).toEqual([".next/link.js (symlink)"]);
+  });
+});
+
+describe("publicImageProblem", () => {
+  const IMAGE = "firmware.factory.bin";
+  const problem = () => publicImageProblem(root, IMAGE);
+  const manifest = (over: object = {}) =>
+    put("version.json", JSON.stringify({ secretsHeader: false, images: { [IMAGE]: sha256(Buffer.from("clean")) }, ...over }));
+
+  it("clears only an image recorded as built without secrets.h", () => {
+    put(IMAGE, "clean");
+    manifest();
+    expect(problem()).toBeNull();
+  });
+
+  it("refuses an image built with secrets.h, whether or not the header is still there", () => {
+    put(IMAGE, "clean");
+    manifest({ secretsHeader: true });
+    expect(problem()).toContain("secrets.h");
+  });
+
+  it("refuses when the record is missing, damaged, or from before builds were recorded", () => {
+    put(IMAGE, "clean");
+    expect(problem()).toContain("version.json");
+    put("version.json", "{oops");
+    expect(problem()).toContain("version.json");
+    manifest({ secretsHeader: undefined });
+    expect(problem()).toContain("does not say");
+  });
+
+  it("refuses an image swapped in after the record was written", () => {
+    put(IMAGE, "another build");
+    manifest();
+    expect(problem()).toContain("not the image");
+    manifest({ images: undefined });
+    expect(problem()).toContain("not the image");
   });
 });

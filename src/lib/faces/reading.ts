@@ -16,6 +16,7 @@
 
 import { alphaBlend, contrastRatio, readableOn } from "@/lib/contrast";
 import { resetDuration } from "@/lib/display";
+import { etaForms } from "@/lib/faces/plain-words";
 import { clamp, numW, orderedWindows, windowElapsed } from "@/lib/faces/meridian-layout";
 import type { ThemeSpec } from "@/lib/theme";
 import { dialWindow, feedState, hasReset, isIdle, pctText } from "@/lib/tile-layout";
@@ -88,8 +89,8 @@ export function endWords(w: DeviceWindow): { lead: string; value: string } | nul
   return null;
 }
 
-/** The server's projection in sentence case: `FULL ~3:40PM` as `Full ~3:40PM`. */
-export const etaWords = (eta: string) => eta.replace(/^FULL\b/, "Full").replace(/\bNOW$/, "now");
+/** The server's projection in sentence case: `FULL ~3:40PM` as `Full ~3:40PM`, `FULL ~TUE 5PM` as `Full ~Tue 5PM`. */
+export const etaWords = (eta: string) => etaForms(eta).at(-1) ?? eta;
 
 export type Note = { text: string; tone: "quiet" | "warn" };
 

@@ -18,7 +18,7 @@ Some things worth knowing:
 - **Quiet hours** follow the server's clock. If the end is earlier than the start, they run past midnight.
 - **Show it dimmed** in a feed's settings (`ghost` in the API) keeps a feed in view, dim and last, without counting it. To hide it, switch it off.
 - **Order**: drag a feed by its handle, or focus the handle and press the up and down arrow keys. Until you do, the server sorts them. "Use the automatic order" goes back to that.
-- **Demo mode** shows made-up numbers on every display. Collecting and alerts pause until you switch it off. The showreel runs four dollar feeds for 64 seconds and repeats. "Full roster" shows your own feeds with made-up values, to check a layout.
+- **Demo mode** shows made-up numbers on every display. Collecting and alerts pause until you switch it off. The showreel runs four dollar feeds for 64 seconds and repeats. Drawer Meters adds a fifth that stays at 50%, and shows its Runway gauge. "Full roster" shows your own feeds with made-up values, to check a layout.
 - The feed list is saved as a whole. If you edit it in two browser tabs at once, the last save wins.
 
 ## Faces, palettes and programmes
@@ -35,6 +35,7 @@ Settings in the browser are enough for most people. For a server run as a servic
 | --- | --- |
 | `QUOTA_TOKEN` | Lets scripts change things through the API. See [security.md](security.md#tokens-for-programs) |
 | `DEVICE_TOKEN` | Makes displays send a token to read the numbers |
+| `TZ` | Time zone for the clock, quiet hours and times like `FULL ~TUE 5PM`, such as `America/New_York`. Docker uses UTC unless you set it |
 | `ALLOWED_HOSTS` | Extra host names the server answers to, separated by commas |
 | `TRUST_PROXY` | Set to `1` only behind a reverse proxy |
 | `STORE_DIR` | Where data is kept, instead of `data/` |

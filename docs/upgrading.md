@@ -4,7 +4,7 @@ This page upgrades a server that runs `npm start` from a git checkout as a syste
 
 ## What changes by itself
 
-Without touching a setting, the displays show what they showed before: the same feeds in the same order, the same face, palette, orientation and marks. A CYD with firmware 0.6.0 keeps working, and gets the same data as before.
+Without touching a setting, the displays show what they showed before: the same feeds in the same order, the same face, palette, orientation and marks. A CYD with firmware 0.6.0 or 0.7.0 keeps working, and gets the same data as before.
 
 These things do change:
 
@@ -89,9 +89,9 @@ If `agy` is signed in on a PC and not on the server, that PC can send the readin
 
 More in [reporters.md](reporters.md).
 
-### Firmware 0.7.0 on the CYD
+### Firmware 0.8.0 on the CYD
 
-This is optional and can wait. It adds the faces Numerals, Canopy and Departures, taps on the top and bottom of a page, a 12-hour clock, and an explanation when the connection is lost. Until then a CYD shows those three faces as Classic, in their palette.
+This is optional and can wait. It adds the faces Numerals, Canopy and Departures, taps on the top and bottom of a page, a 12-hour clock, and an explanation when the connection is lost. If the board still has 0.6.0, it also gets Runway on Drawer Meters and the right colours: 0.6.0 paints every palette sent by the server slightly wrong. Until then a CYD shows those three faces as Classic, in their palette.
 
 1. On a computer with PlatformIO, run `npm run firmware:bundle`. It writes `public/firmware/usage-monitor-app.bin`.
 2. In Settings, Device, choose that file, and enter the OTA password you gave the board when you set it up.
@@ -130,7 +130,7 @@ You can leave out the two `cp` lines for `store.json`. The old version starts an
 | A 12-hour clock, alert choices, new alert destinations | It ignores them. Critical and recovery alerts go to the first webhook |
 | A provider it does not know | Nothing for it. If you save any key in the old Settings, it removes the keys it does not know |
 
-A CYD that already has firmware 0.7.0 works with the old server.
+A CYD that already has firmware 0.8.0 works with the old server.
 
 ## Docker and phones
 
