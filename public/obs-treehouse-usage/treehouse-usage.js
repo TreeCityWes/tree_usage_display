@@ -17,7 +17,13 @@
       if (!response.ok) throw new Error('Usage unavailable');
       const data = await response.json();
       if (!Array.isArray(data.f)) throw new Error('Invalid usage payload');
-      const feeds = data.f.filter(f => f.pg === 'S' && f.g !== 1).slice(0,5);
+      const providerOrder = ['CODEX', 'CLAUDE', 'FABLE', 'OPENCODE', 'SUPERGROK'];
+      const rank = feed => {
+        const index = providerOrder.indexOf(String(feed.n).trim().toUpperCase());
+        return index < 0 ? providerOrder.length : index;
+      };
+      const feeds = data.f.filter(f => f.pg === 'S' && f.g !== 1)
+        .sort((a, b) => rank(a) - rank(b)).slice(0,5);
       rail.querySelectorAll('.feed,.placeholder').forEach(el => el.remove());
       status.textContent = data.demo === 1 ? 'DEMO DATA' : 'PLAN % USED';
       status.classList.remove('linkDown');
