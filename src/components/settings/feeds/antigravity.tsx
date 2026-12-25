@@ -55,7 +55,7 @@ export function Antigravity({ heading }: { heading: RefObject<HTMLDivElement | n
   };
 
   return (
-    <div ref={heading} tabIndex={-1} aria-label="Antigravity" role="group" className="flex scroll-mt-16 flex-col gap-4 rounded-md">
+    <div ref={heading} tabIndex={-1} aria-label="Antigravity" role="group" className="flex scroll-mt-4 flex-col gap-4 rounded-md">
       <Card>
         <CardHeader title="Antigravity" description="Two feeds: the Gemini models, and the Claude and GPT models. Where is Google's agy command signed in?" icon="lift" />
         <Segmented label="Where agy runs" hideLabel options={WAYS} value={where} onValueChange={setPicked} className="mb-4" />

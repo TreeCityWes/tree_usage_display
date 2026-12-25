@@ -114,7 +114,7 @@ export function AppearanceSection() {
             <StageControls {...{ view, onView: setView, readings, sample, onSample: setSample }} />
           </div>
 
-          <div ref={tabs} className="scroll-mt-(--stage-h,1rem)">
+          <div ref={tabs} className="scroll-mt-(--stage-h,1rem) [&_:is(button,input,select)]:scroll-mt-(--stage-h,1rem)">
           <Tabs
             label="Change the look"
             value={tab}

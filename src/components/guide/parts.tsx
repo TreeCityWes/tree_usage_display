@@ -5,7 +5,7 @@ import { CopyButton, Icon, type IconName } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 /** Space kept above a section when a link jumps to it: the section strip sits there on phones. */
-export const JUMP = "scroll-mt-20 md:scroll-mt-6";
+export const JUMP = "scroll-mt-6";
 
 /** One chapter of the guide. Its heading links to itself. */
 export function Section({ id, title, intro, children }: { id: string; title: string; intro?: ReactNode; children: ReactNode }) {

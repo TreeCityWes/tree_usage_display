@@ -145,6 +145,17 @@
   html:has([data-app-nav]) {
     scrollbar-gutter: stable;
   }
+  /* What is focused or jumped to stops clear of the section strip and the tab bar. */
+  @media (width < 64rem) {
+    html:has([data-app-nav]) {
+      scroll-padding-top: 3.5rem;
+    }
+  }
+  @media (width < 48rem) {
+    html:has([data-app-nav]) {
+      scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+    }
+  }
 }
 
 /* Short instrument labels only: one to three words, never a sentence. */

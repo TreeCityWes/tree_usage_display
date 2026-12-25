@@ -70,7 +70,7 @@ export function ProviderGallery({ search, isTracked }: { search: RefObject<HTMLI
           placeholder="Search, such as Claude or Gemini"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="h-10 w-full min-w-0 scroll-mt-24 rounded-sm border border-edge bg-well pr-3 pl-10 text-base text-text placeholder:text-dim focus-visible:border-focus focus-visible:outline-offset-0 sm:text-sm"
+          className="h-10 w-full min-w-0 scroll-mt-8 rounded-sm border border-edge bg-well pr-3 pl-10 text-base text-text placeholder:text-dim focus-visible:border-focus focus-visible:outline-offset-0 sm:text-sm"
         />
       </div>
       <p role="status" className="sr-only">

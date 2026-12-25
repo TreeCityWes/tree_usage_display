@@ -46,7 +46,7 @@ function FeedRow({ feed, configured, offScreen, place, onMove, drag, handle, hel
     <li
       data-feed-row={feed.id}
       className={cn(
-        "relative scroll-mt-16 border-b border-line bg-panel last:border-b-0 sm:first:rounded-t-md sm:last:rounded-b-md",
+        "relative scroll-mt-4 border-b border-line bg-panel last:border-b-0 sm:first:rounded-t-md sm:last:rounded-b-md",
         drag.dragging ? "z-10 rounded-sm bg-raised shadow-float ring-1 ring-edge" : drag.moving && "transition-transform duration-150 motion-reduce:transition-none",
       )}
       style={drag.shift ? { transform: `translateY(${drag.shift}px)` } : undefined}
