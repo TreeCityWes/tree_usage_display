@@ -182,7 +182,7 @@ async function compact(state: Cache, now: number): Promise<void> {
     return;
   }
   const tmp = `${state.file}.tmp`;
-  await writeFile(tmp, points.map((p) => `${JSON.stringify(p)}\n`).join(""));
+  await writeFile(tmp, points.map((p) => `${JSON.stringify(p)}\n`).join(""), { mode: 0o600 });
   const handle = await open(tmp, "r+");
   try {
     await handle.sync();
@@ -272,7 +272,7 @@ export async function recordHistory(
       );
       if (points.length > 0) {
         await mkdir(dataDir(), { recursive: true });
-        await appendFile(state.file, (state.torn ? "\n" : "") + points.map((p) => `${JSON.stringify(p)}\n`).join(""));
+        await appendFile(state.file, (state.torn ? "\n" : "") + points.map((p) => `${JSON.stringify(p)}\n`).join(""), { mode: 0o600 });
         const info = await stat(state.file);
         state.size = info.size;
         state.mtimeMs = info.mtimeMs;

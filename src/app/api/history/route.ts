@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
-import { readSessionGuard } from "@/lib/admin-auth";
+import { adminGuard, readSessionGuard } from "@/lib/admin-auth";
 import { HISTORY_RETENTION_DAYS, HISTORY_SERIES_POINTS, readHistory } from "@/lib/history";
 import { readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-/** Recorded usage: `?days=1..90` (default 7), `?feed=<id>` for one feed, `?detail=full` for every point. The shape is HistoryPayload. */
+/**
+ * Closed even without a DEVICE_TOKEN, unlike the live numbers: three months of readings show when
+ * someone works, sleeps and is away. Only signed-in pages use it.
+ *
+ * Recorded usage: `?days=1..90` (default 7), `?feed=<id>` for one feed, `?detail=full` for every point. The shape is HistoryPayload.
+ */
 export async function GET(request: Request) {
-  const denied = readSessionGuard(request);
+  const denied = process.env.DEVICE_TOKEN ? readSessionGuard(request) : await adminGuard(request);
   if (denied) return denied;
 
   const params = new URL(request.url).searchParams;

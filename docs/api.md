@@ -41,7 +41,7 @@ The same feeds in full, for the dashboard: every limit with its reset time as mi
 | `detail=full` | Every stored point. Otherwise at most 500 for each limit, with the peaks kept |
 
 ```bash
-curl "$SERVER/api/history?feed=claude&days=30"
+curl -H "X-Quota-Token: $QUOTA_TOKEN" "$SERVER/api/history?feed=claude&days=30"
 ```
 
 ```json

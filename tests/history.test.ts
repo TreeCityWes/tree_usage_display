@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -213,21 +213,33 @@ describe("history", () => {
       return GET(new Request(`http://localhost/api/history${query}`, { headers }));
     };
 
+    const as = (token: string) => ({ "x-quota-token": token });
+    afterEach(() => {
+      delete process.env.DEVICE_TOKEN;
+      delete process.env.QUOTA_TOKEN;
+    });
+
     it("validates days and feed", async () => {
-      for (const days of ["0", "91", "1.5", "-1", "x", ""]) expect((await get(`?days=${days}`)).status, days).toBe(400);
-      expect((await get("?feed=nope")).status).toBe(404);
-      const body = (await (await get("?days=90&feed=claude")).json()) as { from: number; to: number };
+      process.env.QUOTA_TOKEN = "admin";
+      for (const days of ["0", "91", "1.5", "-1", "x", ""]) expect((await get(`?days=${days}`, as("admin"))).status, days).toBe(400);
+      expect((await get("?feed=nope", as("admin"))).status).toBe(404);
+      const body = (await (await get("?days=90&feed=claude", as("admin"))).json()) as { from: number; to: number };
       expect(body.to - body.from).toBe(90 * DAY);
     });
 
-    it("uses the snapshot's read guard", async () => {
+    it("takes the snapshot's token, but is closed without one", async () => {
+      process.env.QUOTA_TOKEN = "admin";
+      expect((await get()).status).toBe(401);
       process.env.DEVICE_TOKEN = "reader";
-      try {
-        expect((await get()).status).toBe(401);
-        expect((await get("", { "x-quota-token": "reader" })).status).toBe(200);
-      } finally {
-        delete process.env.DEVICE_TOKEN;
-      }
+      expect((await get()).status).toBe(401);
+      expect((await get("", as("reader"))).status).toBe(200);
+      expect((await get("", as("admin"))).status).toBe(200);
+    });
+
+    it.skipIf(process.platform === "win32")("keeps the file private", async () => {
+      const { recordHistory } = await load();
+      await recordHistory(reading(10, T0), T0, claude);
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
     });
   });
 

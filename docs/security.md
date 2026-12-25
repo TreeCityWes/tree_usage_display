@@ -58,7 +58,8 @@ A [reporter](reporters.md) has its own kind of token, made in Settings. It can s
 | `/api/auth/password` | A session and the current password. Wrong ones count toward the sign-in lockout |
 | `/api/auth/logout-all` | A session **or** `QUOTA_TOKEN` |
 | `POST /api/readings` | A reporter's own token in `X-Reporter-Token`. No other access works here |
-| `GET /api/snapshot`, `/api/history`, `/api/collect`, `/api/health` | Nothing, unless `DEVICE_TOKEN` is set. Then a session, that token or `QUOTA_TOKEN` |
+| `GET /api/history` | A session, `QUOTA_TOKEN` or `DEVICE_TOKEN`. Never open: months of readings show when you are at your desk |
+| `GET /api/snapshot`, `/api/collect`, `/api/health` | Nothing, unless `DEVICE_TOKEN` is set. Then a session, that token or `QUOTA_TOKEN` |
 | `GET /api/device`, `GET /api/firmware/image` | Nothing, unless `DEVICE_TOKEN` is set. Then that token or `QUOTA_TOKEN` |
 | `/display` | No password. It reads `/api/device` like the CYD. With `DEVICE_TOKEN` set, it uses the browser's session |
 | `/reporter.mjs` | Nothing. It is the public script from this project and holds no secret |
