@@ -73,6 +73,13 @@ export function toCollectorError(err: unknown, timeoutMs?: number): CollectorErr
   if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
     return new CollectorError(`Timed out${timeoutMs ? ` after ${timeoutMs}ms` : ""}`, undefined, { code: "network" });
   }
+  // "Headers.append: "Bearer <the whole key>" is an invalid header value." With the key broken by the
+  // line break that made it invalid, no redaction can be trusted to find all of it.
+  if (err instanceof TypeError && /header value|ByteString/i.test(err.message)) {
+    return new CollectorError("The saved key has a line break or another character that no key contains. Paste it again.", undefined, {
+      code: "key-rejected",
+    });
+  }
   const node = networkCode(err);
   const message = err instanceof Error && err.message ? err.message : "Request failed";
   return new CollectorError(node && !message.includes(node) ? `${message} (${node})` : message, undefined, {

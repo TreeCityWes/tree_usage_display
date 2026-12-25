@@ -11,7 +11,7 @@ import {
   PROVIDER_ACCESS,
   sameCause,
 } from "@/lib/collectors/health";
-import { CollectorError, redactValues, sanitizeError, toCollectorError } from "@/lib/collectors/http";
+import { CollectorError, fetchJson, redactValues, sanitizeError, toCollectorError } from "@/lib/collectors/http";
 import { nextHealthLog } from "@/lib/collectors/run";
 import { failureDelay } from "@/lib/collectors/schedule";
 import { zaiRefusal } from "@/lib/collectors/zai";
@@ -66,6 +66,14 @@ describe("network failures", () => {
   it("counts an abort as the network and a bug as unknown", () => {
     expect(toCollectorError(new DOMException("aborted", "AbortError"), 8000)).toMatchObject({ code: "network", message: "Timed out after 8000ms" });
     expect(toCollectorError(new TypeError("x is not a function")).code).toBe("unknown");
+  });
+
+  it("never repeats a key that cannot be sent", async () => {
+    // A key pasted from a wrapped terminal line.
+    const key = `sk-or-v1-${"0123456789abcdef".repeat(3)}\ntail-of-key`;
+    const err = await fetchJson("http://127.0.0.1:1", { headers: { authorization: `Bearer ${key}` } }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "key-rejected", message: expect.stringContaining("line break") });
+    expect((err as Error).message).not.toMatch(/tail|0123/);
   });
 });
 
