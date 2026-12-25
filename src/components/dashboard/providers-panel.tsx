@@ -33,13 +33,17 @@ export function ProvidersPanel({ collectors, checks, now, onOpen }: { collectors
   const age = collectors.lastAt === null ? "not checked yet" : `checked ${ago(Math.max(0, now - collectors.lastAt))}`;
   const state = running.size > 0
     ? `Waiting for ${running.size === 1 ? "one answer" : `${running.size} answers`}`
-    : `${bad > 0 ? `${total - bad} of ${total} reporting` : total === 1 ? "Reporting" : `All ${total} reporting`}, ${age}`;
+    : bad > 0 ? `${total - bad} of ${total} reporting` : total === 1 ? "Reporting" : `All ${total} reporting`;
   return (
     <Card pad="none" className="p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="font-heading text-base leading-snug font-semibold text-text">Providers</h2>
-          <p role="status" className="mt-0.5 text-[0.8125rem] text-balance text-dim">{state}</p>
+          <p className="mt-0.5 text-[0.8125rem] text-balance text-dim">
+            {/* The age ticks on its own, so it stays outside what is announced. */}
+            <span role="status">{state}</span>
+            {running.size === 0 && `, ${age}`}
+          </p>
         </div>
         <Button size="sm" icon="refresh" busy={running.size > 0} onClick={checkAll}>{running.size > 0 ? "Checking" : total === 1 ? "Check now" : "Check all"}</Button>
       </div>

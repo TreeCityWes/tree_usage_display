@@ -57,13 +57,13 @@ const LINK: Record<ConnectionState, { icon: IconName; label: string; className: 
   down: { icon: "unlink", label: "Not connected", className: "text-crit" },
 };
 
-/** The header's status slot: is this page getting readings, and how old are they. */
+/** The header's status slot: is this page getting readings, and how old are they. Only a change of state is announced, not the passing minutes. */
 export function ConnectionStatus({ state, detail }: { state: ConnectionState; detail?: ReactNode }) {
   const s = LINK[state];
   return (
-    <span role="status" className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
+    <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
       <Icon name={s.icon} size={16} className={s.className} />
-      <span className={cn("font-semibold", s.className)}>{s.label}</span>
+      <span role="status" className={cn("font-semibold", s.className)}>{s.label}</span>
       {detail && <span className="hidden text-dim sm:inline">{detail}</span>}
     </span>
   );
