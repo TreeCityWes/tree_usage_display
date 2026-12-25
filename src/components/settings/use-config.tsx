@@ -2,8 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { DEFAULT_FACE_KEY, findFace } from "@/lib/faces";
-import { faceColorways, THEME_PRESETS } from "@/lib/theme";
 import type { CollectorProviderStatus, CollectorStatus, WindowKey } from "@/lib/types";
+import { editsFor, editsPatch, mergeEdits, NO_EDITS, withEdits, type Edits } from "./edits";
 import { RESTORABLE_SOURCES, SOURCE_PROVIDER } from "./providers";
 import {
   EMPTY_FEED_DRAFT,
@@ -18,21 +18,6 @@ import {
 } from "./types";
 
 export const TITLE_MAX = 14;
-
-/** The PATCH body only carries the fields /config owns. */
-function feedPatches(feeds: ConfigFeed[]) {
-  return feeds.map((feed) => ({
-    id: feed.id,
-    label: feed.label,
-    short: feed.short,
-    color: feed.color,
-    ghost: feed.ghost,
-    group: feed.group,
-    enabled: feed.enabled,
-    warnAt: feed.warnAt,
-    critAt: feed.critAt,
-  }));
-}
 
 /** Auth rides the HttpOnly session cookie, so every write just declares JSON. */
 const JSON_HEADERS = { "content-type": "application/json" } as const;
@@ -82,15 +67,30 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const saveTimer = useRef<number | null>(null);
-  const pending = useRef<{ title: string; feeds: ConfigFeed[] } | null>(null);
+  /** Changed here and not sent yet. */
+  const edits = useRef<Edits>(NO_EDITS);
+  /** Refused or lost: still on screen, so the next edit takes them along. */
+  const failed = useRef<Edits>(NO_EDITS);
+  /** One request at a time: every answer replaces the local form, so an old one must not arrive after a newer. */
+  const requests = useRef<Promise<unknown>>(Promise.resolve());
   /** Last server-acknowledged config, for snapping optimistic controls back on failure. */
   const lastConfig = useRef<ConfigPayload | null>(null);
 
+  const inTurn = useCallback(<T,>(request: () => Promise<T>): Promise<T> => {
+    const run = requests.current.then(request, request);
+    requests.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
   const applyConfig = useCallback((next: ConfigPayload) => {
     lastConfig.current = next;
+    // What was typed since this answer was asked for stays as typed, unless its feed is gone.
+    edits.current = editsFor(next.feeds, edits.current);
+    failed.current = editsFor(next.feeds, failed.current);
+    const shown = withEdits(next, mergeEdits(failed.current, edits.current));
     setConfig(next);
-    setTitle(next.title);
-    setFeeds(next.feeds);
+    setTitle(shown.title);
+    setFeeds(shown.feeds);
     setDemo(next.demo);
     setDemoFull(next.demoMode === "full");
     setQuiet(next.quiet);
@@ -117,15 +117,30 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(
+    () =>
+      inTurn(async () => {
+        try {
+          const res = await fetch("/api/config", { cache: "no-store" });
+          const data = (await res.json()) as ConfigPayload & { error?: string };
+          if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+          failed.current = NO_EDITS;
+          applyConfig(data);
+          setError(null);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not load the configuration.");
+        }
+      }),
+    [applyConfig, inTurn],
+  );
+
+  /** Takes in what another tab or device changed. Silent: nobody asked for it, so nobody needs to hear that it failed. */
+  const catchUp = useCallback(async () => {
     try {
       const res = await fetch("/api/config", { cache: "no-store" });
-      const data = (await res.json()) as ConfigPayload & { error?: string };
-      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-      applyConfig(data);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load the configuration.");
+      if (res.ok) applyConfig((await res.json()) as ConfigPayload);
+    } catch {
+      // The page keeps what it has.
     }
   }, [applyConfig]);
 
@@ -139,23 +154,21 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(kick);
   }, [load, loadCollectors]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Debounced edits must not die with the page, whether it is left for another one here or closed.
+    const flush = () => {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      // Debounced edits must not die with the page — flush them on the way out.
-      const patch = pending.current;
-      pending.current = null;
-      if (patch) {
-        void fetch("/api/config", {
-          method: "PATCH",
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ title: patch.title, feeds: feedPatches(patch.feeds) }),
-          keepalive: true,
-        }).catch(() => {});
-      }
-    },
-    [],
-  );
+      saveTimer.current = null;
+      const patch = editsPatch(edits.current);
+      edits.current = NO_EDITS;
+      if (patch) void fetch("/api/config", { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify(patch), keepalive: true }).catch(() => {});
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   /** Success notes expire on their own; errors stay until resolved. */
   useEffect(() => {
@@ -169,13 +182,17 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     const tick = () => {
       if (!document.hidden) void loadCollectors();
     };
+    const back = () => {
+      tick();
+      if (!document.hidden && lastConfig.current) void inTurn(catchUp);
+    };
     const timer = window.setInterval(tick, 20000);
-    document.addEventListener("visibilitychange", tick);
+    document.addEventListener("visibilitychange", back);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", back);
     };
-  }, [loadCollectors]);
+  }, [catchUp, inTurn, loadCollectors]);
 
   /** A pending DELETE confirmation quietly disarms if left alone. */
   useEffect(() => {
@@ -184,7 +201,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [confirmDelete]);
 
-  /** The bare request. Everything but the queue itself goes through `saveConfig`, which flushes first. */
+  /** The bare request. Only call it in turn (`inTurn`). */
   const sendPatch = useCallback(
     async (patch: ConfigPatch) => {
       setBusy(true);
@@ -196,6 +213,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json()) as ConfigPayload & { error?: string };
         if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
+        failed.current = NO_EDITS;
         applyConfig(data);
         setError(null);
         setNote("Saved.");
@@ -212,62 +230,54 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * Debounced so typing does not fire a request per keystroke. The whole edited
-   * form goes with every flush, so a second edit landing inside the debounce
-   * window cannot drop the first one.
-   */
-  const queueSave = useCallback(
-    (next: { title: string; feeds: ConfigFeed[] }) => {
-      pending.current = next;
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => {
-        const patch = pending.current;
-        pending.current = null;
-        if (!patch) return;
-        void sendPatch({ title: patch.title, feeds: feedPatches(patch.feeds) });
-      }, 600);
-    },
-    [sendPatch],
-  );
-
-  /**
-   * Adding or deleting a feed replaces the local form with the server's answer, and a
-   * queued rename for a deleted feed would 404 — so send what is pending first.
+   * Sends the title and feed edits that are waiting. Adding or deleting a feed
+   * does this first, and an edit of a feed about to go would 404 (`dropId`).
    */
   const flushQueuedSave = useCallback(
-    async (dropId?: string) => {
+    (dropId?: string) => {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
-      const patch = pending.current;
-      pending.current = null;
-      if (!patch) return;
-      await sendPatch({
-        title: patch.title,
-        feeds: feedPatches(patch.feeds.filter((feed) => feed.id !== dropId)),
+      return inTurn(async () => {
+        const batch = edits.current;
+        const patch = editsPatch(batch, dropId);
+        edits.current = NO_EDITS;
+        if (!patch) return;
+        if (await sendPatch(patch)) return;
+        failed.current = mergeEdits(failed.current, batch);
+        // Refused, not lost: perhaps because another tab deleted a feed. Then the rest can still be saved.
+        await catchUp();
+        const known = new Set(lastConfig.current?.feeds.map((feed) => feed.id));
+        if (Object.keys(batch.feeds).every((id) => id === dropId || known.has(id))) return;
+        const rest = editsPatch(failed.current);
+        if (rest) await sendPatch(rest);
+        setError("That feed was deleted in another window, so there was nothing left to change.");
       });
     },
-    [sendPatch],
+    [catchUp, inTurn, sendPatch],
   );
 
-  /**
-   * Queued edits go first: the answer to this patch replaces the local form, so
-   * a rename still waiting in the debounce would be painted over.
-   */
+  /** Debounced so typing does not fire a request per keystroke. */
+  const queueEdit = (edit: Edits) => {
+    edits.current = mergeEdits(mergeEdits(failed.current, edits.current), edit);
+    failed.current = NO_EDITS;
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => void flushQueuedSave(), 600);
+  };
+
   const saveConfig = async (patch: ConfigPatch) => {
     await flushQueuedSave();
-    return sendPatch(patch);
+    return inTurn(() => sendPatch(patch));
   };
 
   const onTitle = (next: string) => {
     const trimmed = next.slice(0, TITLE_MAX);
     setTitle(trimmed);
-    queueSave({ title: trimmed, feeds });
+    queueEdit({ title: trimmed, feeds: {} });
   };
 
   const onFeed = (id: string, patch: Partial<ConfigFeed>) => {
-    const next = feeds.map((feed) => (feed.id === id ? { ...feed, ...patch } : feed));
-    setFeeds(next);
-    queueSave({ title, feeds: next });
+    setFeeds((prev) => prev.map((feed) => (feed.id === id ? { ...feed, ...patch } : feed)));
+    queueEdit({ feeds: { [id]: patch } });
   };
 
   const onDemo = async (next: boolean) => {
@@ -298,51 +308,6 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     setApiOnScreens(next);
     const ok = await saveConfig({ apiOnScreens: next });
     if (!ok && lastConfig.current) setApiOnScreens(lastConfig.current.apiOnScreens !== false);
-  };
-
-  const onTheme = async (next: string, bg = customBg, glow = customGlow) => {
-    setThemeKey(next);
-    if (next === "custom") {
-      setCustomBg(bg);
-      setCustomGlow(glow);
-    }
-    const patch: { theme: string; customBg?: string; customGlow?: string } = { theme: next };
-    if (next === "custom") {
-      patch.customBg = bg;
-      patch.customGlow = glow;
-    }
-    const ok = await saveConfig(patch);
-    if (!ok && lastConfig.current) {
-      setThemeKey(lastConfig.current.theme ?? "phosphor");
-    }
-  };
-
-  const onCustomColor = async (which: "bg" | "glow", value: string) => {
-    const bg = which === "bg" ? value : customBg;
-    const glow = which === "glow" ? value : customGlow;
-    if (which === "bg") setCustomBg(value);
-    else setCustomGlow(value);
-    await saveConfig({ theme: "custom", customBg: bg, customGlow: glow });
-  };
-
-  /**
-   * A new face brings its own first colorway, unless the theme is already one
-   * of its colorways or a classic preset or custom (those suit every face).
-   * Face and theme go in one patch, so the screens never paint a half-switch.
-   */
-  const onFace = async (next: string) => {
-    if (next === faceKey) return;
-    const own = faceColorways(next);
-    const themeSuits =
-      themeKey === "custom" || THEME_PRESETS.some((preset) => preset.key === themeKey) || own.some((c) => c.key === themeKey);
-    const nextTheme = themeSuits ? undefined : (own[0]?.key ?? "phosphor");
-    setFaceKey(next);
-    if (nextTheme) setThemeKey(nextTheme);
-    const ok = await saveConfig(nextTheme ? { face: next, theme: nextTheme } : { face: next });
-    if (!ok && lastConfig.current) {
-      setFaceKey(findFace(lastConfig.current.face).key);
-      setThemeKey(lastConfig.current.theme ?? "phosphor");
-    }
   };
 
   const commitPollInterval = async (sec: number) => {
@@ -421,7 +386,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const feedRequest = async (init: RequestInit & { url?: string }, okNote: string) => {
+  const feedRequest = (init: RequestInit & { url?: string }, okNote: string) => inTurn(async () => {
     setBusy(true);
     try {
       const { url = "/api/config", ...rest } = init;
@@ -439,7 +404,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   const addManualFeed = async () => {
     await flushQueuedSave();
@@ -599,12 +564,9 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     demoFull,
     onDemoFull,
     faceKey,
-    onFace,
     themeKey,
-    onTheme,
     customBg,
     customGlow,
-    onCustomColor,
     feeds,
     onFeed,
     thresholdDrafts,

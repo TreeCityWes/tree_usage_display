@@ -148,18 +148,15 @@ export type ConfigContextValue = {
   demoFull: boolean;
   onDemoFull: (next: boolean) => Promise<void>;
 
-  /* Appearance */
+  /* Appearance: what is stored. The section itself saves a look with `saveConfig`. */
   faceKey: string;
-  onFace: (next: string) => Promise<void>;
   themeKey: string;
-  onTheme: (next: string) => Promise<void>;
   customBg: string;
   customGlow: string;
-  onCustomColor: (which: "bg" | "glow", value: string) => Promise<void>;
 
   /* Feeds */
   feeds: ConfigFeed[];
-  /** Local edit plus a debounced save of the whole form. */
+  /** Shown at once, saved after a pause in typing; only the changed fields are sent. */
   onFeed: (id: string, patch: Partial<ConfigFeed>) => void;
   /** Keyed `feedId:warnAt` / `feedId:critAt`. */
   thresholdDrafts: Drafts;
