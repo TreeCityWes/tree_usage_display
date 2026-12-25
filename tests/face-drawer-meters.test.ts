@@ -236,12 +236,10 @@ it("paints cards with palette roles, including the light colorways", () => {
 it("snaps the needle and holds a crit lamp still", () => {
   const live = render([reading], 827, 311, false, THEME_PRESETS[0], { ambient: "live", motion: { snap: false, selfTest: false, startAt: null } });
   expect(live).toContain("700ms");
-  expect(live).toContain("560ms");
   const snapped = render([reading], 827, 311, false, THEME_PRESETS[0], { ambient: "live", motion: { snap: true, selfTest: false, startAt: null } });
   expect(snapped).not.toContain("700ms");
-  expect(snapped).not.toContain("560ms");
   expect(snapped).toContain("transition:none");
   const held = render([reading], 827, 311, false, THEME_PRESETS[0], { ambient: "static", motion: { snap: false, selfTest: false, startAt: null } });
-  expect(held).toContain("opacity:0.5");
-  expect(held).not.toContain("560ms");
+  // Red is never drawn weaker than amber: no lamp blinks or dims.
+  for (const html of [live, held]) expect(html).not.toMatch(/lamp|opacity:0\.[45]/);
 });

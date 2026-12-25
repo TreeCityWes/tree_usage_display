@@ -32,15 +32,15 @@ describe("window clock", () => {
 
 describe("pace words", () => {
   it("names the side of an even spend", () => {
-    expect(paceWords(win("5H", 62, 150))).toBe("12 over pace");
-    expect(paceWords(win("5H", 40, 150))).toBe("10 under pace");
+    expect(paceWords(win("5H", 62, 150))).toBe("12% over pace");
+    expect(paceWords(win("5H", 40, 150))).toBe("10% under pace");
     expect(paceWords(win("5H", 51, 150))).toBe("on pace");
     expect(paceWords(win("5H", 1250, 150))).toBe("far over pace");
     expect(paceWords(win("BAL", 40))).toBe("");
   });
 
   it("is looser and marked when the length is assumed", () => {
-    expect(paceWords(win("M", 70, 15 * 1440))).toBe("~20 over pace");
+    expect(paceWords(win("M", 70, 15 * 1440))).toBe("~20% over pace");
     expect(paceWords(win("M", 54, 15 * 1440))).toBe("about on pace");
   });
 });
@@ -64,8 +64,8 @@ describe("words", () => {
   it("orders a feed's notes: state, projection, reset, pace, money, the rest", () => {
     const texts = (f: DeviceFeed, withReset = true) => feedNotes(f, withReset).map((n) => n.text);
     expect(texts(feed([]))).toEqual(["No reading yet"]);
-    expect(texts(feed([win("5H", 62, 150), win("W", 20, 900)], { eta: "OUT ~3PM" }))).toEqual(["Out ~3PM", "5H resets in 2h 30m", "12 over pace", "W 20%"]);
-    expect(texts(feed([win("5H", 62, 150)]), false)).toEqual(["12 over pace"]);
+    expect(texts(feed([win("5H", 62, 150), win("W", 20, 900)], { eta: "OUT ~3PM" }))).toEqual(["Out ~3PM", "5H resets in 2h 30m", "12% over pace", "W 20%"]);
+    expect(texts(feed([win("5H", 62, 150)]), false)).toEqual(["12% over pace"]);
     // A stale reading projects nothing and judges no pace.
     expect(texts(feed([win("5H", 62, 150)], { st: 1, eta: "OUT ~3PM" }))).toEqual(["Stale, not updating", "5H resets in 2h 30m"]);
     expect(texts(feed([win("5H", 0, undefined, { i: 1 })]))).toEqual(["No session running"]);

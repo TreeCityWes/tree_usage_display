@@ -129,12 +129,9 @@ function lampKind(quiet: boolean, dormant: boolean, lv: AlertLevel): "off" | "di
   return "off";
 }
 
-function lampVisual(kind: "off" | "dim" | "warn" | "crit", spec: ThemeSpec, ambient: FaceProps["ambient"], snap: boolean) {
-  const color = kind === "crit" ? spec.crit : kind === "warn" ? spec.warn : kind === "dim" ? spec.dim : spec.bg;
-  if (kind !== "crit" || snap || ambient !== "live") {
-    return { color, opacity: kind === "crit" && ambient === "static" && !snap ? 0.5 : 1, animation: undefined as string | undefined };
-  }
-  return { color, opacity: 1, animation: "filament-bay-lamp 560ms linear infinite" };
+/** Steady: a plan can be red for a day, and a lamp that blinks that long looks like the dimmer one half the time. */
+function lampColor(kind: "off" | "dim" | "warn" | "crit", spec: ThemeSpec): string {
+  return kind === "crit" ? spec.crit : kind === "warn" ? spec.warn : kind === "dim" ? spec.dim : spec.bg;
 }
 
 function Screw({ x, y, s, spec }: { x: number; y: number; s: number; spec: ThemeSpec }) {
@@ -209,7 +206,6 @@ type BayProps = {
   rows: readonly DeviceWindow[];
   role: "a" | "b";
   offline: boolean;
-  ambient: FaceProps["ambient"];
   snap: boolean;
   delay: number;
   sig: string;
@@ -219,7 +215,7 @@ type BayProps = {
   onSelect?: () => void;
 };
 
-const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, offline, ambient, snap, delay, button, label, detail, onSelect }: BayProps) {
+const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, offline, snap, delay, button, label, detail, onSelect }: BayProps) {
   const glass = spec.key === "filament-bay-vfd";
   const state = feedState(feed);
   const quiet = offline || state !== null;
@@ -230,7 +226,7 @@ const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, off
   const sideWin = !detail ? rows.find((row) => !isIdle(row)) : undefined;
   const side = sideWin && chrome.foot.w >= 80 && chrome.foot.h >= 8 ? Math.min(120, Math.floor(chrome.foot.w * 0.42)) : 0;
   const dormant = !primary || isIdle(primary);
-  const lamp = lampVisual(lampKind(quiet, windows.length === 0 || windows.every(isIdle), lampLevel(feed)), spec, ambient, snap);
+  const lamp = lampColor(lampKind(quiet, windows.length === 0 || windows.every(isIdle), lampLevel(feed)), spec);
   const chars = !primary ? [" ", " "] : isIdle(primary) ? [...IDLE_TUBES] : percentTubes(primary.p);
   const on = filamentOn(spec, primary?.lv ?? "ok", role, quiet || !primary || isIdle(primary));
   const ca = Number.isFinite(feed.ca) ? (feed.ca as number) : 90;
@@ -269,7 +265,7 @@ const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, off
         {title}
       </span>
       <span aria-hidden style={{ position: "absolute", left: chrome.lamp.x, top: chrome.lamp.y, width: chrome.lamp.w, height: chrome.lamp.h, boxSizing: "border-box", border: `1px solid ${spec.line}`, background: spec.bg }}>
-        <span style={{ display: "block", width: "100%", height: "100%", background: lamp.color, opacity: lamp.opacity, animation: lamp.animation }} />
+        <span style={{ display: "block", width: "100%", height: "100%", background: lamp }} />
       </span>
       <span style={{ position: "absolute", left: chrome.digits.x, top: chrome.digits.y, width: chrome.digits.w, height: chrome.digits.h, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <Digits chars={chars} on={on} spec={spec} maxW={chrome.digits.w} maxH={chrome.digits.h} glass={glass} ornament={chrome.ornament} blank={!primary ? (state ?? "waiting") : isIdle(primary) ? IDLE_WORD : undefined} />
@@ -299,7 +295,7 @@ const Bay = memo(function Bay({ spec, box, title, feed, primary, rows, role, off
       {body}
     </button>
   );
-}, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.ambient === b.ambient && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.detail === b.detail && a.role === b.role && a.label === b.label);
+}, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.detail === b.detail && a.role === b.role && a.label === b.label);
 
 function EmptyBay({ spec, box }: { spec: ThemeSpec; box: Box }) {
   return (
@@ -327,7 +323,7 @@ function headerBits(feed: DeviceFeed, quiet: boolean): { text: string; tone: "wa
  * glass window. Digits use the corrected verticals-between-horizontals map.
  * `selectedId` is only for static previews; the live face keeps the tap itself.
  */
-export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
+export function FilamentBayFace({ feeds, spec, width, height, offline, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
   void fontEpoch;
   const [picked, pick] = useFeedFocus(feeds);
   const activeId = selectedId !== undefined ? selectedId : picked;
@@ -342,7 +338,7 @@ export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, 
   const quietSelected = selected ? offline || feedState(selected) !== null : false;
   return (
     <div style={root}>
-      <style>{`@keyframes filament-bay-lamp{0%,49%{opacity:1}50%,100%{opacity:0.4}}.filament-bay-can{outline:none}.filament-bay-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
+      <style>{`.filament-bay-can{outline:none}.filament-bay-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
       {feeds.length === 0 && (
         <div style={{ position: "absolute", inset: 8, background: spec.panel, border: `1px solid ${spec.line}`, color: dimOn(spec, spec.panel), display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, letterSpacing: "0.12em" }}>
           EMPTY
@@ -364,7 +360,6 @@ export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, 
             rows={feed.w.filter((w) => w !== primary).slice(0, 2)}
             role="a"
             offline={offline}
-            ambient={ambient}
             snap={motion.snap}
             delay={delay}
             sig={feedSig(feed)}
@@ -397,7 +392,6 @@ export function FilamentBayFace({ feeds, spec, width, height, offline, ambient, 
                 rows={[]}
                 role={i === 0 ? "a" : "b"}
                 offline={offline}
-                ambient={ambient}
                 snap={motion.snap}
                 delay={delay}
                 sig={`${feedSig(selected)}#${win?.k ?? "wait"}`}

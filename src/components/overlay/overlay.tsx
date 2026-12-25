@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { Dial, Digits, type GlyphInk } from "@/components/glyphs";
 import { Icon } from "@/components/ui/icon";
 import { useMotion, type MotionEntry, type MotionOptions } from "@/components/use-motion";
-import { TWEEN_MS, type Sample } from "@/lib/motion";
+import { levelIndex, LEVELS, TWEEN_MS, type Sample } from "@/lib/motion";
 import { BAR_CELLS, digitLayout, litCount } from "@/lib/segments";
 import { isIdle } from "@/lib/tile-layout";
 import type { DevicePayload, DeviceWindow } from "@/lib/types";
@@ -106,7 +106,12 @@ function useSamples(r: Reading, ctx: Ctx, kind: "dial" | "bar" = "bar") {
     windows.map((w) => entryOf(r, w, kind)),
     ctx.motion,
   );
-  return (w: DeviceWindow) => sample(entryOf(r, w, kind));
+  return (w: DeviceWindow) => {
+    const s = sample(entryOf(r, w, kind));
+    // The forecast can put a limit in amber or red before its marks do, as on every other screen.
+    const own = LEVELS.indexOf(w.lv);
+    return s && own > levelIndex(w.p, r.wa, r.ca) && own > s.level ? { ...s, level: own as Sample["level"] } : s;
+  };
 }
 
 /** Glyph colours: the needle is always the text colour, and old numbers carry no level. */

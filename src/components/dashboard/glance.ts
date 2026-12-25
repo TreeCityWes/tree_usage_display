@@ -1,4 +1,4 @@
-import { bestToUse, feedOutlook, runOutKind, runOuts, type FeedOutlook, type Suggestion, type WindowOutlook } from "@/lib/insights";
+import { bestToUse, feedOutlook, runOutKind, runOuts, spareText, type FeedOutlook, type Suggestion, type WindowOutlook } from "@/lib/insights";
 import { STALE_FEED_MS } from "@/lib/quotas";
 import { ETA_AHEAD_MS } from "@/lib/showreel";
 import { WINDOW_KEYS, type DevicePayload, type FeedSnapshot, type WindowKey, type WindowSnapshot } from "@/lib/types";
@@ -162,7 +162,8 @@ export function nextAnswer(list: Entry[], now: number, suggestions: Suggestion[]
       ? { feedId: null, title: "Cannot tell right now", tone: "none", text: "No plan has a fresh reading to compare." }
       : { feedId: null, title: "No plans to compare", tone: "none", text: "Feeds paid by use are never suggested." };
   }
-  const value = `${Math.round(best.left)}% left`;
+  // The figure Insights ranks by; how much is left is in the sentence.
+  const value = `${spareText(best.spare)} even pace`;
   if (best.status === "ready") {
     // The ranking puts a plan with room first, so a tight one here means none has any.
     const lead = best.tight ? (suggestions.length > 1 ? "No plan has room to spare, and this one has the most left for its time. " : "Your only plan with a reading. ") : "";

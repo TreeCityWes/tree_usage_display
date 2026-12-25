@@ -9,7 +9,7 @@ import { feedHref } from "./use-panel";
 
 const TONE = { ok: "text-ok", warn: "text-warn", crit: "text-crit", none: "text-dim" };
 
-function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: IconName; answer: Answer; onOpen: (href: string) => void }) {
+function AnswerCell({ label, icon, answer, brief, onOpen }: { label: string; icon: IconName; answer: Answer; brief?: boolean; onOpen: (href: string) => void }) {
   return (
     <section
       aria-label={answer.label ?? label}
@@ -32,7 +32,7 @@ function AnswerCell({ label, icon, answer, onOpen }: { label: string; icon: Icon
         {answer.value && <p className={cn("t-num text-xl leading-tight sm:text-2xl whitespace-nowrap", TONE[answer.tone])}>{answer.value}</p>}
       </div>
       {/* On a phone the headline has just said this, and the card opens the feed with the rest. */}
-      <p className={cn("mt-1 text-sm text-pretty text-dim", (answer.value || answer.tone === "ok") && "max-sm:sr-only")}>{answer.text}</p>
+      <p className={cn("mt-1 text-sm text-pretty text-dim", brief && (answer.value || answer.tone === "ok") && "max-sm:sr-only")}>{answer.text}</p>
     </section>
   );
 }
@@ -89,7 +89,7 @@ export function Answers({ list, now, onOpen, className }: { list: Entry[]; now: 
   return (
     <div className={cn("grid gap-2 sm:grid-cols-2 sm:gap-4", className)}>
       <AnswerCell label="Use next" icon="bolt" answer={nextAnswer(list, now)} onOpen={onOpen} />
-      <AnswerCell label="Runs out first" icon="stale" answer={runOutAnswer(list, now)} onOpen={onOpen} />
+      <AnswerCell brief label="Runs out first" icon="stale" answer={runOutAnswer(list, now)} onOpen={onOpen} />
     </div>
   );
 }

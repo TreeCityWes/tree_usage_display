@@ -231,8 +231,8 @@ export function arcadeStatus(feed: DeviceFeed, w: DeviceWindow | undefined, offl
   // `OUT 2:20AM`, `OUT SUN 4AM`, `5H OUT 3:40AM`: when the energy is gone, if that comes before the refill.
   const out = feed.eta ? [feed.eta.toUpperCase().replace("~", "")] : [];
   if (level === "crit" || (feed.eta && feed.ol === "crit")) return { words: [...out, level === "crit" ? "DANGER!" : "HURRY!"], tone: "crit" };
-  // Days away: the pace is the trouble, not the energy. Only a plan past its mark has to hurry.
-  if (level === "warn" || feed.eta) return { words: [...out, ...(Math.round(w.p) >= (feed.wa ?? 70) ? [] : ["SLOW DOWN", "SLOW!"]), "HURRY!"], tone: "warn" };
+  // Days away, or past the mark only: the pace is the trouble, so nobody has to hurry yet.
+  if (level === "warn" || feed.eta) return { words: [...out, "EASE UP"], tone: "warn" };
   return { words: ["READY!"], tone: "ok" };
 }
 

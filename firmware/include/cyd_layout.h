@@ -221,11 +221,11 @@ static inline bool cydSlashSpan(const SegLine& l, int cellW, int cellH, int y, i
 }
 
 // ---- Durations and quantities.
-// Single-unit reset for narrow slots (§3 rule 3): `32M`, `6H`, `3D`.
+// Single-unit reset for narrow slots (§3 rule 3): `32M`, `6H`, `3D`. Days from two on: nobody counts in 74 hours.
 static inline void cydDurShort(char* out, size_t n, long min) {
   if (min < 0) min = 0;
   if (min < 100) snprintf(out, n, "%ldM", min);
-  else if (min < 6000) snprintf(out, n, "%ldH", min / 60);
+  else if (min < 2880) snprintf(out, n, "%ldH", min / 60);
   else snprintf(out, n, "%ldD", min / 1440);
 }
 // A run-out (FeedData.eta) without its word: `OUT ~SUN 4AM` as `~SUN 4AM`. A window's code in front stays:

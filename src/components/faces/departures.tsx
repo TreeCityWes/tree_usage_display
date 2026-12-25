@@ -327,7 +327,7 @@ function RowBody({ row, feed, win, title, spec, offline, snap, startAt, arrive, 
   const quiet = plateInk(spec, spec.dim);
   const text = muted ? quiet : spec.text;
   const tone = toneInk(spec, status.tone);
-  const big = muted || !win || isIdle(win) ? quiet : win.lv === "ok" && status.word !== "CLOSED" ? spec.text : tone;
+  const big = muted || !win || isIdle(win) ? quiet : status.word === "CLOSED" ? tone : win.lv === "ok" ? spec.text : toneInk(spec, win.lv);
   const side = row.aside && !detail ? asides(feed, row.aside.w, row.aside.size).map((a) => (muted ? { ...a, tone: "quiet" as const } : a)) : [];
   const counts = !detail || !resetText(win) ? "" : win?.k === "BAL" ? "left" : "to reset";
   const eta = row.eta && !offline ? etaPrinted(feed, row.eta.w, row.eta.size) : "";

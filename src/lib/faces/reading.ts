@@ -59,13 +59,13 @@ export function windowPace(w: DeviceWindow): Pace | null {
   return { points, about: clock.about, even: Math.abs(points) <= (clock.about ? 5 : 2) };
 }
 
-/** `12 over pace`, `~8 under pace` (length assumed), `on pace`, `far over pace` past 99; empty without a clock. */
+/** `12% over pace`, `~8% under pace` (length assumed), `on pace`, `far over pace` past 99; empty without a clock. */
 export function paceWords(w: DeviceWindow): string {
   const pace = windowPace(w);
   if (!pace) return "";
   if (pace.even) return pace.about ? "about on pace" : "on pace";
   if (pace.points > 99) return "far over pace";
-  return `${pace.about ? "~" : ""}${Math.abs(pace.points)} ${pace.points > 0 ? "over" : "under"} pace`;
+  return `${pace.about ? "~" : ""}${Math.abs(pace.points)}% ${pace.points > 0 ? "over" : "under"} pace`;
 }
 
 /** `2h 14m`, `4d 3h`, or `now` in the last minute. */

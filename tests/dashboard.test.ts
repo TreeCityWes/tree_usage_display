@@ -121,7 +121,7 @@ describe("dashboard answers", () => {
   });
 
   it("suggests a plan with room, else the one that is back first", () => {
-    expect(nextAnswer(entries([out, calm], NOW), NOW)).toMatchObject({ feedId: "calm", value: "70% left", tone: "ok" });
+    expect(nextAnswer(entries([out, calm], NOW), NOW)).toMatchObject({ feedId: "calm", value: "1.4× even pace", tone: "ok" });
     const later = feed("later", [win("week", "W", 100, 2 * DAY)]);
     expect(nextAnswer(entries([later, out], NOW), NOW)).toMatchObject({ feedId: "out", value: `back in ${countdown(DAY)}` });
     expect(nextAnswer(entries([old], NOW), NOW).feedId).toBeNull();

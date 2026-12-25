@@ -65,9 +65,9 @@ static void rowText() {
   cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 1439, false);
   cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 1440, false);
   assert(!strcmp(a, "23H") && !strcmp(b, "24H"));
-  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 5999, false);
-  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 6000, false);
-  assert(!strcmp(a, "99H") && !strcmp(b, "4D"));
+  cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "W", 2879, false);
+  cydDetailRowText(b, sizeof(b), CYD_STATE_NONE, "W", 2880, false);
+  assert(!strcmp(a, "47H") && !strcmp(b, "2D"));
   // Missing <-> present, BAL, idle and a state word: what is drawn, and nothing for a hidden reset.
   cydDetailRowText(a, sizeof(a), CYD_STATE_NONE, "5H", -1, false);
   assert(!strcmp(a, ""));
@@ -259,10 +259,10 @@ static void durations() {
   assert(!strcmp(b, "99M"));
   cydDurShort(b, sizeof(b), 100);
   assert(!strcmp(b, "1H"));
-  cydDurShort(b, sizeof(b), 5999);
-  assert(!strcmp(b, "99H"));
-  cydDurShort(b, sizeof(b), 6000);
-  assert(!strcmp(b, "4D"));
+  cydDurShort(b, sizeof(b), 2879);
+  assert(!strcmp(b, "47H"));
+  cydDurShort(b, sizeof(b), 2880);
+  assert(!strcmp(b, "2D"));
   cydDurFull(b, sizeof(b), 134);
   assert(!strcmp(b, "2H 14M"));
   cydDurFull(b, sizeof(b), 59);

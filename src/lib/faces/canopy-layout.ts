@@ -327,7 +327,7 @@ export function singleLines(feed: DeviceFeed, win: DeviceWindow | null, w: numbe
   else if (!state) {
     const pace = paceText(win);
     const d = pace === null ? null : Number(pace);
-    if (d !== null) lines.push(line(d > 2 ? [`${d} points over pace`, `${d} over pace`] : d < -2 ? [`${-d} points under pace`, `${-d} under pace`] : ["On pace"]));
+    if (d !== null) lines.push(line(d > 2 ? [`${d}% over pace`] : d < -2 ? [`${-d}% under pace`] : ["On pace"]));
   }
   return { title, lines: lines.slice(0, SINGLE_LINES) };
 }

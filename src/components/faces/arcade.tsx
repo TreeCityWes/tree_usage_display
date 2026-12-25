@@ -171,7 +171,9 @@ function Card({ box, extra, feed, ink, unit, offline, snap, onOpen }: CardProps)
   const others = otherWindows(feed);
   const r = readingOf(feed, win, offline);
   const g = arcadeCard(box.w, box.h, extra);
-  const paint = r.muted ? "dim" : r.tone;
+  // The bar is this limit's; the frame and the words are the plan's.
+  const own = win ? severity(win) : "ok";
+  const paint = r.muted || r.tone === "dim" ? "dim" : own === "full" ? "crit" : own;
   const strong = r.muted ? ink.dim : ink.text;
   // The run-out takes the status line, else a line of its own under the player, else the reset's place.
   const early = !r.muted && feed.eta ? etaBare(feed.eta).map((t) => t.toUpperCase()) : null;

@@ -113,7 +113,7 @@ describe("OrreryFace", () => {
   });
 
   it("speaks the pace", () => {
-    expect(render(ROSTER.slice(0, 2), SIZES[0])).toMatch(/aria-label="CLAUDE[^"]*7 over pace"/);
+    expect(render(ROSTER.slice(0, 2), SIZES[0])).toMatch(/aria-label="CLAUDE[^"]*7% over pace"/);
   });
 
   it("uses role colours in every palette, with readable small print", () => {
@@ -136,7 +136,7 @@ describe("OrrerySingleView", () => {
     for (const size of SIZES) {
       const html = single(ROSTER[5], size, () => undefined);
       expect(html).not.toMatch(BAD);
-      for (const text of ["Month", "Week", "5 hours", "4h 10m", "~20 over pace", "All plans", "Tap to go back"]) expect(html, `${text} at ${size}`).toContain(text);
+      for (const text of ["Month", "Week", "5 hours", "4h 10m", "~20% over pace", "All plans", "Tap to go back"]) expect(html, `${text} at ${size}`).toContain(text);
     }
     expect(single(ROSTER[5], SIZES[0])).not.toContain("<button");
   });

@@ -24,7 +24,7 @@ import { arcPath, clamp, estW, faceGrid, fitEst, numText, numW, orderedWindows, 
 import { gaugeFor, tesseraSingle, tesseraTile, type TesseraGauge } from "@/lib/faces/tessera-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { etaTone, feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
+import { etaTone, feedState, hasReset, IDLE_WORD, isIdle, lampLevel, pctText, tileDescription, WINDOW_WORDS, type Box, stateText } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const DEFAULT_WA = 70;
@@ -373,7 +373,8 @@ function TileImpl({ feed, index, spec, x, y, w, h, offline, ambient, snap, onOpe
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
   const C = paintFor(spec, muted, offline);
-  const edge = !muted && feed.lv !== "ok" ? levelColor(spec, feed.lv) : null;
+  const level = lampLevel(feed);
+  const edge = !muted && level !== "ok" ? levelColor(spec, level) : null;
   const rows = tileRows(feed, wins, state, L.multi, L.split, L.rows.max);
   const corner = state ? stateText(feed) : primary ? primary.k : "";
   const cornerFits = L.code && estW(corner, 11, 0.66, 0.6) <= Math.max(34, w * 0.34);
@@ -419,7 +420,8 @@ export function TesseraSingleView({ feed, index, spec, width, height, offline, a
   const wa = feed.wa ?? DEFAULT_WA;
   const ca = feed.ca ?? DEFAULT_CA;
   const C = paintFor(spec, muted, offline);
-  const edge = !muted && feed.lv !== "ok" ? levelColor(spec, feed.lv) : null;
+  const level = lampLevel(feed);
+  const edge = !muted && level !== "ok" ? levelColor(spec, level) : null;
   const hp = clamp(L.head.h * 0.3, 8, 18);
   const noteSize = clamp(Math.round(L.head.h * 0.26), 11, 15);
   const noteRaw = state ? stateText(feed) : (feed.eta ?? (feed.pd ? `${feed.pd} ${wins[0]?.k === "BAL" ? "LEFT" : "SPENT"}` : ""));

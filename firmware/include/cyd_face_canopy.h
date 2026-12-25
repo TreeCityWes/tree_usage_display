@@ -280,10 +280,13 @@ static void cydCanopyFeed(D& dev, const CydCanopyCell& c, const CydFaceFeed& f, 
     const int room = c.numX + c.numW - end - 2;
     if (runs) {
       // How long is left is the one form that fits beside every number, so a page never mixes it with clock times.
-      char eta[16];
+      // Another window's code always stays, or its time would read as the number's own.
+      char eta[24], key[8];
+      cydEtaKey(key, sizeof(key), f.eta);
       cydKitOut(f, t, sizeof(t));
-      snprintf(eta, sizeof(eta), *t ? "OUT %.8s" : "OUT", t);
-      if (cydKitWidth(CYD_FONT_S, eta) > room) snprintf(eta, sizeof(eta), "OUT");
+      const char* gap = *key ? " " : "";
+      snprintf(eta, sizeof(eta), *t ? "%s%sOUT %.8s" : "%s%sOUT", key, gap, t);
+      if (*t && cydKitWidth(CYD_FONT_S, eta) > room) snprintf(eta, sizeof(eta), *key ? "%s %.8s" : "OUT", *key ? key : "", t);
       const int ew = cydKitWidth(CYD_FONT_S, eta);
       if (ew <= room) cydKitText(dev, CYD_FONT_S, eta, c.numX + c.numW - ew, c.numY + (c.numH - 17) / 2 + 6, cydFaceEtaInk(ink, f));
       return;

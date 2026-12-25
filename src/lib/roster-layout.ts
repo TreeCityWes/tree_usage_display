@@ -447,7 +447,7 @@ export function durFull(min: number): string {
 export function durShort(min: number): string {
   const m = Math.max(0, min);
   if (m < 100) return `${m}M`;
-  if (m < 6000) return `${idiv(m, 60)}H`;
+  if (m < 2880) return `${idiv(m, 60)}H`;
   return `${idiv(m, 1440)}D`;
 }
 

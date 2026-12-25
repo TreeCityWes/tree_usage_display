@@ -112,7 +112,7 @@ describe("arcade layout", () => {
   it("shouts each state", () => {
     const shout = (f: DeviceFeed, offline = false) => arcadeStatus(f, f.w[0], offline).words[0];
     expect(shout(feed("a", [win("W", 10)]))).toBe("READY!");
-    expect(shout(feed("a", [win("W", 75)]))).toBe("HURRY!");
+    expect(shout(feed("a", [win("W", 75)]))).toBe("EASE UP");
     expect(shout(feed("a", [win("W", 95)]))).toBe("DANGER!");
     expect(shout(feed("a", [win("W", 100)]))).toBe("GAME OVER");
     expect(shout(feed("a", [win("W", 95)], { st: 1 }))).toBe("STALE");

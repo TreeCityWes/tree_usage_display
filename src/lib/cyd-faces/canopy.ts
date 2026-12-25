@@ -2,7 +2,7 @@
  * Canopy on the CYD, a mirror of firmware/include/cyd_face_canopy.h (which documents the grammar). Both print
  * firmware/tests/golden/face_canopy.txt; change both together.
  */
-import { etaFit, etaShort } from "@/lib/roster-layout";
+import { etaFit, etaKey, etaShort } from "@/lib/roster-layout";
 import { cydFaceCell, cydFaceGrid, type CydFaceGrid, type CydRect } from "@/lib/cyd-face";
 import {
   clampPct, CydScene, idiv, INK, isBal, kitDisc, kitEta, kitEtaInk, kitFigure, kitFit, kitLead, kitLevelInk, kitLevelMark, kitMuted, kitNext, kitOut, kitPct,
@@ -271,8 +271,11 @@ function drawFeed(d: CydScene, c: CanopyCydCell, f: KitFeed): void {
     const room = c.numX + c.numW - end - 2;
     if (runs) {
       // How long is left is the one form that fits beside every number, so a page never mixes it with clock times.
-      let eta = kitOut(f) ? `OUT ${kitOut(f)}` : "OUT";
-      if (measure(eta) > room) eta = "OUT";
+      // Another window's code always stays, or its time would read as the number's own.
+      const key = etaKey(f.eta);
+      const left = kitOut(f);
+      let eta = [key, "OUT", left].filter(Boolean).join(" ");
+      if (left && measure(eta) > room) eta = key ? `${key} ${left}` : "OUT";
       if (measure(eta) <= room) kitText(d, S, eta, c.numX + c.numW - measure(eta), c.numY + idiv(c.numH - 17, 2) + 6, etaInk);
       return;
     }

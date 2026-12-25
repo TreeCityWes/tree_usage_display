@@ -25,6 +25,7 @@ import {
   fitText,
   hasReset,
   isIdle,
+  lampLevel,
   statusItem,
   tileDescription,
   windowWord,
@@ -304,7 +305,8 @@ const HaloCell = memo(function HaloCell({ plan, feed, spec, offline, ambient, mo
   const dim = dimText(spec);
   const text = muted || waiting ? dim : spec.text;
   const { wa, ca } = thresholds(feed);
-  const rail = !muted && !waiting && feed.lv !== "ok" ? levelColor(spec, feed.lv) : null;
+  const level = lampLevel(feed);
+  const rail = !muted && !waiting && level !== "ok" ? levelColor(spec, level) : null;
   const allIdle = !waiting && windows.length > 0 && windows.every(isIdle);
   const showComet = allIdle || waiting;
   const inks = windows.map((w, i) => haloInk(spec, w, i, muted));
@@ -484,8 +486,9 @@ function levelWord(feed: DeviceFeed, muted: boolean, waiting: boolean, spec: The
   if (muted && state) return { text: stateText(feed), color: dim };
   if (feed.w.length > 0 && feed.w.every(isIdle)) return { text: "IDLE", color: dim };
   if (muted) return { text: "HELD", color: dim };
-  if (feed.lv === "crit") return { text: "CRITICAL", color: spec.crit };
-  if (feed.lv === "warn") return { text: "WARNING", color: spec.warn };
+  const level = lampLevel(feed);
+  if (level === "crit") return { text: "CRITICAL", color: spec.crit };
+  if (level === "warn") return { text: "WARNING", color: spec.warn };
   return { text: "NOMINAL", color: spec.glow };
 }
 

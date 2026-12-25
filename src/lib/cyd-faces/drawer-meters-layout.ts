@@ -8,7 +8,7 @@
  * C integer division truncates toward zero (idiv); text widths are TFT_eSPI's own tables (tftWidth / fitTft).
  */
 import { cydFaceClampPct, type CydRect } from "@/lib/cyd-face";
-import { dialWindow, durFull, durShort, etaFit, etaShort, fitTft, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
+import { dialWindow, durFull, durShort, etaFit, fitTft, rosterFeedIn, tftWidth, type TftFont } from "@/lib/roster-layout";
 import { digitMetrics } from "@/lib/segments";
 import type { DeviceFeed } from "@/lib/types";
 
@@ -276,7 +276,7 @@ export function dmItemText(f: DmFeed, it: DmCap, maxW: number): string {
   if (it.kind === DM_IT_LEAD) raw = f.w[it.win].k;
   else if (it.kind === DM_IT_STATE) raw = dmStateWord(f.state);
   else if (it.kind === DM_IT_DOLLAR) raw = dmDollar(f);
-  else if (it.kind === DM_IT_ETA) raw = it.win ? etaShort(f.eta) : etaFit(f.eta, maxW, m2);
+  else if (it.kind === DM_IT_ETA) raw = etaFit(f.eta, maxW, m2);
   else if (it.kind === DM_IT_RESET) {
     const d = durFull(f.w[f.dial].resetMin);
     raw = `RESET ${d}`;
@@ -296,21 +296,9 @@ export function dmPack(f: DmFeed, capW: number, maxLines: number, lead: boolean)
   // The run-out comes first and takes the reset's place.
   const runs = dmEta(f) !== "";
   if (runs) {
-    let brief = false;
-    if (maxLines === 1) {
-      // One line: the run-out loses its word before the first other window or the lead code goes.
-      const k = f.dial ? 0 : 1;
-      const full = m2(f.eta);
-      const less = m2(etaShort(f.eta));
-      let room = capW - (cand.length ? m2(f.w[f.dial].k) + DM_ITEM_GAP : 0);
-      if (less > room) {
-        cand.length = 0;
-        room = capW;
-      }
-      const rest = room - (k < f.nW ? DM_ITEM_GAP + dmWinItemW(f.w[k]) : 0);
-      brief = (full > rest && less <= rest) || (full > room && less <= room);
-    }
-    cand.push(c(DM_IT_ETA, brief ? 1 : 0));
+    // On one line the lead code goes before the run-out loses a letter: `OUT` reads the same on every can.
+    if (maxLines === 1 && cand.length && m2(f.w[f.dial].k) + DM_ITEM_GAP + m2(f.eta) > capW) cand.length = 0;
+    cand.push(c(DM_IT_ETA));
   }
   for (let k = 0; k < f.nW && k < 3; k++) if (k !== f.dial) cand.push(c(DM_IT_WIN, k));
   if (!runs && dmLeadReset(f)) cand.push(c(DM_IT_RESET));
@@ -357,6 +345,14 @@ export function dmNameText(c: DmCard, name: string): { text: string; font: TftFo
 export const dmSeparateLabel = (c: DmCard) =>
   c.side ? c.win.y - c.plate.y >= 16 : c.win.x - c.plate.x >= 30;
 
+/** dmTagged: whether the digit window names its limit (`5H 89`), so no caption has to. */
+export function dmTagged(c: DmCard, f: DmFeed): boolean {
+  if (c.win.w <= 0 || c.winKind === DM_WIN_SEG || !dmHasDial(f) || f.login || f.state === STATE_STALE) return false;
+  if (c.label && dmSeparateLabel(c)) return false;
+  const p = f.w[f.dial].pct;
+  return m2(`${f.w[f.dial].k} ${p > 999 ? "999+" : Math.max(0, p)}`) <= c.win.w - 2;
+}
+
 /** dmWinText: the digit window's text and font; font 0 when the window draws seven segments. */
 export function dmWinText(c: DmCard, f: DmFeed): { text: string; font: 0 | TftFont } {
   if (c.win.w <= 0) return { text: "", font: 2 };
@@ -367,8 +363,7 @@ export function dmWinText(c: DmCard, f: DmFeed): { text: string; font: 0 | TftFo
     if (c.winKind === DM_WIN_SEG) return { text: "", font: 0 };
     const p = f.w[f.dial].pct;
     s = p > 999 ? "999+" : `${p < 0 ? 0 : p}`;
-    const tagged = `${f.w[f.dial].k} ${s}`;
-    if (c.label && !dmSeparateLabel(c) && m2(tagged) <= c.win.w - 2) s = tagged;
+    if (dmTagged(c, f)) s = `${f.w[f.dial].k} ${s}`;
     if (p <= 999 && m2(s + "%") <= c.win.w - 2) s += "%";
   } else {
     s = f.state === STATE_WAITING ? "WAITING" : "idle";

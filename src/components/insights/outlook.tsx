@@ -6,8 +6,8 @@ import { Badge, Button, Card, CardHeader, EmptyState, InfoTip, Meter, StatusPill
 import {
   clockWords,
   feedOutlook,
-  MAX_SPARE,
   runOutKind,
+  spareText,
   windowTone,
   type FeedOutlook,
   type OutlookLevel,
@@ -41,9 +41,6 @@ function RankPill({ feed, now, low }: { feed: FeedSnapshot | undefined; now: num
   if (verdict?.state === "crit" || verdict?.state === "warn") return <StatusPill state={verdict.state}>{verdict.word}</StatusPill>;
   return low ? <StatusPill state="warn">Nearly out</StatusPill> : null;
 }
-
-/** "1.4×": how much faster than an even pace a plan can go. The ranking caps it, so the cap reads as "or more". */
-const spareText = (spare: number) => (spare >= MAX_SPARE ? `${MAX_SPARE}×+` : `${spare.toFixed(1)}×`);
 
 export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedSnapshot[]; now: number }) {
   const color = (id: string) => feeds.find((f) => f.id === id)?.color ?? "";
@@ -89,8 +86,8 @@ export function UseNext({ list, feeds, now }: { list: Suggestion[]; feeds: FeedS
                     <p className={cn("mt-0.5 text-pretty text-dim", top ? "text-base" : "text-sm")}>{s.reason}</p>
                   </div>
                   <span className="shrink-0 text-right">
-                    <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{s.status === "ready" ? spareText(s.spare) : `${Math.round(s.left)}%`}</span>
-                    <span className="block text-xs text-dim">{s.status === "ready" ? "even pace" : "left"}</span>
+                    <span className={cn("t-num block text-text", top ? "text-2xl leading-7" : "text-base")}>{s.status === "out" ? "0%" : spareText(s.spare)}</span>
+                    <span className="block text-xs text-dim">{s.status === "out" ? "left" : "even pace"}</span>
                   </span>
                 </li>
               );

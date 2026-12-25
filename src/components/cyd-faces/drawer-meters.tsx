@@ -32,6 +32,7 @@ import {
   dmMuted,
   dmNameText,
   dmPack,
+  dmTagged,
   dmPoint,
   dmSeparateLabel,
   dmWantLines,
@@ -228,7 +229,7 @@ function drawCard(p: Painter, c: DmCard, f: DmFeed, spec: ThemeSpec, unlit: stri
   }
 
   if (c.lines === 0) return;
-  const { caps } = dmPack(f, c.capW, c.lines, !c.label);
+  const { caps } = dmPack(f, c.capW, c.lines, !c.label && !dmTagged(c, f));
   for (const it of caps) {
     const x = c.capX + it.x;
     const y = c.capY + it.line * DM_CAP_H;

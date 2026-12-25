@@ -3,6 +3,7 @@
 // which mirrors this file function for function) produce the same rectangles, and the golden test compares them all.
 // Integer maths only, no heap; the tables are const (flash).
 #pragma once
+#include <ctype.h>
 #include <stdint.h>
 #include <string.h>
 #include "cyd_glyphs.h"
@@ -67,7 +68,8 @@ static void cydKitText(D& dev, const CydGlyphFont& f, const char* s, int x, int 
   }
 }
 // The longest form of s that fits maxW. A short last word stays ("ANTIGRAVITY 3P" -> "ANTIGR. 3P"): it is what tells
-// two feeds of one provider apart, and the point says the word before it was cut. Text cut at its end has no mark.
+// two feeds of one provider apart, and the point says the word before it was cut; a word of letters goes down to its
+// initial first ("CURSOR PRO" -> "CURSOR P."). Text cut at its end has no mark.
 static inline void cydKitFit(const CydGlyphFont& f, const char* s, int maxW, char* out, size_t outN) {
   if (outN < 24) { if (outN) out[0] = 0; return; }
   strncpy(out, s ? s : "", outN - 1);
@@ -88,6 +90,11 @@ static inline void cydKitFit(const CydGlyphFont& f, const char* s, int maxW, cha
     head = sp;
   }
   char buf[48];
+  if (head >= 3 && len - sp == 4 && isalpha((unsigned char)out[sp + 1]) && isalpha((unsigned char)out[sp + 2])) {
+    memcpy(buf, out, sp + 2);
+    strcpy(buf + sp + 2, ".");
+    if (cydKitWidth(f, buf) <= maxW) { strcpy(out, buf); return; }
+  }
   for (int pass = head ? 0 : 1; pass < 2; pass++) {
     const char* end = pass ? "" : tail;
     for (int k = (pass ? len : head) - 1; k >= (pass ? 1 : 3); k--) {

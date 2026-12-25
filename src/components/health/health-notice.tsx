@@ -29,7 +29,9 @@ export function HealthNotice({ collectors, now, onCheck, checking, moreHref, cla
   const groups = groupProblems(problemsFirst(collectors?.providers ?? []).filter((p) => needsAttention(p, now)));
   if (groups.length === 0) return null;
   const [{ lead, others }, ...rest] = groups;
-  const more = rest.length === 1 ? `Also: ${rest[0].lead.title}` : `${rest.length} other providers need fixing`;
+  const also = rest.flatMap((g) => [g.lead, ...g.others]).map((p) => p.label);
+  // By name, so it adds up with the marks in the Providers list.
+  const more = rest.length === 1 ? `Also: ${rest[0].lead.title}` : also.length > 4 ? `${also.length} others are not working either` : `Also not working: ${also.slice(0, -1).join(", ")} and ${also.at(-1)}`;
   const busy = checking === lead.id || checking === "all";
   return (
     <section aria-label="Provider problem" className={cn("min-w-0 rounded-md border border-warn/60 bg-soft-warn p-4", className)}>

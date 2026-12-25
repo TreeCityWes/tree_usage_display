@@ -50,7 +50,6 @@ type CanProps = {
   feed: DeviceFeed;
   windows: readonly DeviceWindow[];
   offline: boolean;
-  ambient: FaceProps["ambient"];
   snap: boolean;
   delay: number;
   sig: string;
@@ -160,6 +159,12 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
     const text = [word, primary.map((line) => line.text).join("  ")].filter(Boolean).join("  ");
     return [{ text, lv: state ? "ok" : worst, dim: Boolean(state) || primary.every((line) => line.dim) }];
   }
+  // No line for the third limit: it takes the reset's place on the first, which every other screen shows too.
+  const third = primary[lines];
+  const first = primary[0];
+  if (!state && third && first.aside?.tone === "dim" && captionW(first.text) + captionW(third.text) + NEEDLE_KEY_W + 8 <= width) {
+    primary[0] = { ...first, aside: { text: third.text, tone: third.lv === "ok" ? "dim" : third.lv } };
+  }
   const out: Caption[] = [...primary, ...extra];
   if (state && out.length + 1 > lines && out.length > 0) out[0] = { ...out[0], text: `${word}  ${out[0].text}`, dim: true, aside: undefined, needle: undefined };
   else if (state) out.unshift({ text: word, lv: "ok", dim: true });
@@ -173,12 +178,9 @@ function lampKind(quiet: boolean, dormant: boolean, lv: AlertLevel): "off" | "di
   return "off";
 }
 
-function lampVisual(kind: "off" | "dim" | "warn" | "crit", spec: ThemeSpec, ambient: FaceProps["ambient"], snap: boolean) {
-  const color = kind === "crit" ? spec.crit : kind === "warn" ? spec.warn : kind === "dim" ? spec.dim : spec.bg;
-  if (kind !== "crit" || snap || ambient !== "live") {
-    return { color, opacity: kind === "crit" && ambient === "static" && !snap ? 0.5 : 1, animation: undefined as string | undefined };
-  }
-  return { color, opacity: 1, animation: "drawer-meters-lamp 560ms linear infinite" };
+/** Steady: a plan can be red for a day, and a lamp that blinks that long looks like the dimmer one half the time. */
+function lampColor(kind: "off" | "dim" | "warn" | "crit", spec: ThemeSpec): string {
+  return kind === "crit" ? spec.crit : kind === "warn" ? spec.warn : kind === "dim" ? spec.dim : spec.bg;
 }
 
 function Screw({ x, y, s, spec }: { x: number; y: number; s: number; spec: ThemeSpec }) {
@@ -303,13 +305,13 @@ function FacePlate({ spec, plate, feed, windows, quiet, snap, delay }: { spec: T
   );
 }
 
-const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offline, ambient, snap, delay, button, label, onSelect }: CanProps) {
+const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offline, snap, delay, button, label, onSelect }: CanProps) {
   const state = feedState(feed);
   const quiet = offline || state !== null;
   const chrome = canChrome(box.w, box.h, box.h > 160 ? 4 : windows.length > 1 ? 2 : 2);
   const lines = captionsFor(feed, windows, chrome.lines, chrome.captions.w);
   const dormant = windows.length === 0 || windows.every(isIdle);
-  const lamp = lampVisual(lampKind(quiet, dormant, lampLevel(feed)), spec, ambient, snap);
+  const lamp = lampColor(lampKind(quiet, dormant, lampLevel(feed)), spec);
   const frame: CSSProperties = {
     position: "absolute",
     left: box.x,
@@ -344,7 +346,7 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
         {title}
       </span>
       <span aria-hidden style={{ position: "absolute", left: chrome.lamp.x, top: chrome.lamp.y, width: chrome.lamp.w, height: chrome.lamp.h, boxSizing: "border-box", border: `1px solid ${spec.line}`, background: spec.bg }}>
-        <span style={{ display: "block", width: "100%", height: "100%", background: lamp.color, opacity: lamp.opacity, animation: lamp.animation }} />
+        <span style={{ display: "block", width: "100%", height: "100%", background: lamp }} />
       </span>
       <span aria-hidden style={{ position: "absolute", left: chrome.plate.x, top: chrome.plate.y, width: chrome.plate.w, height: chrome.plate.h, overflow: "hidden", opacity: quiet ? 0.5 : 1 }}>
         <FacePlate spec={spec} plate={{ ...chrome.plate, x: 0, y: 0 }} feed={feed} windows={windows} quiet={quiet} snap={snap} delay={delay} />
@@ -366,7 +368,7 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
       {body}
     </button>
   );
-}, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.ambient === b.ambient && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.label === b.label);
+}, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.label === b.label);
 
 /**
  * The spare bay. The CYD puts Runway here, the first limit to run out, so the phone does too. Without a
@@ -429,7 +431,7 @@ function worstFirst(feed: DeviceFeed): DeviceWindow[] {
  * so the same drawing reads on a cream card and on a light theme's dark card.
  * `selectedId` is only for static previews; the live face keeps the tap itself.
  */
-export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
+export function DrawerMetersFace({ feeds, spec, width, height, offline, motion, fontEpoch, selectedId }: FaceProps & { selectedId?: string | null }) {
   void fontEpoch;
   const [picked, pick] = useFeedFocus(feeds);
   const activeId = selectedId !== undefined ? selectedId : picked;
@@ -444,7 +446,7 @@ export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient,
   const quietSelected = selected ? offline || feedState(selected) !== null : false;
   return (
     <div style={root}>
-      <style>{`@keyframes drawer-meters-lamp{0%,49%{opacity:1}50%,100%{opacity:0.4}}.drawer-meters-can{outline:none}.drawer-meters-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
+      <style>{`.drawer-meters-can{outline:none}.drawer-meters-can:focus-visible{outline:2px solid ${spec.glow};outline-offset:-2px}`}</style>
       {feeds.length === 0 && (
         <div style={{ position: "absolute", inset: 8, background: spec.panel, border: `1px solid ${spec.line}`, color: dimOn(spec, spec.panel), display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, letterSpacing: "0.12em" }}>
           EMPTY
@@ -462,7 +464,6 @@ export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient,
             feed={feed}
             windows={worstFirst(feed)}
             offline={offline}
-            ambient={ambient}
             snap={motion.snap}
             delay={delay}
             sig={feedSig(feed)}
@@ -491,7 +492,6 @@ export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient,
                 feed={selected}
                 windows={win ? [win] : []}
                 offline={offline}
-                ambient={ambient}
                 snap={motion.snap}
                 delay={delay}
                 sig={`${feedSig(selected)}#${win?.k ?? "wait"}`}

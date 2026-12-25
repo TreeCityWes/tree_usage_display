@@ -26,8 +26,10 @@ A store from before this version shows the same feeds, order, face and palette o
 
 - Sign-in, dashboard and settings are redrawn, follow the palette of the displays, and work with a keyboard and on a phone.
 - **One forecast everywhere**: the displays, the overlays and the dashboard name the same limit and the same time. The forecast now also uses the pace since the limit last reset, so `OUT ~THU` can appear where a screen used to be silent, and it counts as an alert there. When the time belongs to another limit than the large number's, it says which: `M OUT ~THU 12AM`. The run-out stands where the reset would be, on every face. Red means soon, amber means later, and `1 TIGHT` at the foot of a screen counts feeds that will only just last.
-- **One colour for one verdict**: a number and its bar turn amber or red past their marks, and sooner when the forecast says the limit runs out or only just lasts. The marks under a bar still show the thresholds. In the API this is `f[].w[].lv`; `f[].lv` still follows the marks alone.
+- **One colour for one verdict**: a number and its bar turn amber or red past their marks, and sooner when the forecast says the limit runs out or only just lasts. The stream overlay, the stripes and the lamps follow the same rule, and lamps no longer blink. The marks under a bar still show the thresholds. In the API this is `f[].w[].lv`; `f[].lv` still follows the marks alone.
 - **The dashboard names the tightest limit** when nothing is set to run out, with the level it reaches by its reset. "What to use next" shows the figure it ranks by.
+- **Five palettes** whose "all is well" looked like a warning have a calmer colour for it: Night Flight, Ivory Card, Dusk, Heat and After Hours.
+- The CYD counts in days from two days on (`3D`, not `74H`), and names the limit when a run-out is not the large number's.
 - Flood on the CYD is redrawn: the name stands above the tank, and the number in front of the level.
 - Alerts found at the same time are sent as one message, in new words. Generic webhooks still get `text`.
 - A failing provider is asked less and less often, up to every 30 minutes, and at once after a new key or sign-in.

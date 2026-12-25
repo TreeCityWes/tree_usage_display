@@ -1,10 +1,9 @@
 "use client";
 
-import { useUiTheme } from "@/components/display-theme";
 import { FeedName, outWord, pill } from "@/components/insights/outlook";
 import { Card, Icon, Meter, Sparkline, StatusPill } from "@/components/ui";
 import { runOutKind, windowTone, type WindowOutlook } from "@/lib/insights";
-import type { FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
+import type { AlertLevel, FeedSnapshot, WindowKey, WindowSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { countdown, freshnessNote, mainWindow, windowText, type Entry } from "./glance";
 import { PanelLink } from "./panel-link";
@@ -13,6 +12,8 @@ import { feedHref } from "./use-panel";
 type FeedProps = { entry: Entry; now: number; onOpen: (href: string) => void };
 
 const LEVEL_INK = { ok: "text-text", warn: "text-warn", crit: "text-crit" };
+/** A curve in a feed's own orange would read as a warning. The name's bar keeps that colour. */
+const SPARK_INK = { ok: "var(--ui-ink-glow)", warn: "var(--ui-ink-warn)", crit: "var(--ui-ink-crit)" };
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** When the window starts over, or why there is no such time. */
@@ -58,17 +59,21 @@ export function FeedState({ entry: { feed, outlook }, now }: { entry: Entry; now
   return <StatusPill state={state}>{word}</StatusPill>;
 }
 
-/** The colour of a feed's big number: its bar's. */
-function numberInk({ feed, outlook }: Entry): string {
+/** The level of a feed's big number: its bar's. */
+function numberLevel({ feed, outlook }: Entry): AlertLevel {
   const main = mainWindow(feed);
-  if (!main || feed.stale || feed.ghost || main.idle) return "text-dim";
-  const w = outlook.windows.find((o) => o.key === main.key);
-  return LEVEL_INK[w ? windowTone(main, w) : main.level];
+  const w = outlook.windows.find((o) => o.key === main?.key);
+  return main && w ? windowTone(main, w) : (main?.level ?? "ok");
+}
+
+function numberInk(entry: Entry): string {
+  const { feed } = entry;
+  const main = mainWindow(feed);
+  return !main || feed.stale || feed.ghost || main.idle ? "text-dim" : LEVEL_INK[numberLevel(entry)];
 }
 
 /** `className` places it in the grid. A card that spans columns lays its number and its limits side by side. */
 export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { lone?: boolean; className?: string }) {
-  const { ink } = useUiTheme();
   const { feed, outlook } = entry;
   const main = mainWindow(feed);
   const quiet = feed.stale || feed.ghost || main?.idle;
@@ -77,7 +82,7 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
   const drawn = spark.filter((v) => v !== null).length > 1 && !(feed.stale && feed.checkedAt !== undefined && now - feed.checkedAt > 24 * 3_600_000);
   // An old reading's sentence already says when it was taken.
   const note = feed.stale && outlook.binding ? null : freshnessNote(feed, now);
-  // With several limits, the ones that run out are marked, and all but the badge's own say when.
+  // With several limits, the ones that run out are marked and say when, in the reset's place.
   const early = (w: WindowOutlook) => !quiet && outlook.windows.length > 1 && runOutKind(w) === "sound";
   return (
     <Card as="li" className={cn("@container relative flex flex-col transition-colors hover:border-edge", className)}>
@@ -105,7 +110,7 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
               <div className="flex min-w-0 flex-1 flex-col">
                 {/* The dashed line is 100%. The same height on every card, so equal readings stand equally high. */}
                 <div className="h-12 border-t border-dashed border-line">
-                  <Sparkline values={spark} max={Math.max(100, ...spark.map((v) => v ?? 0))} height="100%" color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} label={`${feed.label}, last 24 hours, highest ${Math.round(Math.max(...spark.map((v) => v ?? 0)))}%`} />
+                  <Sparkline values={spark} max={Math.max(100, ...spark.map((v) => v ?? 0))} height="100%" color={quiet ? "var(--ui-ink-dim)" : SPARK_INK[numberLevel(entry)]} label={`${feed.label}, last 24 hours, highest ${Math.round(Math.max(...spark.map((v) => v ?? 0)))}%`} />
                 </div>
                 <p aria-hidden="true" className="mt-1 text-right text-[0.8125rem] text-dim">last 24 hours</p>
               </div>
@@ -122,7 +127,7 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
                       {/* A single percent is the big number already. */}
                       {(outlook.windows.length > 1 || feed.unit === "usd" || w.code === "BAL") && <span className="t-num ml-2 text-dim">{window.idle ? "idle" : windowText(feed, window)}</span>}
                     </span>
-                    {early(w) && w.key !== outlook.binding?.key ? (
+                    {early(w) ? (
                       <span className={cn("t-num", LEVEL_INK[windowTone(window, w)])}>{outWord(w.runsOutAt!, now).replace(/^O/, "o")}</span>
                     ) : (
                       <span className="t-num text-dim">{resetText(w, now)}</span>
@@ -149,7 +154,6 @@ export function FeedCard({ entry, now, onOpen, lone, className }: FeedProps & { 
 
 /** One line per feed, its limits in columns so they compare down the list. */
 export function FeedRow({ entry, now, onOpen, columns }: FeedProps & { columns: WindowKey[] }) {
-  const { ink } = useUiTheme();
   const { feed, outlook } = entry;
   const main = mainWindow(feed);
   const quiet = feed.stale || feed.ghost || main?.idle;
@@ -196,7 +200,7 @@ export function FeedRow({ entry, now, onOpen, columns }: FeedProps & { columns: 
         </ul>
       )}
       <div className="hidden @4xl:block">
-        {spark.filter((v) => v !== null).length > 1 && <Sparkline values={spark} max={100} height={30} color={quiet ? "var(--ui-ink-dim)" : ink(feed.color, 3)} />}
+        {spark.filter((v) => v !== null).length > 1 && <Sparkline values={spark} max={100} height={30} color={quiet ? "var(--ui-ink-dim)" : SPARK_INK[numberLevel(entry)]} />}
       </div>
     </li>
   );

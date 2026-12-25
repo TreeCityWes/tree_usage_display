@@ -39,7 +39,7 @@ import {
 } from "@/lib/faces/meridian-layout";
 import type { Ambient } from "@/lib/phone-chrome";
 import type { ThemeSpec } from "@/lib/theme";
-import { dialWindow, feedState, hasReset, IDLE_WORD, isIdle, pctText, tileDescription, WINDOW_WORDS, type Box } from "@/lib/tile-layout";
+import { dialWindow, feedState, hasReset, IDLE_WORD, isIdle, lampLevel, pctText, tileDescription, WINDOW_WORDS, type Box } from "@/lib/tile-layout";
 import type { DeviceFeed, DeviceWindow } from "@/lib/types";
 
 const DEFAULT_WA = 70;
@@ -163,7 +163,7 @@ function CellImpl({ feed, spec, x, y, w, h, offline, ambient, snap, onOpen }: Ce
   const rowWins = L.rows.count >= feed.w.length ? feed.w : wins.slice(0, L.rows.count);
   const note = noteItem(feed, !(L.rows.tail && rowWins.length > 0));
   const codeW = Math.max(26, L.rows.size * 2.6);
-  const crit = !muted && feed.lv === "crit";
+  const crit = !muted && lampLevel(feed) === "crit";
   // The name shrinks a little before it is cut; the note drops its first word ("RESET", "OUT") before it is cut.
   let nameSize = L.name.size;
   while (nameSize > Math.max(11, L.name.size * 0.72) && estW(feed.n, nameSize, 0.66, nameSize * 0.04) > L.name.w) nameSize -= 0.5;
@@ -369,7 +369,7 @@ export function MeridianSingleView({ feed, spec, width, height, offline, ambient
   let nameSize = clamp(L.head.h * 0.6, 18, 60);
   while (nameSize > 16 && estW(feed.n, nameSize, 0.64, nameSize * 0.02) > L.head.w - noteW) nameSize *= 0.93;
   const nameY = L.head.y + L.head.h * 0.5 + nameSize * 0.32;
-  const crit = !muted && feed.lv === "crit";
+  const crit = !muted && lampLevel(feed) === "crit";
   const label = `${tileDescription(feed)}${offline ? ". Cached reading, link lost" : ""}. Tap to go back to all feeds`;
 
   return (

@@ -469,7 +469,9 @@ function roomIn(feed: FeedSnapshot, feeds: FeedSnapshot[], now: number): Room[] 
 }
 
 /** Past this, more spare share is no further reason to pick a plan. */
-export const MAX_SPARE = 4;
+const MAX_SPARE = 4;
+/** "1.4×": how much faster than an even pace a plan can go. The ranking caps it, so the cap reads as "or more". */
+export const spareText = (spare: number) => (spare >= MAX_SPARE ? `${MAX_SPARE}×+` : `${spare.toFixed(1)}×`);
 /** Below this, a limit is being used faster than it allows for. 1 would call every even pace tight. */
 const TIGHT_SPARE = 0.9;
 

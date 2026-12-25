@@ -236,18 +236,9 @@ int dmPack(const CydFaceFeed& f, int capW, int maxLines, bool lead, M m2, DmCap*
   // The run-out comes first and takes the reset's place.
   const bool runs = hasDial && *cydFaceEta(f);
   if (runs) {
-    bool brief = false;
-    if (maxLines == 1) {  // one line: the run-out loses its word before the first other window or the lead code goes
-      const int k = f.dial ? 0 : 1;
-      char cut[24];
-      cydEtaShort(cut, sizeof(cut), f.eta);
-      const int full = m2(f.eta), less = m2(cut);
-      int room = capW - (nc ? m2(f.w[f.dial].k) + DM_ITEM_GAP : 0);
-      if (less > room) nc = 0, room = capW;
-      const int rest = room - (k < f.nW ? DM_ITEM_GAP + dmWinItemW(f.w[k], m2) : 0);
-      brief = (full > rest && less <= rest) || (full > room && less <= room);
-    }
-    cand[nc++] = DmCap{DM_IT_ETA, (uint8_t)brief, 0, 0};
+    // On one line the lead code goes before the run-out loses a letter: `OUT` reads the same on every can.
+    if (maxLines == 1 && nc && m2(f.w[f.dial].k) + DM_ITEM_GAP + m2(f.eta) > capW) nc = 0;
+    cand[nc++] = DmCap{DM_IT_ETA, 0, 0, 0};
   }
   for (int k = 0; k < f.nW && k < 3; k++)
     if (k != f.dial) cand[nc++] = DmCap{DM_IT_WIN, (uint8_t)k, 0, 0};
@@ -318,6 +309,17 @@ static inline bool dmSeparateLabel(const DmCard& c) {
   return c.side ? c.win.y - c.plate.y >= 16 : c.win.x - c.plate.x >= 30;
 }
 
+// Whether the digit window names its limit (`5H 89`), so no caption has to.
+template <typename M>
+bool dmTagged(const DmCard& c, const CydFaceFeed& f, M m) {
+  if (c.win.w <= 0 || c.winKind == DM_WIN_SEG || f.dial < 0 || f.dial >= f.nW || f.login || f.state == CYD_STATE_STALE) return false;
+  if (c.label && dmSeparateLabel(c)) return false;
+  const int p = f.w[f.dial].pct;
+  char tagged[12];
+  snprintf(tagged, sizeof(tagged), p > 999 ? "%.3s 999+" : "%.3s %d", f.w[f.dial].k, p < 0 ? 0 : p > 999 ? 999 : p);
+  return m(tagged, 2) <= c.win.w - 2;
+}
+
 // The digit window's text and font: the lead percent (999+ above 999), or the empty dial's word
 // (WAITING / idle). FONT4 when it fits the window, else FONT2. Returns 0 when the window draws seven segments.
 template <typename M>
@@ -333,10 +335,10 @@ uint8_t dmWinText(const DmCard& c, const CydFaceFeed& f, M m, char* out, size_t 
     const int p = f.w[f.dial].pct;
     if (p > 999) snprintf(s, sizeof(s), "999+");
     else snprintf(s, sizeof(s), "%d", p < 0 ? 0 : p);
-    if (c.label && !dmSeparateLabel(c)) {
+    if (dmTagged(c, f, m)) {
       char tagged[12];
       snprintf(tagged, sizeof(tagged), "%.3s %.4s", f.w[f.dial].k, s);
-      if (m(tagged, 2) <= c.win.w - 2) strcpy(s, tagged);
+      strcpy(s, tagged);
     }
     if (p <= 999 && m(s, 2) + m("%", 2) <= c.win.w - 2) strcat(s, "%");
   } else {
@@ -395,7 +397,8 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
   const uint16_t plateCol = muted ? ink.dim : ink.text;
   const uint16_t mark = ink.bg;
   const bool hasDial = f.dial >= 0 && f.dial < f.nW;
-  auto m2 = [&dev](const char* s) { return (int)dev.textWidth(s, 2); };
+  auto m = [&dev](const char* s, int font) { return (int)dev.textWidth(s, (uint8_t)font); };
+  auto m2 = [&m](const char* s) { return m(s, 2); };
   const CydRect& b = c.cell;
 
   // The can, its screws, the name and the peak lamp.
@@ -490,7 +493,7 @@ void dmDrawCard(D& dev, const DmCard& c, const CydFaceFeed& f, const CydFaceInk&
   if (c.lines == 0) return;
   DmCap caps[DM_ITEMS];
   int used = 0;
-  const int nc = dmPack(f, c.capW, c.lines, !c.label, m2, caps, &used);
+  const int nc = dmPack(f, c.capW, c.lines, !c.label && !dmTagged(c, f, m), m2, caps, &used);
   char buf[32];
   dev.setTextDatum(CYD_TL_DATUM);
   for (int i = 0; i < nc; i++) {

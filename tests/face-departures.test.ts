@@ -161,8 +161,8 @@ describe("departures words", () => {
     expect(etaPrinted(FEEDS[1], 400, 13)).toBe("Out at about 9:10AM");
     expect(etaPrinted(FEEDS[1], 20, 13)).toBe("");
     expect(etaPrinted({ ...FEEDS[1], st: 1 }, 400, 13)).toBe("");
-    expect(routeCaption(LIVE, LIVE.w[0], 400, 14)).toBe("38% left, 7 points over pace");
-    expect(routeCaption(LIVE, LIVE.w[0], 200, 14)).toBe("38% left, 7 over pace");
+    expect(routeCaption(LIVE, LIVE.w[0], 400, 14)).toBe("38% left, 7% over pace");
+    expect(routeCaption(LIVE, LIVE.w[0], 200, 14)).toBe("38% left, 7% over pace");
     expect(routeCaption(LIVE, LIVE.w[0], 80, 14)).toBe("38% left");
     expect(clockShare(win("5H", 1, "ok", 150))).toBeCloseTo(0.5);
   });

@@ -68,12 +68,15 @@ const FaceCard = memo(function FaceCard({ face, theme, specFor, feeds, fontEpoch
 
 /** Every face as a live miniature with the user's own readings. Picking one previews it; Enter or a double click applies it. */
 export function FaceGallery({ look, feeds }: { look: LookApi; feeds: readonly DeviceFeed[] }) {
-  const [filter, setFilter] = useState<FaceFilter>("all");
+  const [picked, setFilter] = useState<FaceFilter>("all");
   const { theme, face: current } = look.look;
   // Someone who made or tuned a palette most likely wants to keep it.
   const own = theme === "custom" || theme.includes(":") || look.editing;
   const [keepChoice, setKeep] = useState<boolean | null>(null);
   const keep = keepChoice ?? own;
+  // Every card keeps the chosen palette then, so there are no pale ones to show.
+  const filters = FACE_FILTERS.filter((f) => !(keep && f.key === "light"));
+  const filter = keep && picked === "light" ? "all" : picked;
   const fontEpoch = useFontsLoaded();
   // The same plans on every card, so how much a face fits can be compared. Those with a live reading show it best.
   const shown = useMemo(() => {
@@ -113,7 +116,7 @@ export function FaceGallery({ look, feeds }: { look: LookApi; feeds: readonly De
     <div className="@container flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div role="group" aria-label="Show faces that are" className="flex flex-wrap gap-2">
-          {FACE_FILTERS.map((f) => (
+          {filters.map((f) => (
             <button
               key={f.key}
               type="button"

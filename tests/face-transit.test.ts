@@ -172,7 +172,7 @@ describe("TransitSingleView", () => {
     for (const [width, height] of SIZES) {
       const html = renderToStaticMarkup(createElement(TransitSingleView, { feed: ROSTER[5], index: 5, spec: SPEC, width, height, offline: false, ambient: "static", snap: true, onClose: () => undefined }));
       expect(html).not.toMatch(BAD);
-      for (const text of ["Month", "5 hours", "70%", "90%", "Critical", "~20 over pace", "4h 10m", "All plans"]) expect(html, `${text} at ${width}x${height}`).toContain(text);
+      for (const text of ["Month", "5 hours", "70%", "90%", "Critical", "~20% over pace", "4h 10m", "All plans"]) expect(html, `${text} at ${width}x${height}`).toContain(text);
     }
   });
 });
