@@ -69,14 +69,16 @@ Reserve the server's address in your router, so it does not change.
 
 | Do this | To |
 | --- | --- |
-| Tap the screen | Open the first feed, step through the others, and return to the overview |
+| Tap a feed | Open its page |
+| Tap the top of a feed's page | Go back to all feeds |
+| Tap the bottom of the screen | Go to the next page, or see what is wrong while it says `LINK LOST` |
 | Press BOOT | Go to the next page |
 | Hold BOOT for about a second | Turn automatic paging on or off |
 | Hold BOOT for 10 seconds | Erase its settings and set it up again |
 
 During quiet hours the screen is dark. A tap or a press wakes it for 30 seconds.
 
-`FULL ~3:40PM` means a limit will run out at that time if you keep up the rate of the last half hour. `!` after a name means the feed is stale. `ALERT n` counts feeds that are over a mark.
+`FULL ~3:40PM` means a limit will run out at that time if you keep up the rate of the last half hour. `STALE` means the server has had no new reading for that feed, and its page says for how long. `2 ALERTS` counts feeds that are at or over a mark.
 
 The light shows the worst level: the palette's own colour, then amber, then red. A slow amber blink means the board lost the server.
 

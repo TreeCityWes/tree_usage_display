@@ -67,3 +67,14 @@
 // #define BL_FULL 255             // PWM duty per brightness tier (0-255)
 // #define BL_MED 120
 // #define BL_LOW 40
+
+// --- Optional: touch (defaults suit stock CYD boards) ---
+
+// Raw readings at the edges with the picture in landscape. Watch
+// the serial log ("touch: raw 1820,2210 at 118,160") if taps open the wrong feed.
+// #define TOUCH_RAW_LEFT 200
+// #define TOUCH_RAW_RIGHT 3700
+// #define TOUCH_RAW_TOP 240
+// #define TOUCH_RAW_BOTTOM 3800
+// #define TOUCH_SWAP_XY 1         // if the axes are exchanged
+// #define TOUCH_ZONES 0           // every tap just turns the page

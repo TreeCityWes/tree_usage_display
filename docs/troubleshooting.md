@@ -14,14 +14,16 @@ The Guide in the app (`/guide#trouble`) covers the everyday questions. This page
 
 ## The CYD
 
-**`LINK LOST`, or `LINK DOWN` on older firmware.** The board cannot get readings. The code on its screen says more:
+**`LINK LOST`, or `LINK DOWN` on older firmware.** The board cannot get readings. The bottom left of its screen gives the cause, and a tap there says what to do. Older firmware shows a code instead:
 
-| Code | Meaning |
-| --- | --- |
-| `http -1` | No answer. Check that the server runs, that the address saved in the board is still right, and that the server's firewall allows incoming TCP port `43127`. On Windows, a network marked "Public" often blocks it |
-| `http -99` | The answer was not what the board expected. Check the path, `/api/device` |
-| `http 401` | The server has a `DEVICE_TOKEN` and the board's does not match |
-| `http 403` | The server refused the host name, or something in front of the server did. Use the IP address, or add the name to `ALLOWED_HOSTS` |
+| Screen | Older code | Meaning |
+| --- | --- | --- |
+| `NO WI-FI` | | The board is not on your network. Check the router |
+| `NO SERVER` | `http -1` | No answer. Check that the server runs, that the address saved in the board is still right, and that the server's firewall allows incoming TCP port `43127`. On Windows, a network marked "Public" often blocks it |
+| `BAD TOKEN` | `http 401` | The server has a `DEVICE_TOKEN` and the board's does not match |
+| `BAD TOKEN` | `http 403` | The server refused the host name, or something in front of the server did. Use the IP address, or add the name to `ALLOWED_HOSTS` |
+| `NOT FOUND` | `http 404` | Something answered, but not this server. Check the address and the path, `/api/device` |
+| `BAD REPLY` | `http -99` | The answer was cut short or was not what the board expected |
 
 To change the saved address, hold BOOT for 10 seconds and set the board up again.
 
