@@ -223,3 +223,11 @@ export function boxInside(outer: Box, inner: Box, eps = 0.6): boolean {
     inner.y + inner.h <= outer.y + outer.h + eps
   );
 }
+
+/** The status beside a cell's name: all of it, or without its first word ("~4:24PM"), or nothing, so the two never touch. */
+export function floodNote(plan: FloodCellPlan, name: string, status: string): string {
+  const room = plan.box.w - 18 - 8 - name.length * plan.nameSize * 0.76;
+  const fits = (text: string) => text.length * plan.labelSize * 0.5 <= room;
+  const short = status.split(" ").slice(1).join(" ");
+  return fits(status) ? status : short && fits(short) ? short : "";
+}

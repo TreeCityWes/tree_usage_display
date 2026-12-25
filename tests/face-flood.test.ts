@@ -8,6 +8,7 @@ import { dimText } from "@/components/phone-tile";
 import {
   boxInside,
   boxesOverlap,
+  floodNote,
   floodCells,
   floodSingle,
   gaugeLabel,
@@ -290,5 +291,15 @@ describe("flood face", () => {
     expect(held).not.toContain("720ms");
     const off = paint({ feeds, ambient: "off", motion: { snap: false, selfTest: false, startAt: null } });
     expect(off).not.toContain("@keyframes");
+  });
+});
+
+describe("floodNote", () => {
+  const cell = (w: number) => ({ box: { x: 0, y: 0, w, h: 90 }, nameSize: 11, labelSize: 11 }) as Parameters<typeof floodNote>[0];
+  it("shortens, then drops, a status that would touch the name", () => {
+    expect(floodNote(cell(200), "BUILD MIN", "RESET 6D 23H")).toBe("RESET 6D 23H");
+    expect(floodNote(cell(150), "BUILD MIN", "RESET 6D 23H")).toBe("6D 23H");
+    expect(floodNote(cell(110), "BUILD MIN", "RESET 6D 23H")).toBe("");
+    expect(floodNote(cell(110), "SUPERGROK", "STALE")).toBe("");
   });
 });

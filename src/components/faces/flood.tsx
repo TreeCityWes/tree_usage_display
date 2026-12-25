@@ -12,6 +12,7 @@ import {
   feedMuted,
   floodCells,
   floodInk,
+  floodNote,
   floodSingle,
   floodWindows,
   gaugeLabel,
@@ -237,6 +238,7 @@ const FloodCell = memo(function FloodCell({ plan, feed, spec, offline, ambient, 
   const label = gaugeLabel(hero?.p ?? 0, allIdle || Boolean(hero && isIdle(hero)), waiting);
   const heroPx = Math.max(16, Math.min(plan.heroSize, plan.hero.h - 6));
   const status = statusItem(feed);
+  const note = status ? floodNote(plan, feed.n, status.text) : "";
   const warn = muted ? dim : spec.warn;
   const crit = muted ? dim : spec.crit;
   const pulse = Boolean(rail && rail === spec.crit && ambient === "live" && !motion.snap);
@@ -292,9 +294,9 @@ const FloodCell = memo(function FloodCell({ plan, feed, spec, offline, ambient, 
           color: text,
         }}
       >
-        {fitText(feed.n, Math.max(24, plan.box.w - (status ? 72 : 18)), plan.nameSize)}
+        {fitText(feed.n, Math.max(24, plan.box.w - 18), plan.nameSize)}
       </span>
-      {status && plan.box.w >= 140 && (
+      {status && note && (
         <span
           style={{
             position: "absolute",
@@ -305,7 +307,7 @@ const FloodCell = memo(function FloodCell({ plan, feed, spec, offline, ambient, 
             color: !muted && status.tone === "warn" ? spec.warn : dim,
           }}
         >
-          {status.text}
+          {note}
         </span>
       )}
       {plan.vial && (
