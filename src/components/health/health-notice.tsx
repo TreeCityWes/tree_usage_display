@@ -29,7 +29,7 @@ export function HealthNotice({ collectors, now, onCheck, checking, moreHref, cla
   const groups = groupProblems(problemsFirst(collectors?.providers ?? []).filter((p) => needsAttention(p, now)));
   if (groups.length === 0) return null;
   const [{ lead, others }, ...rest] = groups;
-  const more = rest.length === 1 ? `Also: ${rest[0].lead.title}` : `${rest.length} other providers need attention`;
+  const more = rest.length === 1 ? `Also: ${rest[0].lead.title}` : `${rest.reduce((n, group) => n + 1 + group.others.length, 0)} other feeds need attention`;
   const busy = checking === lead.id || checking === "all";
   return (
     <section aria-label="Provider problem" className={cn("min-w-0 rounded-md border border-warn/60 bg-soft-warn p-4", className)}>

@@ -126,7 +126,7 @@ function captionsFor(feed: DeviceFeed, windows: readonly DeviceWindow[], lines: 
   const extra: Caption[] = [];
   for (const w of windows) {
     if (isIdle(w)) continue;
-    if (hasReset(w)) extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
+    if (hasReset(w) && w.k !== "BAL") extra.push({ text: `RESET ${resetDuration(w.r)}`, lv: "ok", dim: true, title: spokenDuration(w.r) });
     if (w.d) extra.push({ text: w.d, lv: "ok", dim: true });
   }
   if (feed.eta) extra.push({ text: feed.eta, lv: "ok", dim: true });
@@ -329,12 +329,35 @@ const MeterCan = memo(function MeterCan({ spec, box, title, feed, windows, offli
   );
 }, (a, b) => a.sig === b.sig && a.box.x === b.box.x && a.box.y === b.box.y && a.box.w === b.box.w && a.box.h === b.box.h && a.spec === b.spec && a.offline === b.offline && a.ambient === b.ambient && a.snap === b.snap && a.delay === b.delay && a.button === b.button && a.title === b.title && a.label === b.label);
 
-function EmptyBay({ spec, box }: { spec: ThemeSpec; box: Box }) {
+/**
+ * The spare bay. The CYD puts Runway here, the first limit to run out, so the phone does too. Without a
+ * forecast from the server it says so only when no meter beside it shows a full time of its own.
+ */
+function SpareBay({ spec, box, feeds, offline }: { spec: ThemeSpec; box: Box; feeds?: readonly DeviceFeed[]; offline: boolean }) {
+  const next = feeds?.find((f) => f.rw && f.rw.m >= 0 && feedState(f) === null);
+  const rw = next?.rw;
+  const shown = feeds !== undefined && (rw !== undefined || !feeds.some((f) => f.eta));
+  const dim = dimOn(spec, spec.panel);
+  const value = !rw ? "NO ETA" : rw.m === 0 ? "FULL" : `~${resetDuration(rw.m)}`;
+  const ink = !rw || offline ? dimOn(spec, spec.bg) : levelColor(spec, rw.m === 0 ? "crit" : "warn");
+  const well = { w: Math.min(box.w - 24, 168), h: Math.max(26, Math.min(48, box.h * 0.3)) };
+  const size = Math.min(well.h * 0.62, (well.w - 12) / Math.max(1, value.length * 0.6));
   return (
-    <div aria-hidden style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, boxSizing: "border-box", background: spec.panel, border: `1px solid ${spec.line}`, overflow: "hidden" }}>
+    <div
+      aria-hidden={!shown}
+      aria-label={shown ? (rw ? `Runs out first: ${next?.n}, ${rw.m === 0 ? "full now" : `in about ${spokenDuration(rw.m)}`}` : "No limit is on course to run out") : undefined}
+      role={shown ? "img" : undefined}
+      style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, boxSizing: "border-box", background: spec.panel, border: `1px solid ${spec.line}`, overflow: "hidden" }}
+    >
       <Screw x={3} y={3} s={3} spec={spec} />
       <Screw x={box.w - 6} y={box.h - 6} s={3} spec={spec} />
-      <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: dimOn(spec, spec.panel), fontSize: 12, letterSpacing: "0.08em" }}>EMPTY</span>
+      {shown && (
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, whiteSpace: "nowrap" }}>
+          <span style={{ color: dim, fontSize: 12, letterSpacing: "0.1em" }}>{rw ? `RUNWAY ${windowLabel(rw.k, box.w > 150)}` : "RUNWAY"}</span>
+          <span style={{ width: well.w, height: well.h, display: "flex", alignItems: "center", justifyContent: "center", background: spec.bg, border: `1px solid ${spec.line}`, boxSizing: "border-box", color: ink, fontSize: size }}>{value}</span>
+          {next && <span style={{ maxWidth: box.w - 16, overflow: "hidden", textOverflow: "ellipsis", color: spec.text, fontSize: 12, letterSpacing: "0.06em" }}>{next.n}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -387,7 +410,7 @@ export function DrawerMetersFace({ feeds, spec, width, height, offline, ambient,
         </div>
       )}
       {!detail &&
-        rack.empties.map((box, i) => <EmptyBay key={`empty${i}`} spec={spec} box={box} />)}
+        rack.empties.map((box, i) => <SpareBay key={`empty${i}`} spec={spec} box={box} feeds={i === 0 ? feeds : undefined} offline={offline} />)}
       {!detail &&
         feeds.map((feed, i) => (
           <MeterCan
