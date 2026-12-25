@@ -1,44 +1,259 @@
 @import "tailwindcss";
 
 /*
- * Single dark phosphor-terminal look. The palette mirrors src/lib/theme.ts —
- * keep the two in lockstep (and the firmware COL_* macros with them).
+ * Every colour is a theme role or derived from one (src/lib/ui-theme.ts), so
+ * all palettes work, light ones included. DisplayThemeProvider overrides the
+ * `--ui-*` variables; the :root values are the phosphor default and a test
+ * keeps them equal to what ui-theme.ts derives.
+ *
+ * As a background, border or fill (`bg-crit`) a role is its exact colour. As
+ * text (`text-crit`) it is the readable ink version of the same role.
  */
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-ring: var(--ring);
-  --color-border: var(--border);
-  --color-muted-foreground: var(--muted-foreground);
-  --font-sans: var(--font-lcd);
-  --font-mono: var(--font-lcd);
+  --color-bg: var(--ui-bg);
+  --color-panel: var(--ui-panel);
+  --color-line: var(--ui-line);
+  --color-dim: var(--ui-dim);
+  --color-text: var(--ui-text);
+  --color-glow: var(--ui-glow);
+  --color-ok: var(--ui-glow);
+  --color-accent: var(--ui-accent);
+  --color-warn: var(--ui-warn);
+  --color-crit: var(--ui-crit);
+
+  --color-well: var(--ui-well);
+  --color-raised: var(--ui-raised);
+  --color-hover: var(--ui-hover);
+  --color-press: var(--ui-press);
+  --color-edge: var(--ui-edge);
+  --color-focus: var(--ui-focus);
+  --color-soft-ok: var(--ui-soft-ok);
+  --color-soft-warn: var(--ui-soft-warn);
+  --color-soft-crit: var(--ui-soft-crit);
+  --color-soft-accent: var(--ui-soft-accent);
+  --color-primary: var(--ui-primary);
+  --color-on-primary: var(--ui-on-primary);
+  --color-on-crit: var(--ui-on-crit);
+  --color-scrim: var(--ui-scrim);
+
+  --text-color-text: var(--ui-ink-text);
+  --text-color-dim: var(--ui-ink-dim);
+  --text-color-glow: var(--ui-ink-glow);
+  --text-color-ok: var(--ui-ink-glow);
+  --text-color-accent: var(--ui-ink-accent);
+  --text-color-warn: var(--ui-ink-warn);
+  --text-color-crit: var(--ui-ink-crit);
+
+  /* Older names, kept for existing callers. */
+  --color-background: var(--ui-bg);
+  --color-foreground: var(--ui-ink-text);
+  --color-ring: var(--ui-focus);
+  --color-border: var(--ui-line);
+  --color-muted-foreground: var(--ui-ink-dim);
+
+  /* Body copy, headings and instrument labels, numerals and readouts. */
+  --font-sans: var(--font-body);
   --font-heading: var(--font-display);
+  --font-mono: var(--font-lcd);
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
+  --shadow-float: 0 1px 2px var(--ui-shadow), 0 12px 32px var(--ui-shadow);
 }
 
 :root {
   color-scheme: dark;
-  --background: #040a12;
-  --foreground: #bce2ff;
-  --border: #12344c;
-  --ring: #40b4ff;
-  --muted-foreground: #5f8aa8;
-  /* Legacy names still referenced by components; new code should use --font-display / --font-lcd. */
+  /* ui-theme:start */
+  --ui-bg: #040a12;
+  --ui-panel: #0a1a28;
+  --ui-line: #12344c;
+  --ui-dim: #5f8aa8;
+  --ui-text: #bce2ff;
+  --ui-glow: #36ff9a;
+  --ui-accent: #40b4ff;
+  --ui-warn: #ffb347;
+  --ui-crit: #ff4d5e;
+  --ui-well: #02060c;
+  --ui-raised: #152635;
+  --ui-hover: rgb(188 226 255 / 0.07);
+  --ui-press: rgb(188 226 255 / 0.13);
+  --ui-edge: #4f738c;
+  --ui-focus: #40b4ff;
+  --ui-soft-ok: #103a38;
+  --ui-soft-warn: #2c2f2c;
+  --ui-soft-crit: #2c2130;
+  --ui-soft-accent: #123046;
+  --ui-ink-text: #bce2ff;
+  --ui-ink-dim: #6691af;
+  --ui-ink-glow: #36ff9a;
+  --ui-ink-accent: #40b4ff;
+  --ui-ink-warn: #ffb347;
+  --ui-ink-crit: #ff4d5e;
+  --ui-primary: #36ff9a;
+  --ui-on-primary: #040a12;
+  --ui-on-crit: #040a12;
+  --ui-scrim: rgb(0 0 0 / 0.65);
+  --ui-shadow: rgb(0 0 0 / 0.55);
+  /* ui-theme:end */
+  /* Older names still used by the device previews. */
+  --ring: var(--ui-focus);
   --font-chakra: var(--font-display);
   --font-share: var(--font-lcd);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
+    @apply border-border outline-focus;
   }
   html {
     @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-bg text-text;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--ui-primary);
+    color: var(--ui-on-primary);
+  }
+  /* Pages with the app shell keep clear of notches and the phone tab bar. */
+  body:has([data-app-nav]) {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  @media (width < 48rem) {
+    body:has([data-app-nav]) {
+      padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+      --tabbar-h: 3.75rem;
+    }
+  }
+  html:has(dialog:modal) {
+    overflow: hidden;
+  }
+}
+
+/* Short instrument labels only: one to three words, never a sentence. */
+@utility t-label {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Numbers that change: readouts, percents, clocks, countdowns. */
+@utility t-num {
+  font-family: var(--font-lcd);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Grows a small control's touch area to 40px without changing how it looks. */
+@utility hit-40 {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 40px);
+    height: max(100%, 40px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+@layer components {
+  .ui-range {
+    appearance: none;
+    width: 100%;
+    height: 40px;
+    background: transparent;
+    cursor: pointer;
+    --knob: 14px;
+  }
+  .ui-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    border: 1px solid var(--ui-edge);
+    background: linear-gradient(var(--ui-primary), var(--ui-primary)) 0 / var(--fill, 0%) 100% no-repeat var(--ui-well);
+  }
+  .ui-range::-moz-range-track {
+    height: 4px;
+    border-radius: 3px;
+    border: 1px solid var(--ui-edge);
+    background: var(--ui-well);
+  }
+  .ui-range::-moz-range-progress {
+    height: 4px;
+    border-radius: 3px;
+    background: var(--ui-primary);
+  }
+  .ui-range::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--knob);
+    height: 24px;
+    margin-top: -10px;
+    border-radius: 4px;
+    border: 1px solid var(--ui-edge);
+    background: linear-gradient(90deg, transparent calc(50% - 1px), var(--ui-panel) 0 calc(50% + 1px), transparent 0) var(--ui-ink-text);
+  }
+  .ui-range::-moz-range-thumb {
+    width: calc(var(--knob) - 2px);
+    height: 22px;
+    border-radius: 4px;
+    border: 1px solid var(--ui-edge);
+    background: linear-gradient(90deg, transparent calc(50% - 1px), var(--ui-panel) 0 calc(50% + 1px), transparent 0) var(--ui-ink-text);
+  }
+  .ui-range:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  .ui-float {
+    animation: ui-rise 140ms ease-out;
+  }
+  .ui-dialog[open] {
+    animation: ui-rise 180ms ease-out;
+  }
+  .ui-dialog::backdrop {
+    background: var(--ui-scrim);
+    animation: ui-fade 180ms ease-out;
+  }
+  .ui-spin {
+    animation: ui-spin 800ms linear infinite;
+  }
+  .ui-pulse {
+    animation: ui-pulse 1.6s ease-in-out infinite;
+  }
+  .ui-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@keyframes ui-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ui-pulse {
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -55,7 +270,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   [class*="lcd-sweep"],
-  .animate-pulse {
+  .animate-pulse,
+  .ui-float,
+  .ui-dialog[open],
+  .ui-dialog::backdrop,
+  .ui-spin,
+  .ui-pulse {
     animation: none !important;
   }
 }

@@ -289,7 +289,7 @@ export function Dashboard() {
   const title = snapshot?.device?.hdr || "USAGE MONITOR";
 
   return (
-    <DisplayThemeProvider wire={device?.th}>
+    <DisplayThemeProvider root wire={device?.th}>
     <div
       className="min-h-screen w-full px-4 py-8"
       style={{ background: phosphor.bg, color: phosphor.text, fontFamily: "var(--font-share)" }}
