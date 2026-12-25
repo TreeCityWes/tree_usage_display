@@ -9,6 +9,16 @@ struct Mono {
   int operator()(const char* s) const { return (int)strlen(s) * px; }
 };
 
+// The arguments are written as parseHexRole (main.cpp) writes them: that is the form the old macro got wrong.
+static uint16_t fromHex(long v) { return C565((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF); }
+static void colours() {
+  assert(C565(4, 10, 18) == 0x0042);  // same values as rgb565 in tests/idle-window.test.ts
+  assert(fromHex(0x040A12) == 0x0042 && fromHex(0x12344C) == 0x11A9 && fromHex(0x104D2E) == 0x1265);
+  assert(fromHex(0xFFFFFF) == 0xFFFF && fromHex(0x000000) == 0x0000);
+  assert(fromHex(0x0000F8) == 0x001F && fromHex(0x000007) == 0x0000);
+  assert(fromHex(0xFF4D5E) == C565(255, 77, 94));
+}
+
 static void bands() {
   assert(cydContentBottom(320) == 294 && cydContentBottom(240) == 214);
   assert(cydFooterRule(320) == 295 && cydFooterTop(320) == 296);
@@ -607,6 +617,8 @@ static void detailFonts() {
   // Status slot: the full reset forms, the showreel ETA and the dollar text fit the 152 px landscape slot.
   assert(kFont2("RESET 2H 14M") <= l.statusW && kFont2("RESET 23H 59M") <= l.statusW);
   assert(kFont2("RESET 99D 23H") <= l.statusW && kFont2("FULL ~12:40PM") <= l.statusW);
+  // The ETA forms that name a day (formatEta in quotas.ts), at their widest.
+  assert(kFont2("FULL ~WED 12AM") <= l.statusW && kFont2("FULL ~MAR 30") <= l.statusW);
   assert(kFont2("$1234.56 SPENT") <= l.statusW && kFont2("$99.99 LEFT") <= l.statusW);
   assert(l.statusW < p.statusW && p.statusW == 224);
   // Window words fit their 60 px slot, so the full word always shows.
@@ -645,6 +657,7 @@ int main() {
   frames();
   backlight();
   detailFonts();
+  colours();
   bands();
   states();
   windows();

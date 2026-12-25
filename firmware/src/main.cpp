@@ -146,8 +146,6 @@ TouchPress touchPress;
 uint32_t lastTouchMs = 0;
 constexpr uint8_t TOUCH_IRQ_PIN = 36;
 
-#define C565(r, g, b) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
-
 // Runtime palette, one C565 slot per role. The server can repaint every screen
 // remotely by sending `th` ("RRGGBB RRGGBB ..." in role order) in /api/device —
 // no reflash, and the frame-signature diff triggers the repaint automatically.
