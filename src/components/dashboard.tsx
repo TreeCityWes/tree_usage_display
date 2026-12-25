@@ -144,7 +144,7 @@ export function Dashboard() {
       sweepKey={live.sweepKey}
       pollPulse={live.pollPulse}
       twin={twin}
-      screens={screens}
+      onRetry={refresh}
       open={previewOpen}
       onToggle={() => setPrefs({ preview: !previewOpen })}
     />

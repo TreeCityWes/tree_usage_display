@@ -44,6 +44,9 @@ static inline const char* cydLinkWord(uint8_t cause, bool brief = false) {
   }
 }
 
+// The page's title. Nothing is lost before the first poll has had its chance.
+static inline const char* cydLinkTitle(uint8_t cause) { return cause == CYD_LINK_STARTING ? "STARTING" : "LINK LOST"; }
+
 // What to do about it. where is the server (`192.168.1.50:43127`), ssid the saved network, http the last status.
 static inline void cydLinkHelp(char* out, size_t n, uint8_t cause, const char* ssid, const char* where, int http) {
   switch (cause) {

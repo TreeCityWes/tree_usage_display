@@ -1733,7 +1733,7 @@ void drawDetailScreen(D &dev, int idx) {
 }
 
 // The explanation of a lost link: on cold start (no good payload yet), or over the last known numbers after a tap on
-// the footer. LINK LOST in FONT4 `warn` at the name datum, an unlit dial with a `dim` `--`, the cause in the status
+// the footer. LINK LOST in FONT4 `warn` (STARTING before the first poll) at the name datum, an unlit dial with a `dim` `--`, the cause in the status
 // slot, then what to do about it and the tap that tries again. The footer stays empty. Nothing animates.
 void linkWhere(char *out, size_t n) { snprintf(out, n, "%s:%u", cfgHost, (unsigned)cfgPort); }
 template <typename D>
@@ -1744,11 +1744,11 @@ void drawLinkHelp(D &dev) {
   drawnBracketCol = COL_LINE;
   drawBrackets(dev, COL_LINE);
   dev.setTextDatum(TL_DATUM);
-  dev.setTextColor(COL_WARN, COL_BG);
-  dev.drawString("LINK LOST", CYD_EDGE, d.nameY4, 4);
+  dev.setTextColor(linkCause == CYD_LINK_STARTING ? COL_TEXT : COL_WARN, COL_BG);
+  dev.drawString(cydLinkTitle(linkCause), CYD_EDGE, d.nameY4, 4);
   drawDial(dev, d, 0, true, COL_LINE, false, -1, -1);
   drawDetailDigits(dev, d, 0, true, COL_DIM);
-  drawDetailStatus(dev, d, cydLinkWord(linkCause), COL_WARN);
+  drawDetailStatus(dev, d, cydLinkWord(linkCause), linkCause == CYD_LINK_STARTING ? COL_DIM : COL_WARN);
   char where[72], text[192];
   static char lines[8][CYD_WRAP_N];  // off the loop task's stack
   linkWhere(where, sizeof(where));

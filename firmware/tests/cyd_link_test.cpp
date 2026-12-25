@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
         cydFooterLeft(left, sizeof(left), true, c, false, false);
         const CydHelpBox box = cydHelpBox(land != 0);
         const int n = cydWrap(text, box.w, box.lines, kFont2, lines);
-        t.line("%s %s | %s", land ? "land" : "port", cydLinkWord(c), left);
+        t.line("%s %s | %s | %s", land ? "land" : "port", cydLinkTitle(c), cydLinkWord(c), left);
         for (int i = 0; i < n; i++) {
           assert(kFont2(lines[i]) <= box.w);
           t.line("  %s", lines[i]);

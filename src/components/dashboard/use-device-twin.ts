@@ -9,10 +9,18 @@ export function useDeviceTwin(totalScreens: number) {
   // A manual flip parks auto-rotate for a while, same as the firmware's 30s hold.
   const manualHoldUntil = useRef(0);
 
-  const next = useCallback(() => {
+  const hold = () => {
     manualHoldUntil.current = Date.now() + 30_000;
+  };
+  const next = useCallback(() => {
+    hold();
     setScreenIndex((i) => (i + 1) % totalScreens);
   }, [totalScreens]);
+  /** Opens one screen, as a tap on a feed does. */
+  const select = useCallback((index: number) => {
+    hold();
+    setScreenIndex(index);
+  }, []);
 
   const toggleAuto = useCallback(() => setAutoCycle((v) => !v), []);
 
@@ -26,5 +34,5 @@ export function useDeviceTwin(totalScreens: number) {
     return () => window.clearInterval(id);
   }, [autoCycle, totalScreens]);
 
-  return { screenIndex, autoCycle, next, toggleAuto };
+  return { screenIndex, autoCycle, next, select, toggleAuto };
 }

@@ -1,519 +1,459 @@
 "use client";
 
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CYD_FACE_PREVIEWS } from "@/components/cyd-faces";
-import { ServerClock } from "@/components/server-clock";
-import { cydFace } from "@/lib/faces";
-import { clamp } from "@/lib/utils";
-import { themeFromWire, unlitColor, type ThemeSpec } from "@/lib/theme";
-import { checkedLabel, DEVICE_FEEDS_MAX, resetDuration } from "@/lib/display";
+import { cydFaceLevelInk, cydFaceTextInk, panelSize } from "@/lib/cyd-face";
 import {
+  contentBottom,
+  DETAIL_BLOCK,
+  DETAIL_ROW,
+  detailGeom,
+  detailName,
+  detailView,
+  footerLeft,
+  footerView,
+  HELP_LINE_H,
+  HELP_TAP,
+  helpBox,
+  linkHelp,
+  linkTitle,
+  linkWord,
+  panelClock,
+  screenFeeds,
+  wrapTft,
+  type LinkCause,
+} from "@/lib/cyd-screen";
+import { cydFace } from "@/lib/faces";
+import {
+  CONTENT_TOP,
   CYD_EDGE,
+  fitTft,
   FONT_H,
-  isIdleWindow,
+  IDLE_WORD,
   rosterLayout,
+  tftWidth,
   type RosterPage as RosterPageGeom,
   type RosterRowGeom,
-  type RosterSlotGeom,
   type TftFont,
 } from "@/lib/roster-layout";
-import { feedState, hasReset } from "@/lib/tile-layout";
+import {
+  BAR_CELLS,
+  BAR_GAP,
+  barCell,
+  barTickX,
+  barTrim,
+  CYD_DIALS,
+  DIAL_SEGMENTS,
+  dialSegment,
+  digitLayout,
+  digitMetrics,
+  digitCells,
+  litCount,
+  polar,
+  SUFFIX_PCT,
+  SUFFIX_PLUS,
+  TICK_BAR_OVERHANG,
+  TICK_DIAL_IN,
+  TICK_DIAL_OUT,
+  TICK_WIDTH,
+  tickDeg,
+} from "@/lib/segments";
+import { themeFromWire, unlitColor, type ThemeSpec } from "@/lib/theme";
 import type { DeviceFeed, DevicePayload } from "@/lib/types";
 
 /**
- * Twin of the firmware 0.5.3 renderer: portrait 240×320, landscape 320×240.
- * One roster page in layout A (one full-width row per feed, the rows filling
- * the content area, every window side by side as code, bar and percent, no
- * threshold ticks, quiet unlit cells), then one detail screen per feed. A
- * single feed skips the roster and stays on its detail screen. The roster
- * geometry and texts are `rosterLayout()` in `@/lib/roster-layout`, a mirror
- * of firmware's `cyd_roster.h`; both print the same golden table
- * (firmware/tests/golden/roster_a.txt), so they cannot drift apart.
+ * Twin of the firmware 0.7 renderer, portrait 240x320 and landscape 320x240: the roster page (layout A or a CYD
+ * face), one page per feed, and the page that explains a lost link. It draws in panel pixels as SVG, so it is
+ * crisp at any scale. The roster comes from `@/lib/roster-layout` and everything else from `@/lib/cyd-screen`,
+ * whose rules share golden tables with the firmware's host tests.
  *
- * Colors follow the payload's `th` wire theme when present (parsed back into a
- * ThemeSpec), so the preview matches a themed device; absence falls back to the
- * phosphor default, exactly like older firmware.
+ * What it leaves out is motion: the panel eases a changed bar over half a second, the twin shows where it lands.
  */
-
-/** Inverse of themeWireHex(): parse the payload's `th` into a partial ThemeSpec. */
-function themeFromPayload(payload: DevicePayload | null): ThemeSpec {
-  return themeFromWire(payload?.th);
-}
 
 /** Roster pages before the detail screens: one, unless there is at most a single feed. */
 export function rosterPageCount(payload: DevicePayload | null): number {
-  return (payload?.f.length ?? 0) > 1 ? 1 : 0;
+  return screenFeeds(payload).length > 1 ? 1 : 0;
 }
 
 /** Screens BOOT cycles through: the roster page (2+ feeds) and one detail per feed; 1 when empty. */
 export function deviceScreenCount(payload: DevicePayload | null): number {
-  const feeds = payload?.f.length ?? 0;
-  return Math.max(1, rosterPageCount(payload) + feeds);
+  return Math.max(1, rosterPageCount(payload) + screenFeeds(payload).length);
 }
 
-/** CSS size for a TFT font: FONT2 (16 px line), FONT4 (26 px line). */
-const CSS_FONT: Record<TftFont, number> = { 2: 12, 4: 19 };
+/** An Arial size and baseline whose capitals fill TFT_eSPI's FONT2 (10 px) and FONT4 (18 px) capitals. */
+const GLYPH: Record<TftFont, { size: number; base: number }> = { 2: { size: 14, base: 13 }, 4: { size: 25, base: 19 } };
 
-/** Firmware fmtDur(): minutes → "32M" / "6H" / "3D". */
-function fmtDur(min: number): string {
-  if (min < 100) return `${min}M`;
-  if (min < 6000) return `${Math.floor(min / 60)}H`;
-  return `${Math.floor(min / 1440)}D`;
-}
-
-/** Firmware windowName(): window code → detail-section name. */
-function windowName(k: string): string {
-  const names: Record<string, string> = {
-    H: "HOUR",
-    "5H": "5 HOUR",
-    D: "DAY",
-    W: "WEEK",
-    M: "MONTH",
-    BAL: "BALANCE",
-  };
-  return names[k] ?? k;
-}
-
-/** Firmware fmtQty(): "1234" under 10k, then "12k". */
-function fmtQty(v: number): string {
-  return v < 10000 ? `${v}` : `${Math.floor(v / 1000)}k`;
-}
-
-/** The feed's name as the firmware prints it: no stale marker (the device says STALE in its status slot instead). */
-function feedName(feed: DeviceFeed, max?: number): string {
-  return max ? feed.n.slice(0, max) : feed.n;
-}
-
-/** Firmware levelColor(): 2+ = crit, 1 = warn, else the theme's glow. */
-function levelColor(spec: ThemeSpec, lv: DeviceFeed["lv"]): string {
-  if (lv === "crit") return spec.crit;
-  if (lv === "warn") return spec.warn;
-  return spec.glow;
-}
-
-/** Absolutely placed TFT-style text: one line, the font's line height, clipped to `maxW`. */
+/** drawString: the font's cell from `y` down, stretched to the panel's own text width so every edge lands. */
 function TftText({
   x,
   y,
-  font,
-  color,
+  font = 2,
+  ink,
   text,
   align = "left",
-  maxW,
-  name = false,
+  opacity,
 }: {
   x: number;
   y: number;
-  font: TftFont;
-  color: string;
+  font?: TftFont;
+  ink: string;
   text: string;
-  align?: "left" | "right";
-  maxW?: number;
-  name?: boolean;
+  align?: "left" | "right" | "center";
+  opacity?: number;
 }) {
   if (!text) return null;
+  const w = tftWidth(text, font);
+  const left = align === "right" ? x - w : align === "center" ? x - Math.trunc(w / 2) : x;
   return (
-    <span
-      className={`absolute overflow-hidden whitespace-nowrap ${
-        name ? "font-[family-name:var(--font-chakra)] tracking-wider" : "font-[family-name:var(--font-share)]"
-      }`}
-      style={{
-        top: y,
-        ...(align === "right" ? { right: x, textAlign: "right" } : { left: x }),
-        height: FONT_H[font],
-        lineHeight: `${FONT_H[font]}px`,
-        fontSize: CSS_FONT[font],
-        maxWidth: maxW,
-        color,
-      }}
+    <text
+      x={left}
+      y={y + GLYPH[font].base}
+      fill={ink}
+      fillOpacity={opacity}
+      fontSize={GLYPH[font].size}
+      fontFamily="Arial, Helvetica, sans-serif"
+      textLength={w}
+      lengthAdjust="spacingAndGlyphs"
     >
       {text}
-    </span>
+    </text>
   );
 }
 
-/** A roster bar: `cells` cells with 1 px gaps, `lit` in the level colour, the last lit one the needle. */
-function RosterBar({ slot, top, color, needle, unlit }: { slot: RosterSlotGeom; top: number; color: string; needle: string; unlit: string }) {
-  return (
-    <span aria-hidden="true" className="absolute flex" style={{ left: slot.barX, top: top + slot.barDy, height: slot.barH, gap: 1 }}>
-      {Array.from({ length: slot.cells }, (_, c) => (
-        <span
-          key={c}
-          style={{
-            width: slot.cell,
-            height: slot.barH,
-            background: c < slot.lit ? (c === slot.lit - 1 ? needle : color) : unlit,
-          }}
-        />
-      ))}
-    </span>
-  );
-}
+// ---------------------------------------------------------------- roster
 
-/** One layout-A row: separator, name, status, and a code/bar/percent slot per window. */
-export function RosterRow({ geom, page, spec, scrW }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number }) {
+function RosterRowMarks({ geom, page, spec, scrW, offline }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number; offline: boolean }) {
   const { feed } = geom;
-  // A stale or ghosted feed's numbers are last-known, not current: its codes, bars and percents are dimmed
-  // like the firmware's. Its name is not: drawRosterA prints every name in textInk(), which is `text` while
-  // the link is up (a lost link replaces this screen), and the status word says STALE or TRACKED.
-  const muted = feed.g === 1 || feed.st === 1;
+  // A stale or tracked feed's numbers are last known, not current, so they dim. Its name does not, and the
+  // status word says STALE or TRACKED. A lost link dims everything.
+  const muted = offline || feed.g === 1 || feed.st === 1;
   const unlit = unlitColor(spec);
   return (
-    <>
-      {geom.sepY >= 0 && (
-        <div
-          aria-hidden="true"
-          className="absolute"
-          style={{ left: CYD_EDGE, top: geom.sepY, width: scrW - 2 * CYD_EDGE, height: 1, background: spec.panel }}
-        />
-      )}
-      <TftText
-        x={page.nameX}
-        y={geom.nameY}
-        font={page.font}
-        maxW={geom.nameRoom}
-        color={spec.text}
-        text={geom.name}
-        name
-      />
-      {geom.status && (
-        <TftText x={geom.statusX} y={geom.statusY} font={2} maxW={page.statusRoom} color={spec.dim} text={geom.status} />
-      )}
+    <g>
+      {geom.sepY >= 0 && <rect x={CYD_EDGE} y={geom.sepY} width={scrW - 2 * CYD_EDGE} height={1} fill={spec.panel} />}
+      <TftText x={page.nameX} y={geom.nameY} font={page.font} ink={cydFaceTextInk(spec, offline)} text={geom.name} />
+      <TftText x={geom.statusX} y={geom.statusY} ink={spec.dim} text={geom.status} />
       {geom.slots.map((slot, j) => {
-        const win = slot.win;
-        const quiet = muted || slot.idle || slot.waiting || win === null;
-        const color = quiet || win === null ? spec.dim : levelColor(spec, win.lv);
-        const textY = geom.top + slot.textDy;
+        const ink = cydFaceLevelInk(spec, slot.win?.lv ?? "ok", muted || slot.idle || slot.waiting);
+        const y = geom.top + slot.textDy;
         return (
-          <span key={win?.k ?? `slot-${j}`}>
-            <TftText x={slot.codeX} y={textY} font={2} maxW={slot.codeW} color={muted ? spec.dim : spec.accent} text={slot.code} />
-            <RosterBar slot={slot} top={geom.top} color={color} needle={muted ? spec.dim : spec.text} unlit={unlit} />
-            <TftText x={scrW - slot.pctRight} y={textY} font={2} align="right" color={color} text={slot.pct} />
-          </span>
+          <g key={slot.win?.k ?? `slot-${j}`}>
+            <TftText x={slot.codeX} y={y} ink={muted ? spec.dim : spec.accent} text={slot.code} />
+            {Array.from({ length: slot.cells }, (_, c) => (
+              <rect
+                key={c}
+                x={slot.barX + c * (slot.cell + BAR_GAP)}
+                y={geom.top + slot.barDy}
+                width={slot.cell}
+                height={slot.barH}
+                fill={c >= slot.lit ? unlit : c === slot.lit - 1 && !muted ? spec.text : ink}
+              />
+            ))}
+            <TftText x={slot.pctRight} y={y} ink={ink} text={slot.pct} align="right" />
+          </g>
         );
       })}
-    </>
+    </g>
   );
 }
 
-/** The layout-A roster page: every feed (up to DEVICE_FEEDS_MAX), rows filling the content area. */
-function RosterPage({ feeds, spec, landscape }: { feeds: DeviceFeed[]; spec: ThemeSpec; landscape: boolean }) {
-  const geom = rosterLayout(feeds.slice(0, DEVICE_FEEDS_MAX), landscape);
-  const scrW = landscape ? 320 : 240;
+/** One layout-A row on its own, for a positioned DOM box in panel pixels. */
+export function RosterRow({ geom, page, spec, scrW }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number }) {
   return (
-    <div className="absolute inset-0">
-      {geom.rows.map((row) => (
-        <RosterRow key={row.feed.id} geom={row} page={geom.page} spec={spec} scrW={scrW} />
-      ))}
-    </div>
+    <svg aria-hidden="true" width={scrW} height={geom.top + geom.row.h} className="absolute top-0 left-0 overflow-visible">
+      <RosterRowMarks geom={geom} page={page} spec={spec} scrW={scrW} offline={false} />
+    </svg>
   );
 }
 
-/** Per-feed detail screen — both orientations, mirroring drawDetailScreen(). */
-function DetailScreen({
-  feed,
-  spec,
-  index,
-  total,
-  landscape,
-}: {
-  feed: DeviceFeed;
-  spec: ThemeSpec;
-  index: number;
-  total: number;
-  landscape: boolean;
-}) {
-  const ghost = feed.g === 1 || feed.st === 1;
-  const w = landscape ? 320 : 240;
-  const usd = feed.u === "usd";
-  const longName = feed.n.length > 10;
-  // The state word outranks the ETA and every reset, as in the CYD's status slot and detail rows
-  // (cydStatusText, cydDetailRowText): a stale or tracked feed says so instead of counting down.
-  const state = feedState(feed);
-  const stateWord = state && state !== "waiting" ? state.toUpperCase() : null;
-  return (
-    <div className="absolute inset-0">
-      <span
-        className="absolute font-[family-name:var(--font-chakra)] leading-none tracking-wider"
-        style={{
-          left: 4,
-          top: longName ? 34 : 28,
-          fontSize: longName ? 12 : 19,
-          color: ghost ? spec.dim : spec.glow,
-        }}
-      >
-        {feedName(feed)}
-      </span>
-      <span className="absolute text-[9px] uppercase leading-none" style={{ left: 4, top: 58, color: spec.dim }}>
-        {checkedLabel(feed.age)}
-      </span>
-      <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 30, color: spec.dim }}>
-        FEED {index + 1}/{total}
-      </span>
-      {feed.w.length !== 1 && <span
-        className="absolute text-[9px] leading-none"
-        style={{ right: 4, top: 44, color: ghost ? spec.dim : levelColor(spec, feed.lv) }}
-      >
-        {feed.pd ?? (feed.w.length === 0 ? "-- MAX" : `${feed.p}% MAX`)}
-      </span>}
-      {stateWord ? (
-        <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.dim }}>
-          {stateWord}
-        </span>
-      ) : (
-        feed.eta &&
-        feed.w.length !== 1 && (
-          <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 58, color: spec.warn }}>
-            {feed.eta}
-          </span>
-        )
-      )}
+// ---------------------------------------------------------------- detail page
 
-      {feed.w.length === 0 ? (
-        // Mirrors the firmware: a configured feed with no good reading yet.
-        <div className="absolute text-center" style={{ left: 0, width: w, top: landscape ? 116 : 156 }}>
-          <div className="text-[26px] leading-none" style={{ color: ghost ? spec.dim : spec.warn }}>WAITING</div>
-          <div className="mt-[10px] text-[12px] leading-none" style={{ color: spec.dim }}>for the first reading</div>
-          <div className="mt-[8px] text-[12px] leading-none" style={{ color: spec.dim }}>Check /config if this stays</div>
-        </div>
-      ) : feed.w.length === 1 ? (() => {
-        const win = feed.w[0];
-        const idle = isIdleWindow(win);
-        const color = ghost || idle ? spec.dim : levelColor(spec, win.lv);
-        const top = landscape ? 82 : 104;
+/** One lit dial segment: a ring sector with square ends. */
+function sector(cx: number, cy: number, r: number, ir: number, from: number, to: number): string {
+  const at = (radius: number, deg: number) => {
+    const p = polar(cx, cy, radius, deg);
+    return `${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+  };
+  return `M${at(r, from)}A${r} ${r} 0 0 1 ${at(r, to)}L${at(ir, to)}A${ir} ${ir} 0 0 0 ${at(ir, from)}Z`;
+}
+
+/** drawDial and drawDetailDigits. `pct` null is waiting: an unlit ring and `--`. `ticks` null draws none. */
+function Dial({ landscape, pct, ink, muted, spec, ticks }: { landscape: boolean; pct: number | null; ink: string; muted: boolean; spec: ThemeSpec; ticks: [number, number] | null }) {
+  const d = CYD_DIALS[landscape ? 1 : 0];
+  const lit = pct === null ? 0 : litCount(pct);
+  const quiet = muted || pct === null;
+  const unlit = unlitColor(spec);
+  const h = digitCells(pct) >= 3 ? d.h3 : d.h2;
+  const m = digitMetrics(h);
+  const digits = digitLayout(pct, h);
+  const x0 = d.digitCx - Math.trunc(digits.w / 2);
+  const y0 = d.digitCy - Math.trunc(h / 2);
+  const suffix = `translate(${x0 + digits.suffixX} ${y0 + digits.suffixY})`;
+  return (
+    <g>
+      {Array.from({ length: DIAL_SEGMENTS }, (_, i) => {
+        const s = dialSegment(i);
+        return <path key={i} d={sector(d.cx, d.cy, d.r, d.ir, s.start, s.end)} fill={i >= lit ? unlit : i === lit - 1 && !quiet ? spec.text : ink} />;
+      })}
+      {ticks?.map((at, k) => {
+        const a = polar(d.cx, d.cy, d.r + TICK_DIAL_IN, tickDeg(at));
+        const b = polar(d.cx, d.cy, d.r + TICK_DIAL_OUT, tickDeg(at));
         return (
-          <div className="absolute" style={{ left: 12, top, width: w - 24 }}>
-            <div className="absolute text-[12px] leading-none" style={{ top: 0, color: ghost ? spec.dim : spec.accent }}>{windowName(win.k)}</div>
-            <div className="absolute text-[26px] leading-none tabular-nums" style={{ top: 24, color }}>{idle ? "idle" : win.d ?? `${win.p}%`}</div>
-            <div className="absolute text-[9px] leading-none" style={{ top: 54, color: spec.dim }}>{win.k === "BAL" ? "PREPAID LEFT" : feed.u === "usd" ? "SPENT" : "USED"}</div>
-            <div className="absolute w-full h-[10px]" style={{ top: 72, background: spec.panel }}>
-              <div className="h-full" style={{ width: `${idle ? 0 : clamp(win.p, 0, 100)}%`, background: color }} />
-            </div>
-            {!stateWord && win.k !== "BAL" && hasReset(win) && <div className="absolute text-[12px] leading-none" style={{ top: 96, color: ghost ? spec.dim : spec.text }}>RESET IN {resetDuration(win.r)}</div>}
-          </div>
+          <line key={k} x1={a.x.toFixed(2)} y1={a.y.toFixed(2)} x2={b.x.toFixed(2)} y2={b.y.toFixed(2)} strokeWidth={TICK_WIDTH} stroke={quiet ? spec.dim : k ? spec.crit : spec.warn} />
         );
-      })() : feed.w.slice(0, 3).map((win, i) => {
-        const idle = isIdleWindow(win);
-        const color = ghost || idle ? spec.dim : levelColor(spec, win.lv);
-        const frac = idle ? "NO SESSION" : usd ? `$${fmtQty(win.u)}/$${fmtQty(win.l)}` : `${fmtQty(win.u)}/${fmtQty(win.l)}`;
-        const reset = stateWord ?? (win.k !== "BAL" && hasReset(win) ? `RESET ${fmtDur(win.r)}` : null);
-        const fill = idle ? 0 : clamp(win.p, 0, 100);
-        const value = idle ? "idle" : win.d ?? `${win.p}%`;
-        if (!landscape) {
-          const sy = 78 + i * 70;
+      })}
+      {digits.cells.map((cell, c) => (
+        <g key={c} transform={`translate(${x0 + cell.x} ${y0})`}>
+          {m.segments.map((r, k) => {
+            const on = ((cell.mask >> k) & 1) === 1;
+            return on || pct !== null ? <rect key={k} x={r.x} y={r.y} width={r.w} height={r.h} fill={on ? ink : unlit} /> : null;
+          })}
+        </g>
+      ))}
+      {digits.suffix === SUFFIX_PCT && (
+        <g transform={suffix} fill={spec.dim}>
+          {m.pctDots.map((r, k) => (
+            <rect key={k} x={r.x} y={r.y} width={r.w} height={r.h} />
+          ))}
+          <line x1={m.pctSlash.x0 + 0.5} y1={m.pctSlash.y0 + 1} x2={m.pctSlash.x1 + 0.5} y2={m.pctSlash.y1} strokeWidth={m.pctSlash.w} stroke={spec.dim} />
+        </g>
+      )}
+      {digits.suffix === SUFFIX_PLUS && (
+        <g transform={suffix} fill={spec.dim}>
+          {m.plus.map((r, k) => (
+            <rect key={k} x={r.x} y={r.y} width={r.w} height={r.h} />
+          ))}
+        </g>
+      )}
+    </g>
+  );
+}
+
+/** drawBar with ticks: 20 cells trimmed on the right, the needle over the ticks. */
+function DetailBar({ x, y, w, h, pct, ink, muted, spec, ticks }: { x: number; y: number; w: number; h: number; pct: number | null; ink: string; muted: boolean; spec: ThemeSpec; ticks: [number, number] }) {
+  const cell = barCell(w);
+  const trim = barTrim(w);
+  const lit = pct === null ? 0 : litCount(pct, BAR_CELLS);
+  const quiet = muted || pct === null;
+  const unlit = unlitColor(spec);
+  const at = (c: number) => x + c * (cell + BAR_GAP);
+  return (
+    <g>
+      {Array.from({ length: BAR_CELLS }, (_, c) => (
+        <rect key={c} x={at(c)} y={y} width={cell} height={h} fill={c < lit ? ink : unlit} />
+      ))}
+      {ticks.map((t, k) => (
+        <rect key={k} x={x + barTickX(t, trim)} y={y - TICK_BAR_OVERHANG} width={TICK_WIDTH} height={h + 2 * TICK_BAR_OVERHANG} fill={quiet ? spec.dim : k ? spec.crit : spec.warn} />
+      ))}
+      {lit > 0 && <rect x={at(lit - 1)} y={y} width={cell} height={h} fill={quiet ? spec.dim : spec.text} />}
+    </g>
+  );
+}
+
+/** drawDetailScreen: the feed's tightest window on the dial, its other windows below (portrait) or beside it. */
+function DetailPage({ device, spec, landscape, offline }: { device: DeviceFeed; spec: ThemeSpec; landscape: boolean; offline: boolean }) {
+  const v = detailView(device, landscape);
+  const g = detailGeom(landscape);
+  const muted = offline || (v.state !== "" && v.state !== "WAITING");
+  const code = muted ? spec.dim : spec.accent;
+  const ticks: [number, number] = [device.wa || 70, device.ca || 90];
+  const name = detailName(v.feed.name, landscape);
+  const dial = v.dial >= 0 ? v.feed.w[v.dial] : null;
+  const dialInk = cydFaceLevelInk(spec, device.w[v.dial]?.lv ?? "ok", muted || !dial);
+  const headX = g.cx - Math.trunc((tftWidth(v.word, 2) + 5 + tftWidth(IDLE_WORD, 2)) / 2);
+  return (
+    <g>
+      <TftText x={CYD_EDGE} y={name.font === 4 ? g.nameY4 : g.nameY2} font={name.font} ink={cydFaceTextInk(spec, offline)} text={name.text} />
+      <Dial landscape={landscape} pct={dial ? dial.pct : null} ink={dialInk} muted={muted} spec={spec} ticks={ticks} />
+      {v.wordIdle ? (
+        <>
+          <TftText x={headX} y={g.wordCy - 8} ink={code} text={v.word} />
+          <TftText x={headX + tftWidth(v.word, 2) + 5} y={g.wordCy - 8} ink={spec.dim} text={IDLE_WORD} />
+        </>
+      ) : (
+        <TftText x={g.cx} y={g.wordCy - 8} ink={code} text={v.word} align="center" />
+      )}
+      <TftText x={g.cx} y={g.statusCy - 8} ink={v.statusTone === "warn" && !offline ? spec.warn : spec.dim} text={v.status} align="center" />
+      {landscape ? (
+        <TftText x={DETAIL_BLOCK.x} y={DETAIL_BLOCK.top} ink={spec.dim} text={v.usedLimit} />
+      ) : (
+        <TftText x={g.cx} y={DETAIL_ROW.top} ink={spec.dim} text={v.usedLimit} align="center" />
+      )}
+      {v.rows.map((row, j) => {
+        const ink = cydFaceLevelInk(spec, device.w[row.win].lv, muted || row.idle);
+        const bar = { pct: row.idle ? null : v.feed.w[row.win].pct, ink, muted, spec, ticks };
+        if (landscape) {
+          const top = DETAIL_BLOCK.top + j * DETAIL_BLOCK.pitch;
           return (
-            <div key={win.k} className="absolute" style={{ top: sy, left: 0, width: w }}>
-              <span
-                className="absolute font-[family-name:var(--font-chakra)] text-[12px] leading-none"
-                style={{ left: 4, top: 0, color: ghost ? spec.dim : spec.accent }}
-              >
-                {windowName(win.k)}
-              </span>
-              <span
-                className="absolute font-[family-name:var(--font-share)] text-[12px] leading-none"
-                style={{ right: 4, top: 0, color }}
-              >
-                {value}
-              </span>
-              <div className="absolute h-[8px]" style={{ left: 4, top: 20, width: w - 8, background: spec.panel }}>
-                <div className="h-full" style={{ width: `${fill}%`, background: color }} />
-              </div>
-              <span className="absolute text-[9px] leading-none" style={{ left: 4, top: 34, color: spec.dim }}>
-                {frac}
-              </span>
-              {reset && (
-                <span className="absolute text-[9px] leading-none" style={{ right: 4, top: 34, color: spec.dim }}>
-                  {reset}
-                </span>
-              )}
-            </div>
+            <g key={row.win}>
+              <TftText x={DETAIL_BLOCK.x} y={top} ink={code} text={row.code} />
+              <TftText x={DETAIL_BLOCK.right} y={top} ink={ink} text={row.value} align="right" />
+              <DetailBar x={DETAIL_BLOCK.x} y={top + DETAIL_BLOCK.barDy} w={DETAIL_BLOCK.right - DETAIL_BLOCK.x} h={DETAIL_BLOCK.barH} {...bar} />
+              <TftText x={DETAIL_BLOCK.x} y={top + DETAIL_BLOCK.textDy} ink={spec.dim} text={row.right} />
+            </g>
           );
         }
-        const sx = 4 + i * 106;
+        const top = DETAIL_ROW.top + j * DETAIL_ROW.pitch;
+        // Text wider than its 45 px pulls the bar's end in (cydDetailRowBarRight).
+        const barRight = Math.min(DETAIL_ROW.barRight, DETAIL_ROW.textRight - tftWidth(row.right, 2) - 4);
         return (
-          <div key={win.k} className="absolute" style={{ left: sx, top: 78, width: 100 }}>
-            <span
-              className="absolute font-[family-name:var(--font-chakra)] text-[12px] leading-none"
-              style={{ left: 0, top: 0, color: ghost ? spec.dim : spec.accent }}
-            >
-              {windowName(win.k)}
-            </span>
-            <span
-              className="absolute font-[family-name:var(--font-share)] text-[18px] leading-none"
-              style={{ left: 0, top: 18, color }}
-            >
-              {value}
-            </span>
-            <div className="absolute h-[8px] w-[100px]" style={{ left: 0, top: 48, background: spec.panel }}>
-              <div className="h-full" style={{ width: `${fill}%`, background: color }} />
-            </div>
-            <span className="absolute text-[9px] leading-none" style={{ left: 0, top: 62, color: spec.dim }}>
-              {frac}
-            </span>
-            {reset && (
-              <span className="absolute text-[9px] leading-none" style={{ left: 0, top: 74, color: spec.dim }}>
-                {reset}
-              </span>
-            )}
-          </div>
+          <g key={row.win}>
+            <TftText x={CYD_EDGE} y={top} ink={code} text={row.code} />
+            <TftText x={DETAIL_ROW.pctRight} y={top} ink={ink} text={row.value} align="right" />
+            <DetailBar x={DETAIL_ROW.barX} y={top + (FONT_H[2] - DETAIL_ROW.barH) / 2} w={barRight - DETAIL_ROW.barX} h={DETAIL_ROW.barH} {...bar} />
+            <TftText x={DETAIL_ROW.textRight} y={top} ink={spec.dim} text={row.right} align="right" />
+          </g>
         );
       })}
-    </div>
+    </g>
   );
+}
+
+// ---------------------------------------------------------------- a lost link, and no feeds
+
+const noChange = () => () => {};
+/** Where this page asks for its numbers: the twin's "server". */
+const useHost = () => useSyncExternalStore(noChange, () => window.location.host, () => "the server");
+
+/** drawLinkHelp: what is wrong and what to do about it, on an unlit dial. */
+function LinkPage({ cause, spec, landscape }: { cause: LinkCause; spec: ThemeSpec; landscape: boolean }) {
+  const where = useHost();
+  const g = detailGeom(landscape);
+  const box = helpBox(landscape);
+  const align = box.centred ? "center" : "left";
+  const alarm = cause === "starting" ? null : spec.warn;
+  const lines = wrapTft(linkHelp(cause, "Wi-Fi", where, 0), box.w, box.lines);
+  return (
+    <g>
+      <TftText x={CYD_EDGE} y={g.nameY4} font={4} ink={alarm ?? spec.text} text={linkTitle(cause)} />
+      <Dial landscape={landscape} pct={null} ink={spec.dim} muted={false} spec={spec} ticks={null} />
+      <TftText x={g.cx} y={g.statusCy - 8} ink={alarm ?? spec.dim} text={linkWord(cause)} align="center" />
+      {lines.map((line, i) => (
+        <TftText key={i} x={box.x} y={box.y + i * HELP_LINE_H} ink={spec.text} text={line} align={align} />
+      ))}
+      <TftText x={box.x} y={box.y + lines.length * HELP_LINE_H + 1} ink={spec.accent} text={HELP_TAP} align={align} />
+    </g>
+  );
+}
+
+function NoFeedsPage({ spec, w, h, offline }: { spec: ThemeSpec; w: number; h: number; offline: boolean }) {
+  const mid = Math.trunc((CONTENT_TOP + contentBottom(h)) / 2);
+  return (
+    <g>
+      <TftText x={w / 2} y={mid - 33} font={4} ink={cydFaceTextInk(spec, offline)} text="NO FEEDS" align="center" />
+      <TftText x={w / 2} y={mid + 2} ink={spec.dim} text="Open /config on your server" align="center" />
+      <TftText x={w / 2} y={mid + 22} ink={spec.dim} text="Add a feed or turn on demo mode" align="center" />
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------- chrome
+
+/** Only the clock redraws each second. It keeps running while the link is lost, as the panel's does. */
+function PanelClock({ time, ck, x, ink }: { time?: string; ck?: string; x: number; ink: string }) {
+  const [reading, setReading] = useState<{ time?: string; elapsed: number }>({ elapsed: 0 });
+  useEffect(() => {
+    const from = performance.now();
+    const tick = () => setReading({ time, elapsed: performance.now() - from });
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [time]);
+  return <TftText x={x} y={4} ink={ink} text={panelClock(time, ck, reading.time === time ? reading.elapsed : 0)} align="right" />;
+}
+
+/** 8 px L-arms at the content corners. */
+function brackets(w: number, h: number): string {
+  const [t, b] = [CONTENT_TOP + 0.5, contentBottom(h) - 0.5];
+  return `M.5 ${t + 7.5}V${t}H8M${w - 8} ${t}H${w - 0.5}V${t + 7.5}M.5 ${b - 7.5}V${b}H8M${w - 8} ${b}H${w - 0.5}V${b - 7.5}`;
 }
 
 export function LcdScreen({
   payload,
   status,
-  sweepKey,
   screenIndex = 0,
   autoCycle = false,
+  explain = false,
+  awake = false,
 }: {
   payload: DevicePayload | null;
   status: "loading" | "live" | "error";
-  sweepKey: number;
-  /** Which device screen shows: roster pages first, then per-feed details. */
+  /** Not drawn: the panel shows no sweep on a poll, its LED blinks. Accepted for callers that still pass it. */
+  sweepKey?: number;
+  /** Which device screen shows: the roster first, then a page per feed. */
   screenIndex?: number;
-  /** Mirrors the firmware footer mode text (long-press BOOT toggles it). */
+  /** Pages turn by themselves: the footer says AUTO. */
   autoCycle?: boolean;
+  /** While the link is lost, show what to do about it instead of the last numbers (a tap on the footer). */
+  explain?: boolean;
+  /** Lit during quiet hours, as for 30 s after a tap. */
+  awake?: boolean;
 }) {
-  const spec = themeFromPayload(payload);
-  const roster = payload?.f ?? [];
+  const spec = themeFromWire(payload?.th);
+  const feeds = screenFeeds(payload);
   const landscape = payload?.o === 1;
-  const scrW = landscape ? 320 : 240;
-  const scrH = landscape ? 240 : 320;
-  /** Height between the header rule's band (y 0-25) and the footer (its rule at H-25). */
-  const bodyH = scrH - 25 - 25;
+  const { w, h } = panelSize(landscape);
+  const offline = status === "error";
+  const cause: LinkCause = offline ? "server" : "starting";
+  const helping = !payload || (offline && explain);
+  const muted = offline || !payload;
 
-  // Firmware: the roster page (2+ feeds) then one detail per feed; a lone feed pins its detail.
-  const pageCount = rosterPageCount(payload);
-  const totalScreens = deviceScreenCount(payload);
-  const screen = ((screenIndex % totalScreens) + totalScreens) % totalScreens;
-  const detailFeed = screen >= pageCount ? roster[screen - pageCount] ?? null : null;
+  const total = deviceScreenCount(payload);
+  const screen = ((screenIndex % total) + total) % total;
+  const detail = helping ? null : (feeds[screen - rosterPageCount(payload)] ?? null);
+  const FacePreview = helping || detail || !feeds.length ? undefined : CYD_FACE_PREVIEWS[cydFace(payload?.fc)];
+  const roster = !helping && !detail && !FacePreview && feeds.length ? rosterLayout(feeds, landscape) : null;
 
-  // The roster page's face (payload `fc`): a CYD face draws the roster box; classic draws layout A.
-  const FacePreview = CYD_FACE_PREVIEWS[cydFace(payload?.fc)];
-
-  const mode = payload?.demo === 1 ? "DEMO" : autoCycle ? "AUTO" : "MANUAL";
-  const modeColor = payload?.demo === 1 ? spec.warn : autoCycle ? spec.glow : spec.dim;
+  const left = helping ? "" : footerLeft(offline ? cause : null, payload?.demo === 1, autoCycle);
+  const foot = footerView(payload, offline, panelClock(payload?.t, payload?.ck, 0, false));
+  const mid = h - 12;
+  const dark = payload?.dim === 1 && !awake;
+  const page = helping ? linkTitle(cause).toLowerCase() : detail ? detail.n : feeds.length ? `${feeds.length} feeds` : "no feeds";
 
   return (
     <div
       role="img"
-      aria-label={`LCD preview: ${roster.length} feeds, ${payload?.a ?? 0} alerting — ${
-        status === "live" ? "link up" : status === "error" ? "link down" : "syncing"
-      }`}
+      aria-label={`Device screen: ${page}, ${status === "live" ? "link up" : offline ? "link lost" : "starting"}${dark ? ", dark for quiet hours" : ""}`}
       className="relative overflow-hidden"
-      style={{
-        width: scrW,
-        height: scrH,
-        background: spec.bg,
-        color: spec.glow,
-        boxShadow: `inset 0 0 40px ${spec.glow}0c`,
-        fontFamily: "var(--font-share)",
-      }}
+      style={{ width: w, height: h, background: spec.bg }}
     >
+      <svg aria-hidden="true" width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute inset-0 block">
+        <TftText x={CYD_EDGE} y={4} ink={muted ? spec.dim : spec.text} opacity={muted ? undefined : 0.75} text={fitTft(payload?.hdr || "USAGE MONITOR", w - 96 - CYD_EDGE, 2)} />
+        <PanelClock time={payload?.t} ck={payload?.ck} x={w - CYD_EDGE} ink={muted ? spec.dim : spec.text} />
+        <rect y={24} width={w} height={1} fill={spec.line} />
+        <path d={brackets(w, h)} fill="none" stroke={spec.line} />
+
+        {helping ? (
+          <LinkPage cause={cause} spec={spec} landscape={landscape} />
+        ) : detail ? (
+          <DetailPage device={detail} spec={spec} landscape={landscape} offline={offline} />
+        ) : roster ? (
+          roster.rows.map((row) => <RosterRowMarks key={row.feed.id} geom={row} page={roster.page} spec={spec} scrW={w} offline={offline} />)
+        ) : FacePreview ? null : (
+          <NoFeedsPage spec={spec} w={w} h={h} offline={offline} />
+        )}
+
+        <rect y={h - 25} width={w} height={1} fill={spec.line} />
+        {!helping && (
+          <>
+            <TftText x={CYD_EDGE} y={mid - 8} ink={offline ? spec.warn : spec.dim} text={left} />
+            {Array.from({ length: foot.pips }, (_, i) => (
+              <rect key={i} x={foot.pipX(i)} y={mid - 2} width={6} height={4} fill={i === screen ? spec.text : spec.line} />
+            ))}
+            <TftText x={w - CYD_EDGE} y={mid - 8} ink={spec[foot.ink]} text={foot.text} align="right" />
+          </>
+        )}
+      </svg>
+      {FacePreview && <FacePreview feeds={feeds} spec={spec} landscape={landscape} offline={offline} />}
+      {/* The backlight: out in quiet hours. A trace is left so the preview reads as a dark panel, not a broken one. */}
       <div
-        key={sweepKey}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-20 h-8 animate-[lcd-sweep_700ms_ease-out]"
-        style={{
-          background: `linear-gradient(180deg, ${spec.accent}33, ${spec.accent}00)`,
-        }}
+        className="pointer-events-none absolute inset-0 bg-black transition-opacity duration-500"
+        style={{ opacity: dark ? 0.86 : payload?.dim === 1 ? 0.4 : 0 }}
       />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-30 opacity-10 mix-blend-overlay"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(to bottom, rgba(0,0,0,0.4) 0px, rgba(0,0,0,0.4) 1px, transparent 1px, transparent 3px)",
-        }}
-      />
-
-      {payload?.dim === 1 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-40"
-          style={{ background: "rgba(0,0,0,0.55)" }}
-        />
-      )}
-
-      <header className="flex h-[24px] items-center justify-between px-1.5 text-[10px] tracking-[0.12em]">
-        <span className="font-[family-name:var(--font-chakra)]" style={{ color: spec.glow }}>
-          {payload?.hdr || "USAGE MONITOR"}
-        </span>
-        <ServerClock time={payload?.t} color={spec.text} />
-      </header>
-      <div className="h-px" style={{ background: spec.line }} />
-
-      {status === "error" ? (
-        <div
-          className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: bodyH }}
-        >
-          <div className="font-[family-name:var(--font-chakra)] text-[18px] tracking-[0.3em]" style={{ color: spec.crit }}>
-            LINK DOWN
-          </div>
-          <p className="mt-3 text-[11px] leading-4" style={{ color: spec.dim }}>
-            No snapshot from /api/device. Check the companion server, then wait for the next poll.
-          </p>
-        </div>
-      ) : roster.length === 0 && status === "loading" ? (
-        <div
-          className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: bodyH }}
-        >
-          <div className="font-[family-name:var(--font-chakra)] text-[16px] tracking-[0.28em]" style={{ color: spec.warn }}>
-            SYNCING
-          </div>
-          <p className="mt-3 text-[11px] leading-4" style={{ color: spec.dim }}>
-            Waiting for the first snapshot from the companion server.
-          </p>
-        </div>
-      ) : roster.length === 0 ? (
-        <div
-          className="flex flex-col items-center justify-center px-6 text-center"
-          style={{ height: bodyH }}
-        >
-          <div className="font-[family-name:var(--font-chakra)] text-[16px] tracking-[0.28em]" style={{ color: spec.warn }}>
-            NO FEEDS
-          </div>
-          <p className="mt-3 text-[11px] leading-4" style={{ color: spec.dim }}>
-            Paste a provider key on the /config page, or add a manual feed there. Feeds appear
-            here as soon as one is configured.
-          </p>
-        </div>
-      ) : detailFeed ? (
-        <DetailScreen feed={detailFeed} spec={spec} index={screen - pageCount} total={roster.length} landscape={landscape} />
-      ) : FacePreview ? (
-        <div className="absolute inset-0">
-          <FacePreview feeds={roster.slice(0, DEVICE_FEEDS_MAX)} spec={spec} landscape={landscape} offline={false} />
-        </div>
-      ) : (
-        <RosterPage feeds={roster} spec={spec} landscape={landscape} />
-      )}
-
-      <footer
-        className="absolute right-0 bottom-0 left-0 box-content flex h-[24px] items-center justify-between px-1.5 text-[9px] tracking-[0.14em]"
-        style={{ borderTop: `1px solid ${spec.line}` }}
-      >
-        <span style={{ color: modeColor }}>{mode}</span>
-        <span aria-hidden="true" className="flex items-center gap-[4px]">
-          {Array.from({ length: Math.min(totalScreens, pageCount + 8) }).map((_, i) => (
-            <span
-              key={i}
-              className="h-[5px] w-[6px]"
-              style={
-                i === screen
-                  ? { background: i < pageCount ? spec.accent : spec.glow }
-                  : { border: `1px solid ${spec.line}` }
-              }
-            />
-          ))}
-        </span>
-        <span style={{ color: (payload?.a ?? 0) > 0 ? spec.warn : spec.dim }}>
-          {(payload?.a ?? 0) > 0 ? `ALERT ${payload?.a}` : "NOMINAL"}
-        </span>
-      </footer>
     </div>
   );
 }

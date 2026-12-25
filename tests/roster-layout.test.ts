@@ -364,8 +364,8 @@ describe("LCD preview stale and tracked cues", () => {
   const payload = (f: DeviceFeed[], o: 0 | 1 = 0): DevicePayload => ({ i: 8000, t: "14:00", hdr: "USAGE", a: 0, f, o, dim: 0, demo: 0 });
   const render = (f: DeviceFeed[], o: 0 | 1, screenIndex = 0) =>
     renderToStaticMarkup(createElement(LcdScreen, { payload: payload(f, o), status: "live", sweepKey: 0, screenIndex }));
-  /** The CSS colour of the span that prints exactly `text`. */
-  const inkOf = (html: string, text: string) => new RegExp(`color:(#[0-9a-f]{6})">${text.replace(/[.$%]/g, "\\$&")}</span>`).exec(html)?.[1];
+  /** The fill of the text that prints exactly `text`. */
+  const inkOf = (html: string, text: string) => new RegExp(`fill="(#[0-9a-f]{6})"[^>]*>${text.replace(/[.$%]/g, "\\$&")}</text>`).exec(html)?.[1];
 
   const stale = feed("KIMI", [win("5H", 80, 50), win("W", 5, 4000)], { st: 1, eta: "FULL ~3:40PM" });
   const tracked = feed("GROK", [win("W", 41, 4000)], { g: 1 });
@@ -390,8 +390,9 @@ describe("LCD preview stale and tracked cues", () => {
     const staleHtml = render(feeds, o, 1);
     expect(staleHtml).toContain(">KIMI<");
     expect(staleHtml).not.toContain("KIMI!");
-    // Once in the ETA's place and once on each window row, as the CYD's status slot and detail rows print it.
-    expect(staleHtml.split(">STALE<")).toHaveLength(1 + 3);
+    // In the ETA's place with where to look, and on the other window's row, as the CYD's status slot and rows print it.
+    expect(staleHtml).toContain(">STALE, see /config<");
+    expect(staleHtml.split(">STALE<")).toHaveLength(1 + 1);
     expect(staleHtml).not.toContain("FULL ~3:40PM");
     expect(staleHtml).not.toContain("RESET");
 
@@ -403,24 +404,26 @@ describe("LCD preview stale and tracked cues", () => {
     // A fresh feed still shows its ETA and resets.
     const freshHtml = render(feeds, o, 3);
     expect(freshHtml).toContain("FULL ~9:15PM");
-    expect(freshHtml).toContain("RESET 50M");
+    expect(freshHtml).toContain(">50M<");
     expect(freshHtml).not.toContain(">STALE<");
     expect(freshHtml).not.toContain(">TRACKED<");
   });
 
   it("detail: an idle window draws an empty bar and no reset, with or without a stray reading", () => {
+    /** Bar cells and dial segments drawn as the needle: one per live reading. */
+    const needles = (html: string) => html.split(`fill="${spec.text}"></rect>`).length + html.split(`fill="${spec.text}"></path>`).length - 2;
     for (const five of [idle5h, { ...idle5h, p: 35, r: 300 }]) {
       const html = render([feed("CLAUDE", [five, win("W", 93, 4000)]), fresh], 0, 1);
       expect(html).toContain(">idle<");
-      expect(html).toContain("NO SESSION");
-      expect(html).toContain("width:0%");
-      expect(html).not.toContain("width:35%");
-      expect(html.split("RESET ")).toHaveLength(2); // the week's only
+      expect(html).not.toContain(">35%<");
+      expect(html).not.toContain(">5H 0M<");
+      expect(html.split("RESET ")).toHaveLength(2); // the week's only, under the dial
+      expect(needles(html)).toBe(1 + 1); // the dial's, and the footer's page pip
     }
-    // A lone idle window: `idle`, an empty bar and no RESET IN line.
+    // A lone idle window: `idle` beside its word, an unlit dial and no reset.
     const lone = render([feed("CLAUDE", [idle5h])], 0, 0);
     expect(lone).toContain(">idle<");
-    expect(lone).toContain("width:0%");
+    expect(needles(lone)).toBe(0);
     expect(lone).not.toContain("RESET");
   });
 });

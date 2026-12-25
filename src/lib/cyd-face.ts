@@ -93,3 +93,17 @@ export type CydFacePreviewProps = {
   /** Link lost: values dim (the preview shows LINK DOWN instead today, so this is normally false). */
   offline: boolean;
 };
+
+/**
+ * cydFaceHit: the feed under a tap at panel pixel (x, y), or -1. Every face so far lays its feeds out with
+ * cydFaceGrid; one that does not adds a case here and in firmware/include/cyd_face.h.
+ */
+export function cydFaceHit(_face: string, box: CydRect, feeds: number, x: number, y: number): number {
+  const n = Math.min(8, feeds);
+  if (n <= 0) return -1;
+  const { cols, rows } = cydFaceGrid(box, n, 0);
+  const cell = (v: number, from: number, size: number, count: number) =>
+    Math.min(count - 1, Math.max(0, Math.trunc(((v - from) * count) / size)));
+  const i = cell(y, box.y, box.h, rows) * cols + cell(x, box.x, box.w, cols);
+  return i < n ? i : -1;
+}
