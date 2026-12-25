@@ -15,6 +15,8 @@ export type ConfigFeed = {
   label: string;
   short: string;
   unit: string;
+  /** #rrggbb. */
+  color: string;
   limits: Record<WindowKey, number>;
   ghost: boolean;
   group: "api" | "sub";
@@ -65,6 +67,8 @@ export type ConfigPayload = {
   /** What the screens show now, by the server's clock. */
   look?: Look;
   feeds: ConfigFeed[];
+  /** True once the user arranged the feeds; `feeds` is then the screens' order. */
+  customOrder?: boolean;
   secretFields: SecretField[];
   secrets: Record<string, SecretStatus>;
   /** Feed sources whose credentials are complete, per the server's own check. */
@@ -83,6 +87,8 @@ export type ConfigPayload = {
 export type ConfigPatch = {
   title?: string;
   feeds?: (Partial<ConfigFeed> & { limits?: Record<WindowKey, number> })[];
+  /** Every feed id once, in the new order; null goes back to the automatic order. */
+  order?: string[] | null;
   demo?: boolean;
   demoMode?: "showreel" | "full";
   quiet?: QuietHours | null;
@@ -176,7 +182,8 @@ export type ConfigContextValue = {
   feedDraft: FeedDraft;
   setFeedDraft: Dispatch<SetStateAction<FeedDraft>>;
   draftValid: boolean;
-  addManualFeed: () => Promise<void>;
+  /** Resolves to the new feed's id, or null (with `error` set) if it was refused. */
+  addManualFeed: () => Promise<string | null>;
   /** Built-in sources that have no feed right now. */
   missingSources: string[];
   restoreProvider: (source: string) => Promise<void>;
@@ -194,11 +201,13 @@ export type ConfigContextValue = {
   /** Unsaved credential text, keyed by secret name. */
   drafts: Drafts;
   setDrafts: SetDrafts;
-  /** An empty value clears the stored secret. */
-  saveSecret: (name: string, value: string) => Promise<void>;
+  /** An empty value clears the stored secret. Resolves false (with `error` set) if it was refused. */
+  saveSecret: (name: string, value: string) => Promise<boolean>;
 
   /* Collectors */
   collectors: CollectorStatus | null;
+  /** For a fresher status that came from elsewhere, such as useProviderCheck. */
+  setCollectors: (status: CollectorStatus) => void;
   providerStatus: (source: string) => CollectorProviderStatus | undefined;
   runCollectors: () => Promise<void>;
 };

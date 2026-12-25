@@ -19,12 +19,13 @@ import {
 
 export const TITLE_MAX = 14;
 
-/** The PATCH body only carries the fields /config owns; color stays server-side. */
+/** The PATCH body only carries the fields /config owns. */
 function feedPatches(feeds: ConfigFeed[]) {
   return feeds.map((feed) => ({
     id: feed.id,
     label: feed.label,
     short: feed.short,
+    color: feed.color,
     ghost: feed.ghost,
     group: feed.group,
     enabled: feed.enabled,
@@ -375,8 +376,8 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         : warnAt < critAt
           ? null
           : key === "warnAt"
-            ? `Warn must stay below crit (${critAt}%) — lower WARN, or raise CRIT first.`
-            : `Crit must stay above warn (${warnAt}%) — raise CRIT, or lower WARN first.`;
+            ? `The warning must be below critical (${critAt}%). Lower it, or raise critical first.`
+            : `Critical must be above the warning (${warnAt}%). Raise it, or lower the warning first.`;
     // Kept per feed too: the page-wide error clears on the next save, the bad draft does not.
     setThresholdErrors((prev) => {
       const next = { ...prev };
@@ -459,7 +460,9 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
       },
       `Added ${feedDraft.label.trim()}.`,
     );
-    if (ok) setFeedDraft(EMPTY_FEED_DRAFT);
+    if (!ok) return null;
+    setFeedDraft(EMPTY_FEED_DRAFT);
+    return lastConfig.current?.feeds.find((feed) => !feeds.some((known) => known.id === feed.id))?.id ?? null;
   };
 
   const restoreProvider = async (source: string) => {
@@ -529,10 +532,12 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
       }
       setDrafts((prev) => ({ ...prev, [name]: "" }));
       setError(null);
-      setNote(value ? `${name} stored.` : `${name} cleared.`);
+      setNote(value ? "Saved." : "Removed.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed.");
       setNote(null);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -626,6 +631,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     setDrafts,
     saveSecret,
     collectors,
+    setCollectors,
     providerStatus,
     runCollectors,
   };

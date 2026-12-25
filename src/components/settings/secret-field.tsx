@@ -1,83 +1,128 @@
 "use client";
 
-import { phosphor } from "@/lib/theme";
-import { Action, Field, Toggle, wellStyle } from "./controls";
-import { FLAG_SECRET_KEYS } from "./providers";
-import type { SecretField } from "./types";
+import { useState } from "react";
+import { Button, Icon, Input, PasswordInput } from "@/components/ui";
+import { checkCredential } from "./feeds/credential-check";
+import type { ProviderField } from "./providers";
+import type { SecretStatus } from "./types";
 import { useConfig } from "./use-config";
 
-/** One credential: status, then a paste box, or a toggle for the on/off opt-ins. */
-export function SecretFieldCard({ field }: { field: SecretField }) {
-  const { busy, config, drafts, setDrafts, saveSecret } = useConfig();
-  const status = config?.secrets[field.key];
-  const fromEnv = status?.source === "env";
+/** "ends in a1b2". The server only ever sends the last four characters. */
+export function endsIn(status: SecretStatus | undefined): string {
+  const tail = status?.hint.replace(/^·+/, "");
+  return tail ? `, ends in ${tail}` : "";
+}
+
+/** The paste box for one credential, saying at once when something else was pasted. */
+export function CredentialInput({ field, autoFocus, disabled }: { field: ProviderField; autoFocus?: boolean; disabled?: boolean }) {
+  const { drafts, setDrafts } = useConfig();
   const draft = drafts[field.key] ?? "";
-  // CLAUDE_USAGE / CODEX_USAGE / GROK_USAGE / ANTIGRAVITY_USAGE are on/off opt-ins, not
-  // credentials — a masked password field asking for a "1" is the wrong control.
-  const isFlag = FLAG_SECRET_KEYS.includes(field.key);
-  const flagLabel =
-    field.key === "CODEX_USAGE"
-      ? "READING THE LOCAL CODEX LOGIN"
-      : field.key === "GROK_USAGE"
-        ? "READING THE LOCAL GROK LOGIN"
-        : field.key === "ANTIGRAVITY_USAGE"
-          ? "RUNNING THE LOCAL AGY /USAGE"
-          : "READING THE LOCAL CLAUDE CODE LOGIN";
-  return (
-    <div className="rounded-sm p-2.5" style={wellStyle}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-[11px]" style={{ color: phosphor.dim }}>
-          {field.key}
+  const { verdict, message, cleaned } = checkCredential(field.key, draft);
+  const props = {
+    label: field.optional ? `${field.label} (optional)` : field.label,
+    value: draft,
+    onValueChange: (value: string) => setDrafts((prev) => ({ ...prev, [field.key]: value })),
+    placeholder: field.placeholder,
+    autoComplete: "off",
+    spellCheck: false,
+    disabled,
+    error: verdict === "wrong" ? message : undefined,
+    hint:
+      verdict === "unsure" ? (
+        <span className="inline-flex gap-1.5 text-warn">
+          <Icon name="warn" size={16} className="mt-px" />
+          {message}
         </span>
-        <span className="text-[11px]" style={{ color: status?.set ? phosphor.glow : phosphor.dim }}>
-          {status?.set ? (isFlag ? "on" : `set ${status.hint}`) : isFlag ? "off" : "not set"}
-          {fromEnv ? " · env" : ""}
-        </span>
-      </div>
-      <p className="mt-1 text-[11px]" style={{ color: phosphor.dim }}>
-        {field.hint}
-      </p>
-      {isFlag ? (
-        <div className="mt-2">
-          <Toggle
-            checked={Boolean(status?.set)}
-            disabled={busy || fromEnv}
-            label={status?.set ? flagLabel : "OPT IN"}
-            onChange={(value) => void saveSecret(field.key, value ? "1" : "")}
-          />
-        </div>
+      ) : cleaned ? (
+        "Only the value itself is saved, without what was copied around it."
       ) : (
-        <div className="mt-2 flex items-end gap-2">
-          <div className="flex-1">
-            <Field
-              label={status?.set ? "REPLACE VALUE" : "PASTE VALUE"}
-              type="password"
-              value={draft}
-              placeholder={fromEnv ? "set in the environment" : "paste value"}
-              onChange={(value) => setDrafts((prev) => ({ ...prev, [field.key]: value }))}
-            />
-          </div>
-          <Action
-            disabled={busy || fromEnv || !draft.trim()}
-            onClick={() => void saveSecret(field.key, draft.trim())}
-          >
-            SAVE
-          </Action>
-          <Action
-            tone="quiet"
-            disabled={busy || status?.source !== "file"}
-            onClick={() => void saveSecret(field.key, "")}
-          >
-            CLEAR
-          </Action>
+        field.hint
+      ),
+    // Password managers would offer to fill, and later save, someone else's API key.
+    "data-1p-ignore": true,
+    "data-lpignore": "true",
+    ...(autoFocus ? { "data-autofocus": true } : {}),
+  };
+  return field.open ? <Input mono {...props} /> : <PasswordInput {...props} />;
+}
+
+/** One stored credential: what is there, then replace it, or paste the first one. Never shows the value. */
+export function SecretFieldCard({ field, configured }: { field: ProviderField; /** The feed already works, whatever this field says. */ configured: boolean }) {
+  const { busy, config, drafts, setDrafts, saveSecret } = useConfig();
+  const [replacing, setReplacing] = useState(false);
+  const status = config?.secrets[field.key];
+  const draft = drafts[field.key] ?? "";
+  const { value, verdict } = checkCredential(field.key, draft);
+
+  if (status?.source === "env") {
+    return (
+      <div className="flex items-start gap-2.5 text-sm">
+        <Icon name="lock" className="text-dim" />
+        <div className="min-w-0">
+          <p className="font-medium text-text">
+            {field.label} is set in the server&apos;s environment{endsIn(status)}
+          </p>
+          <p className="text-[0.8125rem] text-dim">
+            Read-only here. To change it, edit <code className="t-num break-all text-text">{field.key}</code> there (usually the .env file) and restart the server.
+          </p>
         </div>
-      )}
-      {fromEnv && (
-        <p className="mt-1 text-[11px]" style={{ color: phosphor.warn }}>
-          Set in the server environment — the env value wins, so edits here would have no
-          effect. Change it in .env and restart.
+      </div>
+    );
+  }
+
+  const editing = !status?.set || replacing || draft !== "";
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <Icon name="key" className="text-dim" />
+        <p className="min-w-0 flex-1 basis-40 text-text">
+          <span className="font-medium">{field.label}</span> <span className="text-dim">saved{endsIn(status)}</span>
         </p>
+        <Button size="sm" onClick={() => setReplacing(true)}>
+          Replace
+        </Button>
+        {field.optional && (
+          <Button size="sm" variant="quiet" disabled={busy} onClick={() => void saveSecret(field.key, "")}>
+            Remove
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const save = async () => {
+    if (busy || !value) return;
+    if (await saveSecret(field.key, value)) setReplacing(false);
+  };
+  return (
+    <form
+      className="flex max-w-xl flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <CredentialInput field={field} />
+      {configured && !status?.set && !field.optional && (
+        <p className="text-[0.8125rem] text-dim">One is already in use from the server&apos;s environment, under an older name. One saved here is used first.</p>
       )}
-    </div>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" variant={verdict === "wrong" ? "secondary" : "primary"} disabled={!value} busy={busy && value !== ""}>
+          {verdict === "wrong" ? "Save it anyway" : "Save"}
+        </Button>
+        {(status?.set || draft !== "") && (
+          <Button
+            size="sm"
+            variant="quiet"
+            onClick={() => {
+              setDrafts((prev) => ({ ...prev, [field.key]: "" }));
+              setReplacing(false);
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }

@@ -150,7 +150,7 @@ function RosterBar({ slot, top, color, needle, unlit }: { slot: RosterSlotGeom; 
 }
 
 /** One layout-A row: separator, name, status, and a code/bar/percent slot per window. */
-function RosterRow({ geom, page, spec, scrW }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number }) {
+export function RosterRow({ geom, page, spec, scrW }: { geom: RosterRowGeom; page: RosterPageGeom; spec: ThemeSpec; scrW: number }) {
   const { feed } = geom;
   // A stale or ghosted feed's numbers are last-known, not current: its codes, bars and percents are dimmed
   // like the firmware's. Its name is not: drawRosterA prints every name in textInk(), which is `text` while
