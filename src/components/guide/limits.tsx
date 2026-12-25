@@ -19,12 +19,13 @@ function Week() {
     { name: "Monthly", note: "this week is about a quarter of it", parts: 0 },
   ];
   return (
-    <dl className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
+      <ul className="flex flex-col gap-4">
       {rows.map(({ name, note, parts }) => (
-        <div key={name}>
+        <li key={name}>
           <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
-            <dt className="text-sm font-semibold text-text">{name}</dt>
-            <dd className="text-sm text-dim">{note}</dd>
+            <span className="text-sm font-semibold text-text">{name}</span>
+            <span className="text-sm text-dim">{note}</span>
           </div>
           <div aria-hidden="true" className="flex h-5 gap-px overflow-hidden rounded-[2px]">
             {parts === 0 ? (
@@ -33,13 +34,14 @@ function Week() {
               Array.from({ length: parts }, (_, i) => <span key={i} className="h-full flex-1 bg-accent opacity-70" />)
             )}
           </div>
-        </div>
+        </li>
       ))}
+      </ul>
       <div aria-hidden="true" className="flex justify-between text-xs text-dim">
         <span>Start of the week</span>
         <span>End</span>
       </div>
-    </dl>
+    </div>
   );
 }
 

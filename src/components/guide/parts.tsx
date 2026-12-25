@@ -13,7 +13,7 @@ export function Section({ id, title, intro, children }: { id: string; title: str
     <section id={id} aria-labelledby={`${id}-title`} data-guide-section="" tabIndex={-1} className={cn("flex min-w-0 flex-col gap-4 outline-none", JUMP)}>
       <div>
         <h2 id={`${id}-title`} className="font-heading text-2xl leading-tight font-semibold text-balance text-text">
-          <a href={`#${id}`} className="group inline-flex items-center gap-2 rounded-sm">
+          <a href={`#${id}`} className="group hit-40 inline-flex items-center gap-2 rounded-sm">
             {title}
             <Icon name="link" size={16} className="text-dim opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
           </a>

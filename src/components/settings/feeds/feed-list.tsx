@@ -311,7 +311,7 @@ export function FeedList({ tracked, configured }: { tracked: ConfigFeed[]; confi
         const lit = members.filter((feed) => !feed.ghost);
         const dimmed = members.filter((feed) => feed.ghost);
         return (
-          <section key={group} aria-label={title}>
+          <section key={group} aria-label={`Your ${title}`}>
             <h3 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-text">
               {title}
               {group === "api" && !apiOnScreens && <span className="text-[0.8125rem] font-normal text-dim">On the dashboard only. Display settings keep it off the screens.</span>}

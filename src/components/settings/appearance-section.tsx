@@ -74,7 +74,7 @@ export function AppearanceSection() {
   const live = (theme: string) => (held ? usesTheme(programme, theme) : look.stored.theme === theme);
 
   return (
-    <section ref={setRoot} aria-label="Appearance" className="@container flex flex-col gap-5 font-sans text-text">
+    <section ref={setRoot} aria-label="Look" className="@container flex flex-col gap-5 font-sans text-text">
       {held && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-accent/40 bg-soft-accent px-4 py-3">
           <Icon name="stale" className="text-accent" />

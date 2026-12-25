@@ -251,7 +251,7 @@ export function PhoneFooter({ spec, left, centre, onCentre, pages, right }: Foot
             event.stopPropagation();
             onCentre();
           }}
-          className="justify-self-center whitespace-nowrap rounded-sm px-1 leading-none focus-visible:outline focus-visible:outline-1"
+          className="relative -my-2 justify-self-center rounded-sm px-2 py-2 leading-none whitespace-nowrap before:absolute before:-inset-x-3 before:-top-1 before:-bottom-3 focus-visible:outline focus-visible:outline-1"
           style={{ color: dim, fontSize: CHROME_PX, letterSpacing: "0.1em", outlineColor: spec.accent }}
         >
           {centre}

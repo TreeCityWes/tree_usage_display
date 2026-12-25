@@ -23,9 +23,9 @@ function State({ word, pill, muted, value, amount, line, children }: {
 }) {
   return (
     <Card as="article" className="flex flex-col gap-3">
-      <div className={cn("flex flex-col gap-2 rounded-sm border border-line bg-well p-3", word === "ghost" && "opacity-65")}>
+      <div className="flex flex-col gap-2 rounded-sm border border-line bg-well p-3">
         <div className="flex items-center justify-between gap-2">
-          <FeedName color={FEED_COLORS.claude} className="text-sm font-medium">Example plan</FeedName>
+          <FeedName color={FEED_COLORS.claude} className={cn("text-sm font-medium", word === "ghost" && "text-dim")}>Example plan</FeedName>
           {pill}
         </div>
         <p className="flex items-baseline justify-between gap-2 text-xs text-dim">

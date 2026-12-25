@@ -383,7 +383,8 @@ function Studio() {
           <Card>
             <CardHeader title="Address for OBS" actions={<CopyButton value={address} label="Copy address" variant="primary" size="md" />} />
             <p className="t-num rounded-sm border border-line bg-well p-3 text-sm break-all select-all">{address}</p>
-            <dl className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
+            <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
+              <dl className="flex gap-x-8">
               {(["Width", "Height"] as const).map((name) => {
                 const value = String(name === "Width" ? source.w : source.h);
                 return (
@@ -396,12 +397,13 @@ function Studio() {
                   </div>
                 );
               })}
+              </dl>
               <p className="min-w-0 flex-1 basis-56 text-[0.8125rem] text-dim">
                 {crop
                   ? "This fits the overlay as it is now. If you add plans later, come back for the new size."
                   : "The source covers the whole picture, so the overlay sits where the preview shows it."}
               </p>
-            </dl>
+            </div>
             {local && (
               <p className="mt-3 flex items-start gap-2 text-sm text-warn">
                 <Icon name="warn" size={18} className="mt-0.5" />
