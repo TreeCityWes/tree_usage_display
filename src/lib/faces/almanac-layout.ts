@@ -50,7 +50,6 @@ export type AlmanacCell = {
 };
 
 export type AlmanacRule = Box & { ink: "text" | "line" };
-export type AlmanacPage = { cells: AlmanacCell[]; rules: AlmanacRule[] };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 

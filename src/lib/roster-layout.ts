@@ -381,11 +381,6 @@ export function rosterFeedIn(feed: DeviceFeed): RosterFeedIn {
 
 // ------------------------------------------------------------------ windows and text
 
-/** An idle window (`i: 1`): drawn as an empty bar and `idle`, never the dial, the worst value or a reset. */
-export function isIdleWindow(w: DeviceWindow): boolean {
-  return !!w.i;
-}
-
 export type FeedStateWord = "" | "WAITING" | "STALE" | "TRACKED";
 /** cydFeedState + cydStateWord. */
 export function feedStateWord(f: RosterFeedIn): FeedStateWord {

@@ -1,5 +1,5 @@
 import { alphaBlend } from "@/lib/contrast";
-import type { AlertLevel, Store } from "@/lib/types";
+import type { Store } from "@/lib/types";
 
 /**
  * Display palettes. Keep firmware COL_* roles in lockstep with these hex values:
@@ -340,12 +340,6 @@ export const UNLIT_ALPHA = 96;
 export function unlitColor(spec: Pick<ThemeSpec, "line" | "bg">): string {
   return alphaBlend(UNLIT_ALPHA, spec.line, spec.bg);
 }
-
-export const LEVEL_COLOR: Record<AlertLevel, string> = {
-  ok: phosphor.ok,
-  warn: phosphor.warn,
-  crit: phosphor.crit,
-};
 
 export const FEED_COLORS = {
   openai: "#7ad0ff",
