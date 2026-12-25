@@ -20,32 +20,14 @@ jobs:
       - run: npx next typegen
       - run: npm run typecheck
       - run: npm run test
-      - name: Firmware clock, touch and layout regression checks
+      # Every host test, so a new one cannot be forgotten here.
+      - name: Firmware clock, touch, layout and face checks
         run: |
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/display_clock_test.cpp -o /tmp/display-clock-test
-          /tmp/display-clock-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/touch_navigation_test.cpp -o /tmp/touch-navigation-test
-          /tmp/touch-navigation-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_layout_test.cpp -o /tmp/cyd-layout-test -lm
-          /tmp/cyd-layout-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_motion_test.cpp -o /tmp/cyd-motion-test -lm
-          /tmp/cyd-motion-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_band_test.cpp -o /tmp/cyd-band-test -lm
-          /tmp/cyd-band-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_roster_test.cpp -o /tmp/cyd-roster-test -lm
-          /tmp/cyd-roster-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_touch_test.cpp -o /tmp/cyd-touch-test
-          /tmp/cyd-touch-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_link_test.cpp -o /tmp/cyd-link-test
-          /tmp/cyd-link-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_canopy_test.cpp -o /tmp/cyd-face-canopy-test -lm
-          /tmp/cyd-face-canopy-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_departures_test.cpp -o /tmp/cyd-face-departures-test -lm
-          /tmp/cyd-face-departures-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_numerals_test.cpp -o /tmp/cyd-face-numerals-test -lm
-          /tmp/cyd-face-numerals-test
-          g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/cyd_face_patch_test.cpp -o /tmp/cyd-face-patch-test -lm
-          /tmp/cyd-face-patch-test
+          for t in firmware/tests/*_test.cpp; do
+            echo "$t"
+            g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include "$t" -o /tmp/cyd-test -lm
+            /tmp/cyd-test
+          done
       - run: npm run build
       # The layout the Dockerfile ships: only standalone's own node_modules, where a file the tracer missed shows up.
       - name: The standalone server answers its API
