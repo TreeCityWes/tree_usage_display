@@ -46,13 +46,22 @@ try {
   check("device payload has numeric i", typeof dev.data?.i === "number" && Number.isFinite(dev.data.i));
   check("device payload has string t", typeof dev.data?.t === "string");
 
+  const health = await json("/api/health");
+  check("GET /api/health -> 200 JSON", health.status === 200 && typeof health.data?.ok === "boolean", `got ${health.status}`);
+
+  const history = await json("/api/history?days=1");
+  check("GET /api/history -> 200 JSON", history.status === 200 && Array.isArray(history.data?.feeds), `got ${history.status}`);
+
+  for (const page of ["/", "/display", "/insights", "/guide", "/overlay"]) {
+    const res = await fetch(BASE + page);
+    check(`GET ${page} -> 200 HTML`, res.status === 200 && (await res.text()).includes("<html"), `got ${res.status}`);
+  }
+
+  // Before a password is claimed, and after, only the token may change anything from a script.
   if (!TOKEN) {
-    const status = await json("/api/auth/status");
-    if (status.data?.setup) {
-      console.log("[skip] mutating checks need QUOTA_TOKEN after admin password is claimed");
-      console.log(`smoke: ${passed}/${done} checks passed`);
-      process.exit(0);
-    }
+    console.log("[skip] mutating checks need QUOTA_TOKEN, the one the server was started with");
+    console.log(`smoke: ${passed}/${done} checks passed`);
+    process.exit(0);
   }
 
   // Ingest only accepts manual feeds — create one for the write path.

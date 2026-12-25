@@ -79,7 +79,7 @@ npm test
 
 `npm run build` and `npm start` run it without the development tools. Conventions for contributors and coding agents are in [AGENTS.md](AGENTS.md).
 
-`npm run smoke` checks the API of a running server. Use a disposable one: it creates a manual `SMOKE` feed and leaves it there. `SMOKE_BASE` changes the address, and once a password exists it needs `QUOTA_TOKEN`.
+`npm run smoke` checks the API of a running server. Use a disposable one: it creates a manual `SMOKE` feed and leaves it there. `SMOKE_BASE` changes the address. Without the server's `QUOTA_TOKEN` it only runs the checks that read.
 
 ## License
 
