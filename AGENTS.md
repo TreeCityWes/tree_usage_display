@@ -33,3 +33,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Alert decisions live in alert-transitions.ts, configuration transformations in config-patch.ts and the firmware web updater in firmware/src/web_update.inc. Keep quota calculation in quota-core.ts and serialization in device-payload.ts. Preserve raw prepaid balances and omit unknown reset countdowns. Publish store mutations only after a successful rename.
 - Use npm run smoke for passive checks. Use npm run build and npm run smoke:integration in an isolated checkout for writes. See docs/upgrading.md for deployment. MONITOR_ORIGIN opts into local unattended polling.
 - Local verification uses jsdom 27.4.0 (dev), PlatformIO 6.2.0 and esptool 5.7.0 (isolated Python environment). The 0.8.1 firmware requires physical rollback, quiet-hours and display acceptance before release. A successful build does not establish a deployment.
+
+### Web rollout · 2026-12-25
+
+Server 0.2.0 includes the stabilization changes from 52e85fa. Verify the deployed revision in Settings → Device → Server diagnostics. Keep the previous build and dependencies outside the checkout during the switch. Do not copy live store files. Check the display, anonymous diagnostic denial and authenticated smoke tests after startup. Firmware rollout remains separate.
