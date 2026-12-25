@@ -114,7 +114,7 @@ systemctl --user start usage-monitor
 
 This puts your old settings and look back. Settings you changed since the upgrade are gone, and the readings are replaced within minutes. Your keys, your password and the history stay.
 
-To go forward again, run `git switch -` and the upgrade from `cp -a data` on, with another backup folder.
+To go forward again, run `git switch -`. Then follow the upgrade from `BACKUP=` on, with another folder name.
 
 ### What the old version does with new settings
 
