@@ -18,14 +18,13 @@ import { useMedia, usePrefs } from "@/components/dashboard/use-prefs";
 import { useShortcuts } from "@/components/dashboard/use-shortcuts";
 import { PanelLink } from "@/components/dashboard/panel-link";
 import { HealthList, HealthNotice } from "@/components/health";
-import { LEVEL_STATUS } from "@/components/insights/outlook";
+import { Headline } from "@/components/headline";
 import { deviceScreenCount } from "@/components/lcd-screen";
+import { groupProblems } from "@/components/health/words";
 import { AppShell } from "@/components/site-nav";
-import { Button, Card, ConnectionStatus, Dialog, EmptyState, Skeleton, StatusIcon, Icon } from "@/components/ui";
+import { Button, Card, ConnectionStatus, Dialog, EmptyState, Skeleton, Icon } from "@/components/ui";
 import { needsAttention, problemsFirst } from "@/lib/collectors/health";
-import { summary, upcomingResets, type OutlookLevel } from "@/lib/insights";
-
-const LEVEL_WORD: Record<OutlookLevel, string> = { ok: "On track", warn: "Needs an eye", crit: "Needs attention", unknown: "Not known" };
+import { summary, upcomingResets } from "@/lib/insights";
 
 /** Moves focus along the feeds, starting at the first. */
 function stepFocus(by: 1 | -1) {
@@ -102,7 +101,7 @@ export function Dashboard() {
       detail={down && snapshot ? "Showing the last readings" : demo ? "Demo" : lastAt ? `Checked ${ago(Math.max(0, now - lastAt))}` : undefined}
     />
   );
-  const shell = { active: "dashboard" as const, title: device?.hdr, wire: device?.th, status: link, wide: true };
+  const shell = { active: "dashboard" as const, title: device?.hdr, wire: device?.th, status: link };
 
   if (!snapshot) {
     return (
@@ -135,7 +134,8 @@ export function Dashboard() {
   const [next] = resets;
   const { running } = checks;
   const checking = running.size === 1 ? [...running][0] : running.size > 1 ? "all" : null;
-  const broken = demo ? [] : problemsFirst(snapshot.collectors?.providers ?? []).filter((p) => needsAttention(p, now));
+  // Counted as the notice counts them: one sign-in behind two feeds is one thing to fix.
+  const broken = demo ? [] : groupProblems(problemsFirst(snapshot.collectors?.providers ?? []).filter((p) => needsAttention(p, now)));
   const providers = !demo && <ProvidersPanel collectors={snapshot.collectors} checks={checks} now={now} onOpen={panel.open} />;
   const preview = (
     <DevicePreview
@@ -155,22 +155,16 @@ export function Dashboard() {
       {downNotice}
       {demo && <DemoNotice refresh={refresh} />}
 
-      <div className="flex max-w-5xl items-start gap-3 sm:gap-4">
-        <StatusIcon state={LEVEL_STATUS[headline.level]} label={LEVEL_WORD[headline.level]} size={38} className="mt-0.5 size-8 shrink-0 sm:size-[2.4rem]" />
-        <div className="min-w-0">
-          <h1 className="font-heading text-[1.65rem] leading-[1.18] font-semibold text-balance text-text sm:text-4xl sm:leading-[1.15] [@media(max-height:30rem)]:text-2xl">{headline.sentence}</h1>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-base text-dim">
-            {next && <p>Next to reset: {next.label}, {next.name}, in {countdown(next.at - now)}.</p>}
-            {/* Beside the feeds the notice itself is in view. */}
-            {!beside && broken.length > 0 && (
-              <PanelLink href={HEALTH_HREF} onOpen={panel.open} className="hit-40 inline-flex items-center gap-1.5 rounded-sm text-text underline decoration-edge underline-offset-4">
-                <Icon name="warn" size={18} className="text-warn" />
-                {broken.length === 1 ? `${broken[0].label} needs fixing` : `${broken.length} providers need fixing`}
-              </PanelLink>
-            )}
-          </div>
-        </div>
-      </div>
+      <Headline summary={headline}>
+        {next && <p>Next to reset: {next.label}, {next.name}, in {countdown(next.at - now)}.</p>}
+        {/* Beside the feeds the notice itself is in view. */}
+        {!beside && broken.length > 0 && (
+          <PanelLink href={HEALTH_HREF} onOpen={panel.open} className="hit-40 inline-flex items-center gap-1.5 rounded-sm text-text underline decoration-edge underline-offset-4">
+            <Icon name="warn" size={18} className="text-warn" />
+            {broken.length === 1 ? `${broken[0].lead.label} needs fixing` : `${broken.length} providers need fixing`}
+          </PanelLink>
+        )}
+      </Headline>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-x-6">
         <Answers list={list} resets={resets} now={now} onOpen={panel.open} className="self-start" />

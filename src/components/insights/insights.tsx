@@ -1,14 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { Headline } from "@/components/headline";
 import { AppShell } from "@/components/site-nav";
-import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton, StatusIcon, type IconName } from "@/components/ui";
+import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton, type IconName } from "@/components/ui";
 import { bestToUse, summary, upcomingResets, whenWords } from "@/lib/insights";
 import { HistorySection, type RangeDays } from "./history-section";
-import { LEVEL_STATUS, PaceList, ResetTimeline, UseNext } from "./outlook";
+import { PaceList, ResetTimeline, UseNext } from "./outlook";
 import { useHistory, useSnapshot } from "./use-insights";
-
-const LEVEL_WORD = { ok: "On track", warn: "Needs an eye", crit: "Needs attention", unknown: "Not known" };
 
 export function Insights() {
   const { snapshot, down } = useSnapshot();
@@ -20,7 +19,7 @@ export function Insights() {
   );
   if (!snapshot) {
     return (
-      <AppShell active="insights" heading="Insights" status={status}>
+      <AppShell active="insights" heading={<span className="sr-only">Insights</span>} status={status}>
         {down ? (
           <Card>
             <EmptyState icon="unlink" title="The server did not answer" action={<Button icon="refresh" onClick={() => window.location.reload()}>Try again</Button>}>
@@ -62,13 +61,6 @@ export function Insights() {
       title={title}
       wire={wire}
       status={status}
-      heading={
-        <span className="flex max-w-4xl items-start gap-3">
-          <StatusIcon state={LEVEL_STATUS[headline.level]} label={LEVEL_WORD[headline.level]} size={30} className="mt-0.5 shrink-0" />
-          <span>{headline.sentence}</span>
-        </span>
-      }
-      intro={next && `Next to reset: ${next.label}, ${next.name}, ${whenWords(next.at, now)}.`}
     >
       {demo && (
         <p className="flex items-start gap-2 rounded-md border border-warn/60 bg-soft-warn px-4 py-3 text-sm text-text">
@@ -76,6 +68,7 @@ export function Insights() {
           Demo mode is on. This page still shows your own readings, which are paused until you leave it on the dashboard.
         </p>
       )}
+      <Headline summary={headline}>{next && <p>Next to reset: {next.label}, {next.name}, {whenWords(next.at, now)}.</p>}</Headline>
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <UseNext list={list} feeds={snapshot.feeds} />
         <ResetTimeline resets={resets} now={now} />
@@ -133,7 +126,7 @@ function NewInstall() {
 function Loading() {
   return (
     <div aria-busy="true" aria-label="Loading insights" className="flex flex-col gap-5">
-      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-10 w-2/3" />
       <div className="grid gap-5 lg:grid-cols-2">
         <Skeleton className="h-72 w-full" />
         <Skeleton className="h-72 w-full" />
