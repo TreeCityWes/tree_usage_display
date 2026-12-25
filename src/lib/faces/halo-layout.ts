@@ -7,6 +7,7 @@
  * row or column; 4–6 are 3×2 landscape / 2×3 portrait; 7–8 are 4×2 / 2×4.
  */
 
+import { bankShape } from "./bank-shape";
 import type { ThemeSpec } from "@/lib/theme";
 import { feedState, isIdle, pctText } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
@@ -51,15 +52,6 @@ export type HaloSinglePlan = {
 
 const TAU = Math.PI * 2;
 
-export function haloGridShape(count: number, landscape: boolean): { cols: number; rows: number } {
-  const n = Math.max(0, Math.floor(count));
-  if (n <= 1) return { cols: 1, rows: 1 };
-  if (n === 2) return landscape ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
-  if (n === 3) return landscape ? { cols: 3, rows: 1 } : { cols: 1, rows: 3 };
-  if (n <= 6) return landscape ? { cols: 3, rows: 2 } : { cols: 2, rows: 3 };
-  return landscape ? { cols: 4, rows: 2 } : { cols: 2, rows: 4 };
-}
-
 function gridMetrics(cols: number, rows: number, width: number, height: number) {
   let pad = 8;
   let gap = 8;
@@ -76,7 +68,7 @@ function gridMetrics(cols: number, rows: number, width: number, height: number) 
 export function haloGrid(count: number, width: number, height: number): Box[] {
   const n = Math.max(0, Math.floor(count));
   if (n === 0 || !(width > 0) || !(height > 0)) return [];
-  const { cols, rows } = haloGridShape(n, width > height);
+  const { cols, rows } = bankShape(n, width > height);
   const { pad, gap, cw, ch } = gridMetrics(cols, rows, width, height);
   const boxes: Box[] = [];
   for (let i = 0; i < n; i += 1) {

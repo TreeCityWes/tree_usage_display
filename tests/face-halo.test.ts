@@ -1,3 +1,4 @@
+import { bankShape } from "@/lib/faces/bank-shape";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -9,7 +10,6 @@ import {
   boxesOverlap,
   gaugeLabel,
   haloCells,
-  haloGridShape,
   haloSingle,
   ringBounds,
   type Box,
@@ -113,14 +113,14 @@ const page = (w: number, h: number): Box => ({ x: 0, y: 0, w, h });
 
 describe("halo layout", () => {
   it("uses a full grid for 4–8 and lets 1–3 grow", () => {
-    expect(haloGridShape(1, true)).toEqual({ cols: 1, rows: 1 });
-    expect(haloGridShape(2, true)).toEqual({ cols: 2, rows: 1 });
-    expect(haloGridShape(2, false)).toEqual({ cols: 1, rows: 2 });
-    expect(haloGridShape(3, true)).toEqual({ cols: 3, rows: 1 });
-    expect(haloGridShape(6, true)).toEqual({ cols: 3, rows: 2 });
-    expect(haloGridShape(6, false)).toEqual({ cols: 2, rows: 3 });
-    expect(haloGridShape(8, true)).toEqual({ cols: 4, rows: 2 });
-    expect(haloGridShape(7, false)).toEqual({ cols: 2, rows: 4 });
+    expect(bankShape(1, true)).toEqual({ cols: 1, rows: 1 });
+    expect(bankShape(2, true)).toEqual({ cols: 2, rows: 1 });
+    expect(bankShape(2, false)).toEqual({ cols: 1, rows: 2 });
+    expect(bankShape(3, true)).toEqual({ cols: 3, rows: 1 });
+    expect(bankShape(6, true)).toEqual({ cols: 3, rows: 2 });
+    expect(bankShape(6, false)).toEqual({ cols: 2, rows: 3 });
+    expect(bankShape(8, true)).toEqual({ cols: 4, rows: 2 });
+    expect(bankShape(7, false)).toEqual({ cols: 2, rows: 4 });
   });
 
   it("keeps multi cells and rings inside the box without overlap", () => {

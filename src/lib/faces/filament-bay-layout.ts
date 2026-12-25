@@ -4,6 +4,8 @@
  * space between the horizontals, inset by `gap`, so 6, 8 and 0 stay distinct.
  */
 
+import { bankShape } from "./bank-shape";
+
 export type Box = { x: number; y: number; w: number; h: number };
 
 /** Seven-segment masks. "6" has no top-right stroke; "0" has no middle bar. */
@@ -109,18 +111,9 @@ export const IDLE_TUBES = ["-", "-"] as const;
 
 export type Rack = { cols: number; rows: number; gap: number; cells: Box[]; empties: Box[] };
 
-export function rackShape(count: number, width: number, height: number): { cols: number; rows: number } {
-  const n = Math.max(0, Math.min(8, Math.floor(count) || 0));
-  const wide = width > height;
-  if (n <= 1) return { cols: 1, rows: 1 };
-  if (n === 2) return wide ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
-  if (wide) return { cols: n > 6 ? 4 : 3, rows: 2 };
-  return { cols: 2, rows: n > 6 ? 4 : 3 };
-}
-
 export function rackSlots(count: number, width: number, height: number): Rack {
   const n = Math.max(0, Math.min(8, Math.floor(count) || 0));
-  const shape = rackShape(n, width, height);
+  const shape = bankShape(n, width > height);
   if (n === 0 || !(width > 0) || !(height > 0)) return { ...shape, gap: 0, cells: [], empties: [] };
   const { cols, rows } = shape;
   let gap = Math.max(2, Math.min(8, Math.round(Math.min(width, height) / 48)));

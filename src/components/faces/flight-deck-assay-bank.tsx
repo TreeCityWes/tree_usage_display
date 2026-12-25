@@ -6,6 +6,7 @@ import { dimText, levelColor } from "@/components/phone-tile";
 import type { FaceProps } from "./types";
 import { dialWindow, feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
 import { resetDuration } from "@/lib/display";
+import { bankShape } from "@/lib/faces/bank-shape";
 
 export type InstrumentProps = {
   spec: FaceProps["spec"];
@@ -30,8 +31,7 @@ export function InstrumentBank({ feeds, width, height, spec, offline, motion, Ga
   const ease = motion.snap ? null : `700ms cubic-bezier(0.2, 0.7, 0.2, 1) ${delay}ms`;
   const wide = width > height;
   const count = selected ? 1 : feeds.length;
-  const cols = count <= 2 ? (wide ? Math.max(1, count) : 1) : wide ? (count > 6 ? 4 : 3) : 2;
-  const rows = count <= 2 ? Math.max(1, Math.ceil(count / cols)) : wide ? 2 : count > 6 ? 4 : 3;
+  const { cols, rows } = bankShape(count, wide);
   const tight = width / cols < 115;
   const dim = dimText(spec);
   return <div style={{ width, height, display: "grid", gap: 4, background: spec.bg,

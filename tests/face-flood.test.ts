@@ -1,3 +1,4 @@
+import { bankShape } from "@/lib/faces/bank-shape";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -8,7 +9,6 @@ import {
   boxInside,
   boxesOverlap,
   floodCells,
-  floodGridShape,
   floodSingle,
   gaugeLabel,
   type Box,
@@ -114,12 +114,12 @@ const page = (w: number, h: number): Box => ({ x: 0, y: 0, w, h });
 
 describe("flood layout", () => {
   it("uses a full grid for 4–8 and lets 1–3 grow", () => {
-    expect(floodGridShape(1, false)).toEqual({ cols: 1, rows: 1 });
-    expect(floodGridShape(2, true)).toEqual({ cols: 2, rows: 1 });
-    expect(floodGridShape(6, true)).toEqual({ cols: 3, rows: 2 });
-    expect(floodGridShape(6, false)).toEqual({ cols: 2, rows: 3 });
-    expect(floodGridShape(8, true)).toEqual({ cols: 4, rows: 2 });
-    expect(floodGridShape(8, false)).toEqual({ cols: 2, rows: 4 });
+    expect(bankShape(1, false)).toEqual({ cols: 1, rows: 1 });
+    expect(bankShape(2, true)).toEqual({ cols: 2, rows: 1 });
+    expect(bankShape(6, true)).toEqual({ cols: 3, rows: 2 });
+    expect(bankShape(6, false)).toEqual({ cols: 2, rows: 3 });
+    expect(bankShape(8, true)).toEqual({ cols: 4, rows: 2 });
+    expect(bankShape(8, false)).toEqual({ cols: 2, rows: 4 });
   });
 
   it("keeps vials and capsules inside the cell and off each other", () => {

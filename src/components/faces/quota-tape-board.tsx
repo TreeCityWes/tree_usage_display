@@ -5,6 +5,7 @@ import { useFeedFocus } from "@/components/phone/feed-focus";
 import { dimText, levelColor } from "@/components/phone-tile";
 import { feedState, hasReset, isIdle, pctText, tileDescription } from "@/lib/tile-layout";
 import { resetDuration } from "@/lib/display";
+import { bankShape } from "@/lib/faces/bank-shape";
 import type { DeviceFeed } from "@/lib/types";
 import type { FaceProps } from "./types";
 
@@ -24,8 +25,7 @@ export function MeterBoard({ feeds, width, height, spec, offline, motion, plan, 
   const detail = Boolean(selected);
   const wide = width > height;
   const count = feeds.length;
-  const cols = detail || count < 2 ? 1 : wide ? count === 2 ? 2 : count > 6 ? 4 : 3 : count === 2 ? 1 : 2;
-  const rows = detail || count < 2 ? 1 : count === 2 ? wide ? 1 : 2 : wide ? 2 : count > 6 ? 4 : 3;
+  const { cols, rows } = bankShape(detail ? 1 : count, wide);
   const compact = width / cols < 128 || height / rows < 115;
   const muted = dimText(spec);
   return <div style={{ width, height, boxSizing: "border-box", display: "grid", gap: compact ? 3 : 7,

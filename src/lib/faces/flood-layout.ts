@@ -3,6 +3,7 @@
  * stadiums and rects, no gradients. Cells follow the same roster grid as Halo.
  */
 
+import { bankShape } from "./bank-shape";
 import type { ThemeSpec } from "@/lib/theme";
 import { feedState, isIdle, pctText } from "@/lib/tile-layout";
 import type { AlertLevel, DeviceFeed, DeviceWindow } from "@/lib/types";
@@ -29,15 +30,6 @@ export type FloodSinglePlan = {
   titleH: number;
 };
 
-export function floodGridShape(count: number, landscape: boolean): { cols: number; rows: number } {
-  const n = Math.max(0, Math.floor(count));
-  if (n <= 1) return { cols: 1, rows: 1 };
-  if (n === 2) return landscape ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
-  if (n === 3) return landscape ? { cols: 3, rows: 1 } : { cols: 1, rows: 3 };
-  if (n <= 6) return landscape ? { cols: 3, rows: 2 } : { cols: 2, rows: 3 };
-  return landscape ? { cols: 4, rows: 2 } : { cols: 2, rows: 4 };
-}
-
 function gridMetrics(cols: number, rows: number, width: number, height: number) {
   let pad = 8;
   let gap = 8;
@@ -53,7 +45,7 @@ function gridMetrics(cols: number, rows: number, width: number, height: number) 
 export function floodGrid(count: number, width: number, height: number): Box[] {
   const n = Math.max(0, Math.floor(count));
   if (n === 0 || !(width > 0) || !(height > 0)) return [];
-  const { cols, rows } = floodGridShape(n, width > height);
+  const { cols, rows } = bankShape(n, width > height);
   const { pad, gap, cw, ch } = gridMetrics(cols, rows, width, height);
   const boxes: Box[] = [];
   for (let i = 0; i < n; i += 1) {
@@ -68,7 +60,8 @@ function planCell(box: Box, windows: number, feedCount: number): FloodCellPlan {
   const pad = 6;
   const nameSize = box.w < 120 || box.h < 100 ? 11 : 13;
   const labelSize = 11;
-  const nameH = nameSize + 8;
+  // The number needs air under the name, or the two read as one word.
+  const nameH = nameSize + 13;
   const showVial = feedCount <= 6 && box.w >= 160 && box.h >= 108;
   let x = pad + 6;
   const y = nameH;

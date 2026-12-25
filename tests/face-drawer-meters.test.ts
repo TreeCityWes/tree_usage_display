@@ -1,3 +1,4 @@
+import { bankShape } from "@/lib/faces/bank-shape";
 import { dimText } from "@/components/phone-tile";
 import { DrawerMetersFace } from "@/components/faces/drawer-meters";
 import {
@@ -7,7 +8,6 @@ import {
   meterDial,
   numeralBox,
   polar,
-  rackShape,
   rackSlots,
   type Box,
 } from "@/lib/faces/drawer-meters-layout";
@@ -103,19 +103,24 @@ for (const [width, height] of SIZES) {
   });
 }
 
-it("uses a full rack for 3–6 and a grown rack for 1–2", () => {
-  expect(rackShape(6, 827, 311)).toEqual({ cols: 3, rows: 2 });
-  expect(rackShape(8, 827, 311)).toEqual({ cols: 4, rows: 2 });
-  expect(rackShape(7, 400, 800)).toEqual({ cols: 2, rows: 4 });
-  expect(rackShape(6, 369, 769)).toEqual({ cols: 2, rows: 3 });
-  expect(rackShape(2, 827, 311)).toEqual({ cols: 2, rows: 1 });
-  expect(rackShape(2, 369, 769)).toEqual({ cols: 1, rows: 2 });
+it("grows the rack to fill the screen, and leaves a place only for 5 and 7", () => {
+  expect(bankShape(3, true)).toEqual({ cols: 3, rows: 1 });
+  expect(bankShape(3, false)).toEqual({ cols: 1, rows: 3 });
+  expect(bankShape(4, true)).toEqual({ cols: 2, rows: 2 });
+  expect(bankShape(4, false)).toEqual({ cols: 2, rows: 2 });
+  expect(bankShape(6, true)).toEqual({ cols: 3, rows: 2 });
+  expect(bankShape(8, true)).toEqual({ cols: 4, rows: 2 });
+  expect(bankShape(7, false)).toEqual({ cols: 2, rows: 4 });
+  expect(bankShape(6, false)).toEqual({ cols: 2, rows: 3 });
+  expect(bankShape(2, true)).toEqual({ cols: 2, rows: 1 });
+  expect(bankShape(2, false)).toEqual({ cols: 1, rows: 2 });
   expect(rackSlots(1, 827, 311).cells[0]).toEqual({ x: 0, y: 0, w: 827, h: 311 });
   expect(rackSlots(5, 827, 311).empties).toHaveLength(1);
   expect(rackSlots(0, 827, 311).cells).toHaveLength(0);
   expect(render([])).toContain("EMPTY");
   expect(render([])).not.toContain("<button");
-  expect(render([reading, { ...reading, id: "b" }, { ...reading, id: "c" }])).toContain("EMPTY");
+  expect(render([reading, { ...reading, id: "b" }, { ...reading, id: "c" }])).not.toContain("EMPTY");
+  expect(render(["a", "b", "c", "d", "e"].map((id) => ({ ...reading, id })))).toContain("EMPTY");
   expect(render([reading, { ...reading, id: "b" }])).not.toContain("EMPTY");
 });
 

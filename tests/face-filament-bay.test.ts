@@ -1,3 +1,4 @@
+import { bankShape } from "@/lib/faces/bank-shape";
 import { dimText } from "@/components/phone-tile";
 import { FilamentBayFace } from "@/components/faces/filament-bay";
 import {
@@ -8,7 +9,6 @@ import {
   litBars,
   percentTubes,
   placeDigits,
-  rackShape,
   rackSlots,
   type Box,
 } from "@/lib/faces/filament-bay-layout";
@@ -109,12 +109,13 @@ for (const [width, height] of SIZES) {
 }
 
 it("uses a full rack for 3–6 and a grown rack for 1–2", () => {
-  expect(rackShape(6, 827, 311)).toEqual({ cols: 3, rows: 2 });
-  expect(rackShape(8, 827, 311)).toEqual({ cols: 4, rows: 2 });
-  expect(rackShape(6, 369, 769)).toEqual({ cols: 2, rows: 3 });
-  expect(rackShape(8, 369, 769)).toEqual({ cols: 2, rows: 4 });
+  expect(bankShape(6, true)).toEqual({ cols: 3, rows: 2 });
+  expect(bankShape(8, true)).toEqual({ cols: 4, rows: 2 });
+  expect(bankShape(6, false)).toEqual({ cols: 2, rows: 3 });
+  expect(bankShape(8, false)).toEqual({ cols: 2, rows: 4 });
   expect(rackSlots(1, 369, 769).cells[0]).toEqual({ x: 0, y: 0, w: 369, h: 769 });
-  expect(rackSlots(4, 827, 311).empties).toHaveLength(2);
+  expect(rackSlots(4, 827, 311).empties).toHaveLength(0);
+  expect(rackSlots(5, 827, 311).empties).toHaveLength(1);
   expect(render([])).toContain("EMPTY");
   expect(render([])).not.toContain("<button");
   expect(render([reading, { ...reading, id: "b" }])).not.toContain("EMPTY");
