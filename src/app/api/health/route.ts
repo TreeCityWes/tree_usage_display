@@ -27,7 +27,8 @@ export async function GET(request: Request) {
       now,
       checkedAt: status.lastAt,
       problems: state === "paused" ? 0 : status.providers.filter((p) => needsAttention(p, now)).length,
-      providers: status.providers.filter((p) => p.code !== "off" && p.code !== "not-configured"),
+      // Nothing is being checked in demo mode, so there is nothing to list.
+      providers: state === "paused" ? [] : status.providers.filter((p) => p.code !== "off" && p.code !== "not-configured"),
     },
     { status: strict && failing ? 503 : 200, headers: { "Cache-Control": "no-store" } },
   );
