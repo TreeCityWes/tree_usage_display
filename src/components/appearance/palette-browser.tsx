@@ -68,7 +68,7 @@ export function PaletteBrowser({ look, programme, held, onEdit }: { look: LookAp
   return (
     <div className="@container flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-3">
-        <Input label="Search palettes" hideLabel type="search" placeholder="Search by name or face" value={query} onValueChange={setQuery} fieldClassName="min-w-0 flex-1 basis-56" />
+        <Input icon="search" label="Search palettes" hideLabel type="search" placeholder="Search by name or face" value={query} onValueChange={setQuery} fieldClassName="min-w-0 flex-1 basis-56" />
         <Segmented
           label="Brightness"
           hideLabel
