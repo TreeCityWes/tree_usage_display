@@ -7,7 +7,7 @@ import { Aura, PhoneFooter, PhoneHeader, useFontsLoaded } from "@/components/pho
 import { levelColor, PhoneTile } from "@/components/phone-tile";
 import type { MotionOptions } from "@/components/use-motion";
 import { cydFace } from "@/lib/faces";
-import { chromeState, FOOTER_H, HEADER_H, type Ambient } from "@/lib/phone-chrome";
+import { chromeState, countAlerts, FOOTER_H, HEADER_H, type Ambient } from "@/lib/phone-chrome";
 import { themeWireHex, type ThemeSpec } from "@/lib/theme";
 import { tileLayout } from "@/lib/tile-layout";
 import type { DeviceFeed, DevicePayload } from "@/lib/types";
@@ -100,7 +100,7 @@ export const PhoneScreen = memo(function PhoneScreen({
   const fontEpoch = useFontsLoaded();
   const { w, h } = PHONE[landscape ? "landscape" : "portrait"];
   const roster = useMemo(() => feeds.slice(0, 8), [feeds]);
-  const chrome = chromeState({ link: "live", hasPayload: true, feeds: roster, alerts: roster.filter((f) => f.lv !== "ok").length, quiet: false, demo: false, reduced, lostExpired: false });
+  const chrome = chromeState({ link: "live", hasPayload: true, feeds: roster, alerts: countAlerts(roster), quiet: false, demo: false, reduced, lostExpired: false });
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ background: ground(spec), color: spec.text, fontFamily: "var(--font-lcd)" }}>
       <div className="absolute flex flex-col" style={{ inset: INSET }}>
@@ -132,7 +132,7 @@ export const CydScreen = memo(function CydScreen({ face, feeds, spec, base }: { 
       t: "12:00:00",
       hdr: "USAGE MONITOR",
       ...base,
-      a: feeds.filter((f) => f.lv !== "ok").length,
+      a: countAlerts(feeds),
       dim: 0,
       demo: 0,
       f: [...feeds],
