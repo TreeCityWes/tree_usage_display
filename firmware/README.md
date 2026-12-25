@@ -238,13 +238,13 @@ when it finishes. The browser preview uses the same elapsed-time behavior.
 
 ## Validation
 
-From the repository root, run `npm run lint`, `npm run typecheck`, and `npm test`. On a fresh checkout, run `npx next typegen` before typechecking. Compile the firmware with `python -m platformio run -d firmware -e cyd`.
+From the repository root, run `npm run lint`, `npm run typecheck`, and `npm test`. On a fresh checkout, run `npx next typegen` before typechecking. Compile the firmware with `python -m platformio run -d firmware -e cyd`. Version 0.7.0 with all eight faces takes 62% of the 1.9 MB app slot and 21% of the RAM.
 
 The logic in `include/*.h` has host tests that need no board. CI runs the ones listed in `.github/workflows/ci.yml` with these flags:
 
 ```bash
-for t in display_clock touch_navigation cyd_layout cyd_motion cyd_band cyd_roster cyd_touch cyd_link; do
-  g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include firmware/tests/${t}_test.cpp -o /tmp/$t -lm && /tmp/$t || break
+for t in firmware/tests/*_test.cpp; do
+  g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include "$t" -o /tmp/cyd-test -lm && /tmp/cyd-test || break
 done
 ```
 
