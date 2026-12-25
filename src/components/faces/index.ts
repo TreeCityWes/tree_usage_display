@@ -15,6 +15,7 @@ import { AlmanacFace } from "@/components/faces/almanac";
 import { ArcadeFace } from "@/components/faces/arcade";
 import { NumeralsFace } from "@/components/faces/numerals";
 import { CanopyFace } from "@/components/faces/canopy";
+import { DeparturesFace } from "@/components/faces/departures";
 import type { FaceProps } from "@/components/faces/types";
 
 /**
@@ -38,6 +39,7 @@ export const FACE_COMPONENTS: Partial<Record<string, ComponentType<FaceProps>>> 
   "arcade": ArcadeFace,
   "numerals": NumeralsFace,
   "canopy": CanopyFace,
+  "departures": DeparturesFace,
 };
 
 export type { FaceProps } from "@/components/faces/types";

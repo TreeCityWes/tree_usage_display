@@ -83,30 +83,36 @@ const TreeView = memo(function TreeView({ seed, cx, ground, w, h, p, light, leaf
   const tree = treeFor(seed, Math.round((w / h) * 10) / 10, h < 140 ? 270 : h < 210 ? 360 : h < 330 ? 520 : 680, light);
   const tones = leafTones(spec, leaf);
   const dark = blend(spec.dim, spec.bg, 0.3);
-  const falling = snap ? "none" : `opacity 700ms ease-in ${DELAY}, transform 1300ms cubic-bezier(.4,0,.7,1) ${DELAY}, fill 900ms linear ${DELAY}`;
-  const sprouting = snap ? "none" : `opacity 700ms ease-out ${DELAY}, fill 900ms linear ${DELAY}`;
-  const tone = (t: number) =>
-    tree.leaves[t].map((d, band) => {
-      if (!d) return null;
-      const up = bandUp(band, p);
-      return (
-        <path
-          key={`${t}-${band}`}
-          d={d}
-          fill={tones[t]}
-          style={{ opacity: up ? 1 : 0, transform: up ? "none" : `translate(${band % 2 ? 3 : -3}px, 26px)`, transition: up ? sprouting : falling }}
-        />
-      );
-    });
+  const falling = snap ? "none" : `opacity 700ms ease-in ${DELAY}, transform 1300ms cubic-bezier(.4,0,.7,1) ${DELAY}`;
+  const sprouting = snap ? "none" : `opacity 700ms ease-out ${DELAY}`;
+  const turning = snap ? "none" : `fill 900ms steps(6, end) ${DELAY}`;
+  // The season's colour is set on the group, so a change of season is one transition in a few steps, not one per band per frame.
+  const tone = (t: number) => (
+    <g fill={tones[t]} style={{ transition: turning }}>
+      {tree.leaves[t].map((d, band) => {
+        if (!d) return null;
+        const up = bandUp(band, p);
+        return <path key={band} d={d} style={{ opacity: up ? 1 : 0, transform: up ? "none" : `translate(${band % 2 ? 3 : -3}px, 26px)`, transition: up ? sprouting : falling }} />;
+      })}
+    </g>
+  );
+  const litter = (t: 0 | 1) => (
+    <g fill={tones[t]} style={{ transition: turning }}>
+      {tree.litter.map((d, band) => {
+        if (!d || (band % 3 ? 0 : 1) !== t) return null;
+        const up = bandUp(band, p);
+        return <path key={band} d={d} style={{ opacity: up ? 0 : 1, transition: snap ? "none" : `opacity 500ms linear calc(${DELAY} + ${up ? 0 : 900}ms)` }} />;
+      })}
+    </g>
+  );
   return (
     <g transform={`translate(${r2(cx)} ${r2(ground)}) scale(${r2(scale)})`}>
       {tone(0)}
       <path d={tree.wood} fill={dark} />
       {tone(1)}
       {tone(2)}
-      {tree.litter.map((d, band) =>
-        d ? <path key={band} d={d} fill={band % 3 ? tones[0] : tones[1]} style={{ opacity: bandUp(band, p) ? 0 : 1, transition: snap ? "none" : `opacity 500ms linear calc(${DELAY} + ${bandUp(band, p) ? 0 : 900}ms), fill 900ms linear ${DELAY}` }} /> : null,
-      )}
+      {litter(0)}
+      {litter(1)}
     </g>
   );
 });
@@ -352,7 +358,7 @@ export function CanopySingleView({ feed, spec, width, height, offline, ambient, 
               <text x={r2(title.x)} y={r2(title.y)} textAnchor={cell.anchor} fontSize={title.size} fontWeight={700} fill={muted ? quiet : spec.text}>
                 {words.title}
               </text>
-              {words.lines.map((line, k) => (
+              {words.lines.slice(0, text.lines).map((line, k) => (
                 <text key={k} x={r2(text.x)} y={r2(text.y + text.pitch * k)} textAnchor={cell.anchor} fontSize={text.size} fontWeight={500} fill={lineInk(spec, line.level, muted)}>
                   {line.text}
                 </text>

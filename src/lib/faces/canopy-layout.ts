@@ -169,6 +169,8 @@ export function canopyCell(box: Box, lines: number, detail: boolean): CanopyCell
   const num = beside ? clamp(Math.min(h * (detail ? 0.3 : 0.26), (w * 0.5) / numberEm("88")), 24, 130) : clamp(Math.min(h * 0.2, (w - 8) / numberEm("88")), 18, 72);
   const titleH = beside ? titleSize * 1.5 : 0;
   const band = beside ? topGap + titleH + Math.max(num * DIGIT_H, pitch * count) + 6 : topGap + num * DIGIT_H + 5 + titleSize * 1.25 + pitch * count + 1;
+  // A very short cell gives up its last line before the tree.
+  if (count > 1 && h - band < 34) return canopyCell(box, count - 1, detail);
   const ground = Math.max(30, h - band);
   const rx = Math.max(10, w / 2 - sun * 1.9 - 1);
   const ry = Math.max(16, ground - sun * 1.9 - 2);

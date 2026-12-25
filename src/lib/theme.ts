@@ -179,6 +179,9 @@ const COLORWAY_LIST: Colorway[] = [
   colorway("canopy", "moonrise", "Moonrise", "0A1220 131F33 2A3D59 8296B0 EDF2F8 7DBE92 D9E4F4 E9A64A E8604E"),
   colorway("canopy", "october", "October", "1E130E 2C1C14 513829 B79A82 FCEEDD B4B45C FFD48A F08C2E E5482F"),
   colorway("canopy", "first-light", "First Light", "F1F0E5 E4E7D8 BCC3AD 667060 1E2B21 3F7F49 D68A1C C4640E B72E25"),
+  colorway("departures", "concourse", "Concourse", "0B0B0C 1D1D1F 34343A 9C978A FFD94A F3EFE2 FFF3B8 FF9E3D FF6455"),
+  colorway("departures", "terminal", "Terminal Blue", "071B45 123070 2B4C92 9DB4DE FFFFFF 8DE8B4 FFD84D FFC247 FF8A7A"),
+  colorway("departures", "day-board", "Day Board", "D9D8D1 F8F7F2 B9B7AC 65635A 18191B 12653F 1D4FA3 8F5200 B4231A"),
 ];
 
 /** The classic presets (the settings page's first row, and what the preset tests sweep). */
