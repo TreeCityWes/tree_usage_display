@@ -7,7 +7,7 @@ import { historyLine, HOUR } from "@/components/insights/usage-stats";
 import { Button, ButtonLink, Dialog, EmptyState, IconButton, Meter, Segmented, Skeleton } from "@/components/ui";
 import { needsAttention } from "@/lib/collectors/health";
 import { FEEDS_HREF, feedSettingsHref } from "@/lib/feed-link";
-import { aroundWords, runOutKind, whenWords, windowTone, type WindowOutlook } from "@/lib/insights";
+import { dailyBudget, dailyBudgetText, aroundWords, runOutKind, whenWords, windowTone, type WindowOutlook } from "@/lib/insights";
 import type { CollectorStatus, FeedSnapshot, HistoryFeed, HistoryPayload, WindowKey } from "@/lib/types";
 import type { ChartPoint } from "@/lib/ui-chart";
 import { cn } from "@/lib/utils";
@@ -104,8 +104,9 @@ function FeedChart({ feed, windows, now }: { feed: FeedSnapshot; windows: Window
 }
 
 /** Used, of how much, how far through, and when it starts over. */
-function Limit({ feed, w, now }: { feed: FeedSnapshot; w: WindowOutlook; now: number }) {
+function Limit({ feed, w, now, live }: { live: boolean; feed: FeedSnapshot; w: WindowOutlook; now: number }) {
   const window = feed.windows[w.key];
+  const budget = live ? dailyBudget(feed, window, now) : null;
   const dollars = feed.unit === "usd" || w.code === "BAL";
   const facts = [
     ...(dollars ? [windowText(feed, window)] : feed.unit !== "%" ? [`${Math.round(window.used).toLocaleString()} of ${window.limit.toLocaleString()} ${feed.unit}`] : []),
@@ -120,6 +121,7 @@ function Limit({ feed, w, now }: { feed: FeedSnapshot; w: WindowOutlook; now: nu
         <span className={cn("t-num text-2xl leading-tight", quiet ? "text-dim" : { ok: "text-text", warn: "text-warn", crit: "text-crit" }[windowTone(window, w)])}>{window.idle ? "Idle" : `${Math.round(window.pct)}%`}</span>
       </div>
       <Meter label={`${feed.label}, ${w.name}`} value={window.pct} warnAt={feed.warnAt} critAt={feed.critAt} level={windowTone(window, w)} muted={quiet} marker={w.elapsed === null ? undefined : w.elapsed * 100} className="mt-1" />
+      {budget && <p className="t-num mt-1 text-sm text-text">{dailyBudgetText(budget)}</p>}
       {facts.length > 0 && <p className="text-[0.8125rem] text-dim">{capital(facts.join(", "))}</p>}
     </li>
   );
@@ -133,11 +135,12 @@ type Props = {
   checks: Checks;
   now: number;
   demo: boolean;
+  down: boolean;
   onStep: (by: 1 | -1) => void;
   onClose: () => void;
 };
 
-export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep, onClose }: Props) {
+export function FeedDetail({ feedId, list, collectors, checks, now, demo, down, onStep, onClose }: Props) {
   const entry = list.find((e) => e.feed.id === feedId);
   if (!entry) {
     return (
@@ -184,7 +187,7 @@ export function FeedDetail({ feedId, list, collectors, checks, now, demo, onStep
         )}
         {outlook.windows.length > 0 && (
           <ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-            {outlook.windows.map((w) => <Limit key={w.key} feed={feed} w={w} now={now} />)}
+            {outlook.windows.map((w) => <Limit live={!demo && !down} key={w.key} feed={feed} w={w} now={now} />)}
           </ul>
         )}
         {demo ? <p className="text-dim">There is no history in demo mode.</p> : <FeedChart feed={feed} windows={outlook.windows} now={now} />}

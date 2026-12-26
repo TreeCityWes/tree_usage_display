@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,10 +20,14 @@ const base = "http://127.0.0.1:" + port;
 const env = {
   PATH: process.env.PATH, HOME: home, USERPROFILE: home, STORE_DIR: join(home, "state"),
   NEXT_TELEMETRY_DISABLED: "1", QUOTA_TOKEN: randomUUID(), DEVICE_TOKEN: randomUUID(),
-  SMOKE_BASE: base, MONITOR_ORIGIN: base,
+  SMOKE_BASE: base, MONITOR_ORIGIN: base, MONITOR_TELEGRAM_CREDENTIALS: "1", CREDENTIALS_DIRECTORY: home,
 };
 let server;
 try {
+  // Only synthetic credentials. Confirm startup wiring without sending any message.
+  await writeFile(join(home, "telegram-token"), "123456:" + "x".repeat(32));
+  await writeFile(join(home, "telegram-chat"), "-123456");
+  await writeFile(join(home, "telegram-topic"), "42");
   for (const dir of [".next", "public", "node_modules"]) {
     await symlink(resolve(dir), join(home, dir), "junction");
   }
@@ -57,6 +61,11 @@ try {
   assert.equal((await read("/api/config", { headers: { "X-Quota-Token": env.DEVICE_TOKEN } })).status, 401);
   const config = async () => (await read("/api/config", { headers })).json();
   const before = await config();
+  const alerts = await (await read("/api/alerts", { headers })).json();
+  assert.equal(alerts.destinations.length, 1);
+  assert.equal(alerts.destinations[0].service, "telegram");
+  assert.equal(alerts.destinations[0].problem, undefined);
+  assert.equal(alerts.destinations[0].env, true);
   for (let i = 0; i < 2; i++) {
     const smoke = spawn(process.execPath, [resolve("scripts/smoke.mjs")], { env, stdio: "inherit" });
     assert.equal((await once(smoke, "exit"))[0], 0);

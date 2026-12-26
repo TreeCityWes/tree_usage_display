@@ -153,6 +153,29 @@ export function windowStart(key: WindowKey, code: string, resetAt: number): numb
   return null;
 }
 
+/** Even share of the remaining quota until local midnight or the next reset.
+ * Keep each meter independent. A point of a weekly pool is not a point of a monthly pool.
+ */
+export function dailyBudget(feed: FeedSnapshot, w: WindowSnapshot, now: number) {
+  if (!feed.enabled || !feed.configured || feed.ghost || feed.stale || feed.unit !== "%" ||
+      !w.metered || w.idle || w.noReset || !["D", "W", "M", "3M", "6M", "1Y"].includes(w.code) ||
+      !Number.isFinite(w.resetAt) || w.resetAt <= now || !Number.isFinite(w.pct) || w.pct < 0) return null;
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const until = Math.min(midnight.getTime(), w.resetAt);
+  const left = Math.round(w.pct) >= 100 ? 0 : 100 - w.pct;
+  const points = left * ((until - now) / (w.resetAt - now));
+  return { points, target: Math.min(100, w.pct + points), resetsToday: w.resetAt < midnight.getTime() };
+}
+
+export function dailyBudgetText(budget: NonNullable<ReturnType<typeof dailyBudget>>) {
+  if (budget.points === 0) return "No quota left until reset";
+  const amount = Math.floor(budget.points * 10) / 10;
+  const points = amount === 0 ? "Under 0.1 points" : amount === 1 ? "1 point" : amount + " points";
+  if (budget.resetsToday) return points + " left until reset";
+  return points + " more today · aim for " + Math.floor(budget.target * 10) / 10 + "% used by midnight";
+}
+
 // ---- Words
 
 const FEW = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];

@@ -493,6 +493,21 @@ describe("alert runs", () => {
       expect(sent).toHaveLength(1);
     });
 
+    it("drops a missed Telegram alert when the topic changes", async () => {
+      const token = "123456:" + "a".repeat(30);
+      setEnv("TELEGRAM_BOT_TOKEN", token);
+      setEnv("TELEGRAM_CHAT_ID", "-1012345");
+      setEnv("TELEGRAM_THREAD_ID", "12");
+      network[`https://api.telegram.org/bot${token}/sendMessage`] = 500;
+      await at(92);
+      expect((await log())[0].status).toBe("partial");
+      restart();
+      network = {};
+      setEnv("TELEGRAM_THREAD_ID", "13");
+      await at(94);
+      expect(sent.map((m) => m.url)).toEqual([HOOK]);
+    });
+
     it("does not replay a missed notification to a replacement webhook", async () => {
       setEnv("WEBHOOK_URL_2", SECOND);
       network[SECOND] = 500;

@@ -23,6 +23,7 @@ export const GLOSSARY = {
   used: { term: "Percent used", text: "How much of the limit is gone. This app always counts up, so 80% means 20% is left.", section: "read" },
   level: { term: "Level", text: "How full a limit is now: normal, high from its warning mark, or critical from its critical mark.", section: "read" },
   marks: { term: "Warning and critical marks", text: "The percentages at which a feed turns high and critical. They are 70% and 90% unless you change them for that feed.", section: "read" },
+  dailyBudget: { term: "Daily usage budget", text: "The share of a limit you can use from now until local midnight at an even pace, or everything left if it resets sooner. A point means one percentage point of that limit.", section: "pace" },
   pace: { term: "Pace", text: "How fast you are using a limit, compared with how fast its time is passing. Half used at half time is an even pace.", section: "pace" },
   forecast: { term: "Forecast", text: "An estimate of where a limit ends up if you carry on at the same rate. It cannot know what you will do next.", section: "pace" },
   full: { term: "OUT ~3:40PM", text: "The time a limit runs out at your present pace, shown only when that is before the reset. It is the same forecast as on the dashboard. A later day is named, as in OUT ~TUE 5PM, and M OUT means the monthly limit.", section: "pace" },

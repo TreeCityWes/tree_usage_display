@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   aroundWords,
   bestToUse,
+  dailyBudget,
+  dailyBudgetText,
   clockWords,
   durationWords,
   feedOutlook,
@@ -391,5 +393,39 @@ describe("upcomingResets", () => {
     expect(upcomingResets(feeds, NOW).map((r) => [r.feedId, r.code, r.at - NOW, r.pct])).toEqual([
       ["a", "5H", HOUR, 10], ["c", "W", 2 * DAY, null], ["a", "W", 3 * DAY, 30],
     ]);
+  });
+});
+
+describe("daily usage budgets", () => {
+  it("allocates remaining points by the fraction of time until local midnight", () => {
+    const w = win("week", "W", 40, 5 * DAY);
+    const budget = dailyBudget(feed("x", [w]), w, NOW)!;
+    expect(budget.points).toBeCloseTo(7);
+    expect(dailyBudgetText(budget)).toBe("7 points more today · aim for 47% used by midnight");
+  });
+
+  it("uses actual reset times for each meter and caps at what remains", () => {
+    const weekly = win("day", "W", 83, 3 * HOUR);
+    const monthly = win("week", "M", 30, 7 * DAY);
+    const f = feed("opencode", [weekly, monthly]);
+    expect(dailyBudgetText(dailyBudget(f, weekly, NOW)!)).toBe("17 points left until reset");
+    expect(dailyBudget(f, monthly, NOW)?.points).toBeCloseTo(70 * 14 / 168);
+    expect(dailyBudget(f, { ...weekly, pct: 103 }, NOW)?.points).toBe(0);
+  });
+
+  it("handles a 23-hour local day", () => {
+    const now = Date.parse("2027-03-14T05:00:00Z");
+    const w = win("week", "W", 52, 0, { resetAt: now + 2 * DAY });
+    expect(dailyBudget(feed("x", [w]), w, now)?.points).toBeCloseTo(23);
+  });
+
+  it("withholds unreliable, very short and non-percentage budgets", () => {
+    const w = win("week", "W", 10, DAY);
+    for (const flags of [{ stale: true }, { ghost: true }, { configured: false }, { enabled: false }, { unit: "usd" }]) {
+      expect(dailyBudget(feed("x", [w], flags), w, NOW)).toBeNull();
+    }
+    for (const flags of [{ noReset: true as const }, { idle: true }, { metered: false }, { code: "BAL" }, { code: "5H" }, { resetAt: NOW }]) {
+      expect(dailyBudget(feed("x", [w]), { ...w, ...flags }, NOW)).toBeNull();
+    }
   });
 });

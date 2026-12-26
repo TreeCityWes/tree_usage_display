@@ -384,7 +384,7 @@ const NTFY_TAG: Record<AlertMessage["level"], string> = { crit: "rotating_light"
 export type WebhookRequest = { headers: Record<string, string>; body: string };
 
 /** The request for one service. Every service gets the number, the window and the reset time. */
-export function webhookRequest(target: Pick<AlertTarget, "service" | "url">, message: AlertMessage, chatId = ""): WebhookRequest {
+export function webhookRequest(target: Pick<AlertTarget, "service" | "url">, message: AlertMessage, chatId = "", threadId?: number): WebhookRequest {
   const json = (body: unknown): WebhookRequest => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const lines = bodyLines(message);
   switch (target.service) {
@@ -429,7 +429,12 @@ export function webhookRequest(target: Pick<AlertTarget, "service" | "url">, mes
     }
     case "telegram":
       // No parse_mode: Telegram shows the text as it is.
-      return json({ chat_id: chatId, text: cut(messageText(message), 4000), link_preview_options: { is_disabled: true } });
+      return json({
+        chat_id: chatId,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        text: cut("📊 Usage Monitor — " + messageText(message), 4000),
+        link_preview_options: { is_disabled: true },
+      });
     case "googlechat":
       // Google Chat rejects fields it does not know.
       return json({ text: cut(messageText(message), 4000) });

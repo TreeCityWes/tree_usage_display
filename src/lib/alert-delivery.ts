@@ -73,6 +73,7 @@ export type Destination = {
   key: string;
   target?: AlertTarget;
   chatId?: string;
+  threadId?: number;
   problem?: string;
 };
 
@@ -88,6 +89,8 @@ export async function destinations(): Promise<Destination[]> {
   });
 
   const [token, chatId] = await Promise.all([credential("TELEGRAM_BOT_TOKEN"), credential("TELEGRAM_CHAT_ID")]);
+  const topic = process.env.TELEGRAM_THREAD_ID?.trim();
+  const threadId = topic && topic !== "1" ? Number(topic) : undefined;
   if (token || chatId) {
     // Only a well-formed token goes into the path, so it cannot point the request anywhere else.
     const problem = !token
@@ -98,10 +101,13 @@ export async function destinations(): Promise<Destination[]> {
           ? "The bot token should look like 123456789:AbC… Copy it again from @BotFather."
           : !/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)
             ? "The chat ID should be a number, or a channel name that starts with @."
-            : undefined;
+            : topic && (!/^[1-9]\d*$/.test(topic) || !Number.isSafeInteger(Number(topic)))
+              ? "Telegram topic ID must be a positive integer."
+              : undefined;
     list.push({
       key: TELEGRAM_KEY,
       chatId,
+      threadId,
       ...(problem ? { problem } : {}),
       target: { service: "telegram", host: TELEGRAM_HOST, url: problem ? `https://${TELEGRAM_HOST}/` : `https://${TELEGRAM_HOST}/bot${token}/sendMessage` },
     });
@@ -172,7 +178,7 @@ export async function send(destination: Destination, message: AlertMessage): Pro
       SEND_TIMEOUT_MS,
       (async () => {
         if (await hostBlocked(target.url)) return failed(BLOCKED_ADDRESS);
-        const request = webhookRequest(target, message, destination.chatId);
+        const request = webhookRequest(target, message, destination.chatId, destination.threadId);
         const res = await fetch(target.url, {
           method: "POST",
           headers: { ...request.headers, ...(target.authorization ? { authorization: target.authorization } : {}) },

@@ -58,3 +58,9 @@ With the Linux user timer already active, open a chat with your Telegram bot and
 The watcher loads credentials from private files under `~/.config/usage-monitor-watch/` via systemd. It keeps separate notification state for Telegram and retries unsuccessful sends on the next check while the condition persists. The watcher can report a stopped web service as long as the host and its internet connection are working. It cannot report a powered-off host. This setup leaves quota alerts unchanged.
 
 For an existing bot with a forum topic, run `bash scripts/setup-telegram-watch.sh --with-topic` and supply the topic ID at the third hidden prompt. Use 1 for General. Messages start with **📊 Usage Monitor**. Setup saves a separate private copy of the selected credentials. Repeat setup if the bot token, chat or topic changes. The watcher only sends messages and leaves incoming bot updates alone.
+
+## Telegram quota notifications
+
+Quota alerts use the warning, critical and recovery preferences in Settings → Alerts. Enable warning notifications for an earlier heads-up. The daily budget is guidance and does not trigger notifications. A Telegram destination receives the feed label, usage and relevant reset information. Choose a private chat or trusted topic.
+
+For a forum topic set `TELEGRAM_THREAD_ID` in the server environment. Empty or 1 sends to General. To reuse the independent watcher’s destination on Linux, configure the web service with `MONITOR_TELEGRAM_CREDENTIALS=1` and three systemd LoadCredential entries named `telegram-token`, `telegram-chat` and `telegram-topic` pointing at the matching watcher files. These take precedence over saved Telegram settings. Restart the web service after credential rotation and verify with Send test.

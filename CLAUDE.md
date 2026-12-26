@@ -9,3 +9,5 @@ For unattended polling and local health notifications, see the December 26 relia
 The preferred watcher destination is Telegram. See [local setup](docs/alerts.md#telegram-for-reliability-notices). Verify delivery before changing the active destination.
 
 Telegram delivery is verified for the independent watcher using the existing bot and topic. Keep Hermes offline and use the topic-aware setup when rotating credentials.
+
+See [daily budgets](docs/settings.md#todays-budget) and [Telegram quota alerts](docs/alerts.md#telegram-quota-notifications). The watcher and quota service use separate processes.

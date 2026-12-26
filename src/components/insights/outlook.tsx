@@ -5,6 +5,9 @@ import { useUiTheme } from "@/components/display-theme";
 import { Badge, Button, Card, CardHeader, EmptyState, InfoTip, Meter, StatusPill, type StatusState } from "@/components/ui";
 import {
   clockWords,
+  dailyBudget,
+  dailyBudgetText,
+  limitName,
   feedOutlook,
   runOutKind,
   spareText,
@@ -16,9 +19,35 @@ import {
   type UpcomingReset,
   type WindowOutlook,
 } from "@/lib/insights";
-import type { FeedSnapshot } from "@/lib/types";
+import { WINDOW_KEYS, type FeedSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DAY } from "./usage-stats";
+
+export function DailyBudgets({ feeds, now }: { feeds: FeedSnapshot[]; now: number }) {
+  const rows = feeds.flatMap((feed) => WINDOW_KEYS.flatMap((key) => {
+    const window = feed.windows[key];
+    const budget = dailyBudget(feed, window, now);
+    return budget ? [{ feed, window, budget }] : [];
+  }));
+  if (!rows.length) return null;
+  return (
+    <Card>
+      <CardHeader title="Today’s budget" description="Spread what’s left evenly until each reset. One point moves a meter from 40% to 41%. Targets update with each reading and use your local midnight." />
+      <ul className="grid gap-x-10 lg:grid-cols-2">
+        {rows.map(({ feed, window, budget }) => (
+          <li key={feed.id + ":" + window.key} className="border-t border-line py-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <FeedName color={feed.color}>{feed.label}</FeedName>
+              <span className="text-sm text-dim">{capital(limitName(window.code))} · {Math.round(window.pct)}% used</span>
+            </div>
+            <p className="t-num mt-1 text-sm text-text">{dailyBudgetText(budget)}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-dim">Follow each limit separately. Shorter limits can still pause usage.</p>
+    </Card>
+  );
+}
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 

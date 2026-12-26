@@ -26,7 +26,7 @@ export const GUIDE_PROVIDERS: Record<Exclude<FeedSource, "manual">, GuideProvide
   cursor: { name: "Cursor", access: "unofficial", shows: "Included usage this billing month", needs: "A sign-in cookie copied from cursor.com" },
   kimi: { name: "Kimi Code", access: "unofficial", shows: "5-hour and weekly limits", needs: "A Kimi Code key (sk-kimi-…)" },
   zai: { name: "Z.ai Coding", access: "unofficial", shows: "5-hour and weekly limits", needs: "A Z.ai key" },
-  opencode: { name: "OpenCode Go", access: "unofficial", shows: "5-hour, weekly and monthly limits", needs: "An OpenCode Go key (oc_sk_…)" },
+  opencode: { name: "OpenCode Go", access: "unofficial", shows: "5-hour, weekly and monthly limits, with separate daily budgets for the weekly and monthly meters", needs: "An OpenCode Go key (oc_sk_…)" },
   openai: { name: "OpenAI API", access: "published", shows: "Dollars spent this month", needs: "An admin key" },
   anthropic: { name: "Claude API", access: "published", shows: "Dollars spent today and this month", needs: "An admin key" },
   "kimi-api": { name: "Kimi API", access: "published", shows: "Prepaid balance", needs: "A Moonshot platform key" },

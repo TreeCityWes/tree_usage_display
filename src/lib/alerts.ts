@@ -37,8 +37,8 @@ const BACKOFF_MS = [0, 5, 15, 30, 60].map((minutes) => minutes * 60_000);
 
 /** Destinations that keep failing are left alone for a while. In memory: a restart, or a changed address, tries at once. */
 const backoff = new Map<string, { address: string; fails: number; nextAt: number }>();
-const addressOf = ({ target, chatId, problem }: Destination) =>
-  createHash("sha256").update(JSON.stringify([target?.url, chatId, problem])).digest("hex");
+const addressOf = ({ target, chatId, problem, threadId }: Destination) =>
+  createHash("sha256").update(JSON.stringify([target?.url, chatId, problem, ...(threadId ? [threadId] : [])])).digest("hex");
 
 function resting(destination: Destination, now: number): boolean {
   const entry = backoff.get(destination.key);

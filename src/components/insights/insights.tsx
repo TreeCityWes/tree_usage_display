@@ -6,7 +6,7 @@ import { AppShell } from "@/components/site-nav";
 import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton, type IconName } from "@/components/ui";
 import { bestToUse, feedOutlook, summary, upcomingResets, whenWords } from "@/lib/insights";
 import { HistorySection, type RangeDays } from "./history-section";
-import { PaceList, ResetTimeline, UseNext } from "./outlook";
+import { DailyBudgets, PaceList, ResetTimeline, UseNext } from "./outlook";
 import { useHistory, useSnapshot } from "./use-insights";
 
 export function Insights() {
@@ -77,6 +77,7 @@ export function Insights() {
         <UseNext list={list} feeds={snapshot.feeds} now={now} />
         <ResetTimeline resets={resets} now={now} />
       </div>
+      {!demo && !down && <DailyBudgets feeds={roster} now={now} />}
       <PaceList feeds={roster} now={now} />
 
       {past.history && recorded > 0 ? (

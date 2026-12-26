@@ -59,3 +59,9 @@ Everything is kept in `data/`, in the `/data` volume with Docker, or in the fold
 | `firmware/` | A firmware image waiting for a CYD |
 
 If `store.json` is damaged, the server renames it to `store.json.corrupt-<time>` and starts with fresh settings.
+
+## Today’s budget
+
+In Insights or a dashboard feed’s details, a daily budget estimates how much more you can use by local midnight. The monitor divides the percentage points remaining by the time to reset and allocates the share for the rest of today. For example, at 10 AM with 60 points left and five full days until reset, the next 14 hours get 7 points. Starting from 40% used, aim for 47% by midnight.
+
+This target updates with each reading. If the limit resets before midnight, the budget shows everything remaining until that reset. Each meter stands alone. A five-hour limit can interrupt usage even with room in the weekly budget. Budgets need a fresh percentage reading with a known future reset and a window of at least one day. They disappear during demo mode or a connection error. They never enforce limits or change alert thresholds.

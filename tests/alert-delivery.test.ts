@@ -6,7 +6,7 @@ import { composeTest } from "@/lib/alert-message";
 
 const HOOK = "https://hooks.example.com/secret-path";
 const TOKEN = "123456789:AAbbCCddEEffGGhhIIjjKKllMMnnOOpp";
-const KEYS = ["STORE_DIR", "QUOTA_TOKEN", "WEBHOOK_URL", "WEBHOOK_URL_2", "WEBHOOK_URL_3", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"];
+const KEYS = ["STORE_DIR", "QUOTA_TOKEN", "WEBHOOK_URL", "WEBHOOK_URL_2", "WEBHOOK_URL_3", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_THREAD_ID"];
 
 describe("alert delivery", () => {
   let dir: string;
@@ -140,6 +140,20 @@ describe("alert delivery", () => {
       process.env.TELEGRAM_BOT_TOKEN = "123456:x/../../evil?aaaaaaaaaaaaaaaaaaaa";
       expect((await telegram()).result.detail).toMatch(/@BotFather/);
       expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("routes quota alerts to the selected topic and refuses a malformed topic", async () => {
+      process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+      process.env.TELEGRAM_CHAT_ID = "-100123";
+      process.env.TELEGRAM_THREAD_ID = "42";
+      expect((await telegram()).result.ok).toBe(true);
+      expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ message_thread_id: 42, text: expect.stringContaining("📊 Usage Monitor") });
+      process.env.TELEGRAM_THREAD_ID = "1";
+      await telegram();
+      expect(JSON.parse(fetcher.mock.calls[1][1].body)).not.toHaveProperty("message_thread_id");
+      process.env.TELEGRAM_THREAD_ID = "bad";
+      expect((await telegram()).result.ok).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(2);
     });
 
     it("passes on Telegram's own explanation", async () => {

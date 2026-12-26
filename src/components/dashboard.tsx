@@ -187,7 +187,7 @@ export function Dashboard() {
         Keyboard shortcuts <kbd className="t-num rounded-[4px] border border-edge px-1.5">?</kbd>
       </Button>
 
-      <FeedDetail feedId={panel.feedId} list={shown} collectors={snapshot.collectors} checks={checks} now={now} demo={demo} onStep={step} onClose={panel.close} />
+      <FeedDetail down={down} feedId={panel.feedId} list={shown} collectors={snapshot.collectors} checks={checks} now={now} demo={demo} onStep={step} onClose={panel.close} />
       <Dialog open={panel.health && panel.feedId === null} onClose={panel.close} title="Providers" description="Where your numbers come from, problems first." size="lg">
         <HealthList collectors={snapshot.collectors} now={now} onCheck={checks.checkOne} checking={checking} error={checks.error} />
       </Dialog>

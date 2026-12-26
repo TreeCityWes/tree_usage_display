@@ -51,3 +51,7 @@ Telegram is the preferred reliability destination. Use `bash scripts/setup-teleg
 ### Telegram active · 2026-12-26
 
 The reliability watcher now uses the existing TreeBot bot, home chat and topic. Telegram accepted the test and one degraded notice. Repeat checks suppressed duplicates. Desktop notifications are off. The watcher has its own private credential files and needs no Hermes process. Repeat setup with --with-topic after a bot or destination change.
+
+### Daily usage and Telegram quotas · 2026-12-26
+
+Daily budgets use browser-local midnight and each fresh percentage meter’s own reset in insights.ts. They are advisory and do not change the device wire format. The server can load the existing watcher’s Telegram destination via systemd credentials. Preserve the topic in delivery and retry identity. Warnings are opt-in per installation. Keep new-install defaults unchanged.
