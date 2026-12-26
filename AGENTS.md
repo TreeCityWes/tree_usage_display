@@ -37,3 +37,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ### Web rollout · 2026-12-25
 
 Server 0.2.0 includes the stabilization changes from 52e85fa. Verify the deployed revision in Settings → Device → Server diagnostics. Keep the previous build and dependencies outside the checkout during the switch. Do not copy live store files. Check the display, anonymous diagnostic denial and authenticated smoke tests after startup. Firmware rollout remains separate.
+
+### Reliability · 2026-12-26
+
+- The deployment uses MONITOR_ORIGIN at its numeric LAN listener. The background collector ran at startup before the board reported. Check Settings → Device and passive health after restarts.
+- The independent usage-monitor-watch.timer user unit runs scripts/health-watch.mjs every minute. It uses aggregate health only and sends local desktop notices after two matching samples. Inspect with `systemctl --user status usage-monitor-watch.timer` and `journalctl --user -u usage-monitor-watch.service`. See docs/alerts.md before requiring a device token.
+- The observed SuperGrok CLI login expired six hours after it was saved. Use the official CLI to sign in interactively. Do not automate token renewal or suppress the failure. The 0.5.4 board still needs coordinated setup before requiring DEVICE_TOKEN.

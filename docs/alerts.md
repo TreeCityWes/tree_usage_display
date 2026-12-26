@@ -42,3 +42,11 @@ Alerts can also wait for quiet hours to end. You then get one summary.
 ## In the browser
 
 **Notifications in this browser** need HTTPS or `localhost`, and a tab that stays open.
+
+## Independent local health checks
+
+The optional Linux watcher runs outside the web server. Schedule `node scripts/health-watch.mjs` once per minute as a systemd user service with `StateDirectory=usage-monitor-watch` and `StateDirectoryMode=0700`. Set `MONITOR_ORIGIN` to the same local HTTP listener as the application. Set `DESKTOP_ALERTS=1` to use the local desktop’s `notify-send` in addition to the journal. The watcher needs no provider keys or admin token.
+
+It requests only aggregate health with `?passive=1`. Two consecutive matching samples trigger a notice for a change, including recovery, an increased problem count, a server outage or six minutes without collection. A paused demo is silent. Provider names, readings and account details stay off the desktop. If device authentication is enabled, this anonymous probe reports access denied. Arrange an authenticated replacement before switching access policies.
+
+These notices cover service health. Quota thresholds and recovery messages still use the destinations in Settings → Alerts.
