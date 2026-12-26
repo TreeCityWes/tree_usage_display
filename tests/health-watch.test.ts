@@ -30,7 +30,7 @@ it("delivers a plain Telegram message and forbids redirects", async () => {
   const request = async (input: RequestInfo | URL, init?: RequestInit) => {
     expect(String(input)).toBe("https://api.telegram.org/bot" + fakeToken + "/sendMessage");
     expect(init?.redirect).toBe("error");
-    expect(JSON.parse(String(init?.body))).toEqual({ chat_id: "-100123", text: "Usage Monitor — Server unreachable." });
+    expect(JSON.parse(String(init?.body))).toEqual({ chat_id: "-100123", text: "📊 Usage Monitor — Server unreachable." });
     return Response.json({ ok: true });
   };
   await sendTelegram(fakeToken, "-100123", "Server unreachable.", request);
@@ -42,4 +42,15 @@ it("rejects bad configuration and failed delivery without showing secrets", asyn
   await expect(sendTelegram(fakeToken, "123", "test", fail)).rejects.toThrow(/^Telegram unavailable\.$/);
   await expect(sendTelegram(fakeToken, "123", "test", async () => Response.json({ ok: false }))).rejects.toThrow("did not confirm");
   await expect(sendTelegram(fakeToken, "123", "test", async () => new Response(fakeToken, { status: 403 }))).rejects.toThrow("HTTP 403");
+});
+
+it("routes to the selected Telegram topic and omits the general topic", async () => {
+  const topics: unknown[] = [];
+  const request = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    topics.push(JSON.parse(String(init?.body)).message_thread_id);
+    return Response.json({ ok: true });
+  };
+  for (const topic of ["42", "1", ""]) await sendTelegram(fakeToken, "-100123", "test", request, topic);
+  await expect(sendTelegram(fakeToken, "-100123", "test", request, "bogus")).rejects.toThrow("Invalid Telegram topic");
+  expect(topics).toEqual([42, undefined, undefined]);
 });

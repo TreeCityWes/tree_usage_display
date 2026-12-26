@@ -47,3 +47,7 @@ Server 0.2.0 includes the stabilization changes from 52e85fa. Verify the deploye
 ### Reliability destination correction · 2026-12-26
 
 Telegram is the preferred reliability destination. Use `bash scripts/setup-telegram-watch.sh` locally with hidden prompts. Until the test succeeds, the desktop watcher stays active. The bot credentials are private systemd credentials, separate from quota settings. Never print them or add them to Git.
+
+### Telegram active · 2026-12-26
+
+The reliability watcher now uses the existing TreeBot bot, home chat and topic. Telegram accepted the test and one degraded notice. Repeat checks suppressed duplicates. Desktop notifications are off. The watcher has its own private credential files and needs no Hermes process. Repeat setup with --with-topic after a bot or destination change.

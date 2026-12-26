@@ -42,16 +42,23 @@ export function transition(last, current) {
 
 // Only the official Telegram endpoint can receive a bot token. Never log
 // request URLs, API response bodies or transport exceptions.
-export async function sendTelegram(token, chatId, message, request = fetch) {
+export async function sendTelegram(token, chatId, message, request = fetch, topic = "") {
   if (!/^\d{3,}:[A-Za-z0-9_-]{20,}$/.test(token) || !/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)) {
     throw new Error("Invalid Telegram bot token or chat ID format.");
+  }
+  if (topic && (!/^[1-9]\d*$/.test(topic) || !Number.isSafeInteger(Number(topic)))) {
+    throw new Error("Invalid Telegram topic ID.");
   }
   let status;
   try {
     const response = await request("https://api.telegram.org/bot" + token + "/sendMessage", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: "Usage Monitor — " + message }),
+      body: JSON.stringify({
+        chat_id: chatId,
+        ...(topic && topic !== "1" ? { message_thread_id: Number(topic) } : {}),
+        text: "📊 Usage Monitor — " + message,
+      }),
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
@@ -65,7 +72,8 @@ export async function sendTelegram(token, chatId, message, request = fetch) {
 
 function telegram(message) {
   const read = (name) => readFileSync(join(process.env.CREDENTIALS_DIRECTORY, name), "utf8").trim();
-  return sendTelegram(read("telegram-token"), read("telegram-chat"), message);
+  const topic = process.env.TELEGRAM_TOPIC === "1" ? read("telegram-topic") : "";
+  return sendTelegram(read("telegram-token"), read("telegram-chat"), message, fetch, topic);
 }
 
 async function probe(origin) {
