@@ -50,3 +50,9 @@ The optional Linux watcher runs outside the web server. Schedule `node scripts/h
 It requests only aggregate health with `?passive=1`. Two consecutive matching samples trigger a notice for a change, including recovery, an increased problem count, a server outage or six minutes without collection. A paused demo is silent. Provider names, readings and account details stay off the desktop. If device authentication is enabled, this anonymous probe reports access denied. Arrange an authenticated replacement before switching access policies.
 
 These notices cover service health. Quota thresholds and recovery messages still use the destinations in Settings → Alerts.
+
+### Telegram for reliability notices
+
+With the Linux user timer already active, open a chat with your Telegram bot and send it `/start`. Run `bash scripts/setup-telegram-watch.sh` from the project folder. Enter the bot token and destination chat ID at the hidden prompts. The command sends one test message. It switches the watcher from desktop to Telegram only after Telegram confirms the send. A failed test leaves the previous destination in place.
+
+The watcher loads credentials from private files under `~/.config/usage-monitor-watch/` via systemd. It keeps separate notification state for Telegram and retries unsuccessful sends on the next check while the condition persists. The watcher can report a stopped web service as long as the host and its internet connection are working. It cannot report a powered-off host. This setup leaves quota alerts unchanged.

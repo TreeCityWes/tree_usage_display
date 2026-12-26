@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { classify, transition } from "../scripts/health-watch.mjs";
+import { classify, sendTelegram, transition } from "../scripts/health-watch.mjs";
 
 it("detects stalled collection even when a provider is already degraded", () => {
   expect(classify({ state: "degraded", ageMs: 6000 })).toBe("degraded");
@@ -22,4 +22,24 @@ it("announces persistent outages, worsening conditions and recovery once each", 
 it("still reports a second problem when another provider has a long-running failure", () => {
   const sample = classify({ state: "degraded", ageMs: 1, problems: 2 });
   expect(transition({ sample, sent: "degraded" }, sample).message).toBe("2 providers need attention.");
+});
+
+const fakeToken = "12345:" + "x".repeat(25);
+
+it("delivers a plain Telegram message and forbids redirects", async () => {
+  const request = async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toBe("https://api.telegram.org/bot" + fakeToken + "/sendMessage");
+    expect(init?.redirect).toBe("error");
+    expect(JSON.parse(String(init?.body))).toEqual({ chat_id: "-100123", text: "Usage Monitor — Server unreachable." });
+    return Response.json({ ok: true });
+  };
+  await sendTelegram(fakeToken, "-100123", "Server unreachable.", request);
+});
+
+it("rejects bad configuration and failed delivery without showing secrets", async () => {
+  const fail = async () => { throw new Error(fakeToken); };
+  await expect(sendTelegram(fakeToken + "/other", "123", "test", fail)).rejects.toThrow("Invalid Telegram");
+  await expect(sendTelegram(fakeToken, "123", "test", fail)).rejects.toThrow(/^Telegram unavailable\.$/);
+  await expect(sendTelegram(fakeToken, "123", "test", async () => Response.json({ ok: false }))).rejects.toThrow("did not confirm");
+  await expect(sendTelegram(fakeToken, "123", "test", async () => new Response(fakeToken, { status: 403 }))).rejects.toThrow("HTTP 403");
 });

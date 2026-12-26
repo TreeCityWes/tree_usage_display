@@ -40,6 +40,34 @@ export function transition(last, current) {
   };
 }
 
+// Only the official Telegram endpoint can receive a bot token. Never log
+// request URLs, API response bodies or transport exceptions.
+export async function sendTelegram(token, chatId, message, request = fetch) {
+  if (!/^\d{3,}:[A-Za-z0-9_-]{20,}$/.test(token) || !/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)) {
+    throw new Error("Invalid Telegram bot token or chat ID format.");
+  }
+  let status;
+  try {
+    const response = await request("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: "Usage Monitor — " + message }),
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    status = response.status;
+    if (response.ok && (await response.json()).ok === true) return;
+  } catch {
+    // The request URL contains a credential, so discard the full exception.
+  }
+  throw new Error(status ? "Telegram did not confirm delivery (HTTP " + status + ")." : "Telegram unavailable.");
+}
+
+function telegram(message) {
+  const read = (name) => readFileSync(join(process.env.CREDENTIALS_DIRECTORY, name), "utf8").trim();
+  return sendTelegram(read("telegram-token"), read("telegram-chat"), message);
+}
+
 async function probe(origin) {
   try {
     const response = await fetch(new URL("/api/health?passive=1", origin), {
@@ -53,7 +81,13 @@ async function probe(origin) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const file = join(process.env.STATE_DIRECTORY, "health.json");
+  if (process.argv.includes("--test-telegram")) {
+    await telegram("Test notification from the reliability watcher.");
+    console.log("Telegram confirmed delivery.");
+    process.exit(0);
+  }
+  const useTelegram = process.env.TELEGRAM_ALERTS === "1";
+  const file = join(process.env.STATE_DIRECTORY, useTelegram ? "telegram-health.json" : "health.json");
   let last = {};
   try {
     last = JSON.parse(readFileSync(file, "utf8"));
@@ -64,8 +98,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { state, message } = transition(last ?? {}, current);
   if (message) {
     console.log(message);
-    // A failed desktop delivery leaves the previous state in place for retry.
-    if (process.env.DESKTOP_ALERTS === "1") {
+    // Commit the new state only after successful delivery, so failures retry.
+    if (useTelegram) {
+      await telegram(message);
+    } else if (process.env.DESKTOP_ALERTS === "1") {
       execFileSync("/usr/bin/notify-send", ["Usage Monitor", message], { timeout: 5000 });
     }
   }

@@ -43,3 +43,7 @@ Server 0.2.0 includes the stabilization changes from 52e85fa. Verify the deploye
 - The deployment uses MONITOR_ORIGIN at its numeric LAN listener. The background collector ran at startup before the board reported. Check Settings → Device and passive health after restarts.
 - The independent usage-monitor-watch.timer user unit runs scripts/health-watch.mjs every minute. It uses aggregate health only and sends local desktop notices after two matching samples. Inspect with `systemctl --user status usage-monitor-watch.timer` and `journalctl --user -u usage-monitor-watch.service`. See docs/alerts.md before requiring a device token.
 - The observed SuperGrok CLI login expired six hours after it was saved. Use the official CLI to sign in interactively. Do not automate token renewal or suppress the failure. The 0.5.4 board still needs coordinated setup before requiring DEVICE_TOKEN.
+
+### Reliability destination correction · 2026-12-26
+
+Telegram is the preferred reliability destination. Use `bash scripts/setup-telegram-watch.sh` locally with hidden prompts. Until the test succeeds, the desktop watcher stays active. The bot credentials are private systemd credentials, separate from quota settings. Never print them or add them to Git.
