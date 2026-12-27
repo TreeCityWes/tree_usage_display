@@ -18,7 +18,7 @@ const PATTERNS: { value: Pattern; label: string }[] = [
 const LESSON: Record<Pattern, string> = {
   steady: "Usage grows more slowly than time passes, so the line reaches the reset below 100%.",
   fast: "Usage grows faster than time passes. The line hits 100% before the reset, and you would have to wait.",
-  burst: "Most of the time was quiet, then the last half hour was busy. The forecast follows the last half hour, so one calm hour changes it.",
+  burst: "Most of the time was quiet, then the last half hour was busy. The forecast follows the last half hour, so one calm hour changes it. A weekly or monthly limit follows its average instead, until it is nearly full.",
   early: "A few minutes say nothing about five hours. No forecast is drawn until enough time has passed.",
 };
 
@@ -62,7 +62,7 @@ export function Pace() {
           items={[
             <>Early on. Nothing is forecast in the first {Math.round(TOO_EARLY * 100)}% of a period, or the first {Math.round(ROUGH * 100)}% if you have used little. Just after that it is marked as a rough guess.</>,
             <>When your day is about to change. It assumes you carry on as before, and it does not know about lunch, sleep or weekends.</>,
-            <>After a burst. <b className="text-text">OUT ~3:40PM</b> on a display follows roughly the last half hour while your use is climbing.</>,
+            <>After a burst. <b className="text-text">OUT ~3:40PM</b> on a display follows roughly the last half hour while your use is climbing. For a weekly or monthly limit that only counts when it would be full within three hours.</>,
             <>When the feed is stale or gives no reset time. Then no forecast is shown at all.</>,
           ]}
         />

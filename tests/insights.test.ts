@@ -123,14 +123,25 @@ describe("windowOutlook", () => {
   });
 
   it("takes the time the screens show when there is one", () => {
-    const w = look(win("week", "W", 40, 3.5 * DAY, { fullAt: NOW + 6 * HOUR }));
-    expect(w).toMatchObject({ state: "runs-out", basis: "recent", runsOutAt: NOW + 6 * HOUR, confidence: "low", level: "warn" });
-    // 60 points in 6 hours is 10 an hour, for 84 hours.
-    expect(w.projected).toBeCloseTo(40 + 840);
-    // The average agrees: trust it more.
-    expect(look(win("week", "W", 60, 3.5 * DAY, { fullAt: NOW + 6 * HOUR }))).toMatchObject({ confidence: "high", level: "crit" });
-    // An estimate that has already passed says nothing.
+    const w = look(win("week", "W", 40, 3.5 * DAY, { fullAt: NOW + 2 * HOUR }));
+    expect(w).toMatchObject({ state: "runs-out", basis: "recent", runsOutAt: NOW + 2 * HOUR, confidence: "low", level: "warn" });
+    // 60 points in 2 hours is 30 an hour, for 84 hours.
+    expect(w.projected).toBeCloseTo(40 + 2520);
+    // The average agrees here, so the same time is worth more.
+    expect(look(win("week", "W", 60, 3.5 * DAY, { fullAt: NOW + 2 * HOUR }))).toMatchObject({ confidence: "high", level: "crit" });
+    // A time already gone by says nothing.
     expect(look(win("week", "W", 40, 3.5 * DAY, { fullAt: NOW - 1 })).basis).toBe("average");
+  });
+
+  it("does not stretch a busy half hour over the rest of a long limit", () => {
+    // A real one: 3% used five hours into the week, and a burst that would have filled it by the next evening.
+    expect(look(win("week", "W", 3, 7 * DAY - 5.4 * HOUR, { fullAt: NOW + 23 * HOUR }))).toMatchObject({ state: "too-early", runsOutAt: null, level: "ok" });
+    // The day after, at 50%, the average carries the warning.
+    const next = look(win("week", "W", 50, 7 * DAY - 25.4 * HOUR, { fullAt: NOW + 8 * HOUR }));
+    expect(next).toMatchObject({ state: "runs-out", basis: "average", confidence: "medium" });
+    expect(next.runsOutAt).toBeCloseTo(NOW + 25.4 * HOUR, -3);
+    // Limits of a day or less still follow the half hour, however far it reaches.
+    expect(look(win("hour", "5H", 20, 4.5 * HOUR, { fullAt: NOW + 4 * HOUR })).basis).toBe("recent");
   });
 
   it("does not judge a window that has just reset", () => {
@@ -440,6 +451,20 @@ describe("Telegram advice", () => {
       feed("Off", [hot], { enabled: false }), feed("Paid", [hot], { group: "api" })];
     const brief = await telegramBrief(feeds, { telegramForecast: true }, undefined, NOW, async () => { throw Error(); });
     expect(brief?.message.items.map(i => i.headline)).toEqual(["Try Room", "Hot 5H may run out around 11 AM"]);
+  });
+
+  it("lets a forecast that did not come true be followed by another before the reset", async () => {
+    const { telegramBrief } = await import("@/lib/telegram-brief");
+    const start = NOW - 2.5 * DAY;
+    const send = (pct: number, now: number, marks?: { warnings: Record<string, number> }) =>
+      telegramBrief([feed("Plan", [win("week", "W", pct, 4.5 * DAY)])], { telegramForecast: true }, marks, now, async () => { throw Error(); });
+    const first = await send(80, NOW);
+    const at = first!.marks.warnings['["Plan","week","W"]'];
+    expect(at).toBeCloseTo(start + (2.5 * DAY) / 0.8, -3);
+    expect(await send(80, NOW + HOUR, first!.marks)).toBeNull();
+    expect((await send(88, at + HOUR, first!.marks))?.marks.warnings['["Plan","week","W"]']).toBeGreaterThan(at);
+    // Marks saved by older versions held the reset, days away. They no longer block.
+    expect(await send(80, NOW, { warnings: { '["Plan","week","W"]': NOW + 4.5 * DAY } })).not.toBeNull();
   });
 
   it("reports net change since the first sample, without subtracting across a reset", async () => {

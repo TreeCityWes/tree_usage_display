@@ -63,3 +63,7 @@ Optional morning, evening and forecast messages use telegram-brief.ts on the exi
 ### Subscription review · 2026-12-26
 
 Use subscriptions.ts and quota-cycles.ts for the admin report and weekly Telegram advice. Prices are optional integer USD cents on the parent feed, included in settings backups and excluded from device and snapshot payloads. The optional Monday report sends prices to the selected topic. Keep telegramWeekly off by default. Run npm test and isolated smoke:integration for price edits and access controls.
+
+### Forecasts on long limits · 2026-12-27
+
+In insights.ts a half-hour burst (`fullAt`) decides a window longer than a day only within BURST_REACH (3 hours). Replaying recorded weekly limits, the burst fit overshot almost every time and spent the one Codex warning of the week at 3% used. Telegram early-warning marks now hold the predicted time, not the reset, so a wrong estimate can be followed by a right one. Repeat the comparison on longer history before loosening either rule.

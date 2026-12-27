@@ -70,7 +70,7 @@ For a forum topic set `TELEGRAM_THREAD_ID` in the server environment. Empty or 1
 Under **Settings → Alerts → Telegram only**, choose any of the following. All three start off and use the configured Telegram chat and topic. Webhooks and the independent reliability watcher are unaffected.
 
 - **Morning budget** runs from 8 AM until noon. See the share left on each active subscription meter and [today’s allowance](settings.md#todays-budget) for longer windows.
-- **Early warning** signals when the current pace could use up a subscription within 24 hours and before reset. It uses the dashboard forecast, skips tentative estimates and already critical feeds, and warns once per limiting meter until its reset. Estimates can change as usage changes.
+- **Early warning** signals when the current pace could use up a subscription within 24 hours and before reset. It uses the dashboard forecast, skips tentative estimates and already critical feeds, and does not repeat for a limit until the time it named has passed. For weekly and monthly limits it follows the average pace since the reset, so one busy hour does not set it off unless the limit is under three hours away.
 - **Evening recap** runs from 8 PM until midnight. Changes are in percentage points since the first available reading today. When history records a reset, the recap flags it instead of subtracting across it. Without history, it shows remaining quota.
 
 When a subscription has room, the message suggests one using the Insights ranking. Stale, hidden and pay-as-you-go feeds are excluded. Forecasts and scheduled summaries due together share a message.

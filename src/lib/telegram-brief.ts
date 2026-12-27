@@ -32,7 +32,10 @@ export async function telegramBrief(
     f.enabled && f.configured && !f.ghost && !f.stale && f.unit === "%" && f.group === "sub" &&
     (!f.source || f.source === "manual" || f.checkedAt !== undefined)
   );
-  const marks = { ...previous, warnings: Object.fromEntries(Object.entries(previous?.warnings ?? {}).filter(([, reset]) => reset > now)) };
+  const marks = { ...previous, warnings: Object.fromEntries(Object.entries(previous?.warnings ?? {})
+    // A warning stands until the time it named; still running after that, the estimate was wrong and a new one may go out.
+    // Older versions stored the reset here, which can be weeks off.
+    .filter(([, at]) => at > now && at <= now + 24 * HOUR)) };
   const items: AlertItem[] = [];
   if (prefs.telegramForecast) {
     const risks = live.flatMap(feed => {
@@ -46,7 +49,7 @@ export async function telegramBrief(
     for (const risk of risks.slice(0, ITEMS_SHOWN - 1)) {
       items.push({ level: "warn", headline: `${label(risk.feed)} ${cleanText(risk.code, 8)} may run out ${aroundWords(risk.at, now)}`,
         detail: `Estimate based on current pace. Resets ${whenWords(risk.reset, now)}.` });
-      marks.warnings[risk.key] = risk.reset;
+      marks.warnings[risk.key] = risk.at;
     }
   }
   const warning = items.length > 0;

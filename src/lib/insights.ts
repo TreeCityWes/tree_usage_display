@@ -6,8 +6,9 @@ import { WINDOW_KEYS, type AlertLevel, type FeedSnapshot, type FeedSource, type 
  * to use next. Pure; times are worded in the local zone of whoever calls it.
  *
  * Two estimates exist. One fits the last half hour of readings (projectFullAt
- * in quotas.ts) and arrives here as `window.fullAt`; when it is present it wins.
- * Otherwise the average since the window started is used. Anything neither can
+ * in quotas.ts) and arrives here as `window.fullAt`; when it is present it wins,
+ * except that in a window longer than a day it only speaks for the next few hours
+ * (BURST_REACH). Otherwise the average since the window started is used. Anything neither can
  * support is "unknown". The screens' "OUT ~3:40PM" is this module's own answer
  * (`feedForecast`), so no screen can be calmer than the dashboard, or name
  * another time.
@@ -22,6 +23,12 @@ export const TOO_EARLY = 0.05;
 /** Up to this share it is only a rough guess, and with under ROUGH_PCT used it is still nothing: 8% in the first minutes is no trend. */
 export const ROUGH = 0.15;
 const ROUGH_PCT = 20;
+/**
+ * How far ahead half an hour of use says anything about a window longer than a
+ * day. Nobody works through the night at that rate: on recorded weekly limits it
+ * overshot nearly every time, by several times the error of the average.
+ */
+export const BURST_REACH = 3 * HOUR;
 /** A projection this high is close enough to the limit to say so. */
 export const TIGHT_PCT = 90;
 /** With less than this left in any window, a plan is nearly out. */
@@ -278,16 +285,18 @@ export function windowOutlook(feed: FeedSnapshot, window: WindowSnapshot, now: n
   const floor: OutlookLevel = window.level === "crit" ? "warn" : "ok";
   // The screens print whole percents, so what they show as 100% is used up here too.
   const usedUp = Math.round(pct) >= 100;
-  const recent = window.fullAt !== undefined && window.fullAt > now ? window.fullAt : null;
 
   if (resetAt !== null && resetAt <= now) return unknown("it was due to reset and no newer reading has arrived");
+  const start = resetAt === null ? null : windowStart(key, code, resetAt);
+  const length = start === null || resetAt === null ? null : resetAt - start;
+  const reach = length !== null && length > DAY ? BURST_REACH : Infinity;
+  const recent = window.fullAt !== undefined && window.fullAt > now && window.fullAt - now <= reach ? window.fullAt : null;
+
   if (usedUp) return { ...base, state: "used-up", level: "crit", confidence: "high", pct, resetAt };
   if (balance) {
     return { ...base, state: "balance", level: window.level, pct, ...(recent ? { runsOutAt: recent, basis: "recent", confidence: "low" } : {}) };
   }
 
-  const start = resetAt === null ? null : windowStart(key, code, resetAt);
-  const length = start === null || resetAt === null ? null : resetAt - start;
   const elapsed = start === null || length === null ? null : Math.min(1, Math.max(0, (now - start) / length));
   const known = { pct, elapsed, pace: elapsed === null ? null : pct - elapsed * 100, resetAt };
   const enough = elapsed !== null && elapsed >= (pct < ROUGH_PCT ? ROUGH : TOO_EARLY);
