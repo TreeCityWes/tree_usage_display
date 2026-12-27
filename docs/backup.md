@@ -4,7 +4,7 @@ There are two things you may want to keep.
 
 ## Your settings
 
-This covers the title, look, feeds with their names and marks, quiet hours and alert choices. It contains **no keys, passwords, tokens, alert addresses or usage**, so it is safe to keep anywhere.
+This covers the title, look, feeds with their names and marks, monthly subscription prices, quiet hours and alert choices. It contains **no keys, passwords, tokens, alert addresses or usage**. Keep it private if you have entered subscription prices.
 
 Set `SERVER` to your server's address and `QUOTA_TOKEN` to the [machine token](security.md#tokens-for-programs). Then save the file:
 

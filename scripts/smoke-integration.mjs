@@ -76,6 +76,12 @@ try {
   assert.equal(created.status, 200);
   const feedId = (await created.json()).feeds.find((f) => f.short === "CHECK")?.id;
   assert.ok(feedId);
+  assert.equal((await read("/api/subscriptions", { headers: { "X-Quota-Token": env.DEVICE_TOKEN } })).status, 401);
+  const priced = await read("/api/config", { method: "PATCH", headers, body: JSON.stringify({ feeds: [{ id: feedId, monthlyCents: 1234 }] }) });
+  assert.equal(priced.status, 200);
+  const subscriptions = await (await read("/api/subscriptions", { headers })).json();
+  assert.equal(subscriptions.plans.find(plan => plan.id === feedId)?.cents, 1234);
+  assert.equal(subscriptions.totalCents, 1234);
   assert.equal((await post("/api/ingest", { feedId, amount: 0.25 })).status, 200);
   assert.equal((await read("/api/config?id=" + encodeURIComponent(feedId), { headers, method: "DELETE" })).status, 200);
   assert.deepEqual((await config()).feeds, before.feeds);

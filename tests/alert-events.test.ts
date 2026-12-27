@@ -390,6 +390,24 @@ describe("alert runs", () => {
       readings.claude = { pct: 20, code: "W", resetAt: T0 + 3 * 24 * HOUR };
     });
 
+    it("sends the weekly review only on Monday after 9, retrying and remembering delivery", async () => {
+      now = T0 - 28 * HOUR;
+      await prefs({ telegramWeekly: true, quietHours: true }, { start: "22:00", end: "10:00" });
+      await run();
+      await run(60);
+      expect(calls).toBe(0);
+      network[url] = 500;
+      await run(60);
+      expect((await log())[0].status).toBe("failed");
+      network = {};
+      await run();
+      restart();
+      await run();
+      await run(1440);
+      expect(sent.map(m => m.url)).toEqual([url]);
+      expect(sent[0].text).toContain("Weekly subscription report");
+    });
+
     it("waits for quiet hours, retries failure, and remembers acceptance across restarts", async () => {
       await prefs({ telegramMorning: true, quietHours: true }, { start: "23:00", end: "09:00" });
       await run();

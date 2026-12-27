@@ -7,6 +7,7 @@ import { Button, ButtonLink, Card, ConnectionStatus, EmptyState, Icon, Skeleton,
 import { bestToUse, feedOutlook, summary, upcomingResets, whenWords } from "@/lib/insights";
 import { HistorySection, type RangeDays } from "./history-section";
 import { DailyBudgets, PaceList, ResetTimeline, UseNext } from "./outlook";
+import { Subscriptions } from "./subscriptions";
 import { useHistory, useSnapshot } from "./use-insights";
 
 export function Insights() {
@@ -79,6 +80,7 @@ export function Insights() {
       </div>
       {!demo && !down && <DailyBudgets feeds={roster} now={now} />}
       <PaceList feeds={roster} now={now} />
+      {!demo && <Subscriptions />}
 
       {past.history && recorded > 0 ? (
         <HistorySection

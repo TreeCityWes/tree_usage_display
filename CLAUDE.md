@@ -13,3 +13,5 @@ Telegram delivery is verified for the independent watcher using the existing bot
 See [daily budgets](docs/settings.md#todays-budget) and [Telegram quota alerts](docs/alerts.md#telegram-quota-notifications). The watcher and quota service use separate processes.
 
 [Telegram guidance](docs/alerts.md#telegram-guidance) is opt-in per installation. The server reuses the existing topic and alert book. Test with mocked delivery, separate from the reliability watcher.
+
+[Subscription review](docs/settings.md#subscription-review) uses observed resets, full history and one monthly price per plan. Keep the weekly Telegram report opt-in. The review total represents monthly charges, never guaranteed savings.

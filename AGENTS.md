@@ -59,3 +59,7 @@ Daily budgets use browser-local midnight and each fresh percentage meter’s own
 ### Telegram guidance · 2026-12-26
 
 Optional morning, evening and forecast messages use telegram-brief.ts on the existing alert queue. Persist daily and per-meter marks only after Telegram accepts. Keep all three defaults off. Use isolated fixture tests in alert-events.test.ts and insights.test.ts. No new credentials or timer. See docs/alerts.md for server-local times and quiet hours.
+
+### Subscription review · 2026-12-26
+
+Use subscriptions.ts and quota-cycles.ts for the admin report and weekly Telegram advice. Prices are optional integer USD cents on the parent feed, included in settings backups and excluded from device and snapshot payloads. The optional Monday report sends prices to the selected topic. Keep telegramWeekly off by default. Run npm test and isolated smoke:integration for price edits and access controls.

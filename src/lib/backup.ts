@@ -1,3 +1,4 @@
+import { parseMonthlyCents } from "@/lib/subscription-price";
 import { findFace, isValidFaceKey } from "@/lib/faces";
 import { dropMissingThemes, parseProgramme } from "@/lib/programme";
 import { emptyWindows, feedThresholds, isEnabledFeed, isLiveFeed, isReservedId, isValidHhMm, rebaseLimits, uniqueId } from "@/lib/quotas";
@@ -71,6 +72,7 @@ export type BackupFeed = {
   group: FeedGroup;
   enabled: boolean;
   ghost: boolean;
+  monthlyCents?: number;
   warnAt: number;
   critAt: number;
 };
@@ -110,6 +112,7 @@ function exportFeed(feed: FeedConfig): BackupFeed {
     group: feed.group ?? "sub",
     enabled: isEnabledFeed(feed),
     ghost: feed.ghost ?? false,
+    ...(feed.monthlyCents !== undefined ? { monthlyCents: parseMonthlyCents(feed.monthlyCents, feed.source) } : {}),
     ...feedThresholds(feed),
   };
 }
@@ -162,7 +165,7 @@ function hex(value: unknown, where: string): string {
 }
 
 const FEED_KEYS = [
-  "id", "source", "label", "short", "unit", "color", "limits", "group", "enabled", "ghost", "warnAt", "critAt",
+  "id", "source", "label", "short", "unit", "color", "limits", "group", "enabled", "ghost", "monthlyCents", "warnAt", "critAt",
 ] as const satisfies readonly (keyof BackupFeed)[];
 
 function parseFeed(raw: unknown, index: number): BackupFeed {
@@ -191,6 +194,7 @@ function parseFeed(raw: unknown, index: number): BackupFeed {
   return {
     id,
     source: source as FeedSource,
+    ...(feed.monthlyCents !== undefined ? { monthlyCents: parseMonthlyCents(feed.monthlyCents, source as FeedSource) } : {}),
     label: text(feed.label, LABEL_MAX, `${where}.label`),
     short: text(feed.short, SHORT_MAX, `${where}.short`).toUpperCase(),
     unit: text(feed.unit, UNIT_MAX, `${where}.unit`),
@@ -353,6 +357,7 @@ const SETTING_LABELS: Record<Exclude<keyof BackupSettings, "savedThemes" | "cust
 const PREF_LABELS: Record<string, string> = {
   "clock.h12": "12-hour clock",
   "clock.hideSeconds": "Hide clock seconds",
+  "alertPrefs.telegramWeekly": "Telegram weekly subscription report",
   "alertPrefs.telegramMorning": "Telegram morning budget",
   "alertPrefs.telegramEvening": "Telegram evening recap",
   "alertPrefs.telegramForecast": "Telegram forecast warnings",
@@ -373,6 +378,7 @@ const FEED_LABELS: Partial<Record<keyof BackupFeed, string>> = {
   group: "page",
   enabled: "shown",
   ghost: "dimmed",
+  monthlyCents: "monthly price (USD cents)",
   warnAt: "warn at",
   critAt: "critical at",
 };

@@ -15,7 +15,7 @@ async function load<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 /** Runs `task` now, then every `every` ms while the page is visible, and at once when it becomes visible again. */
-function usePolling(task: (signal: AbortSignal) => Promise<void>, every: number) {
+export function usePolling(task: (signal: AbortSignal) => Promise<void>, every: number) {
   useEffect(() => {
     const abort = new AbortController();
     const run = () => {

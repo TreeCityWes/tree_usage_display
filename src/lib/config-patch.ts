@@ -1,3 +1,4 @@
+import { parseMonthlyCents } from "@/lib/subscription-price";
 import { feedThresholds, isEnabledFeed, isValidHhMm, rebaseLimits } from "@/lib/quotas";
 import { DEFAULT_FEEDS } from "@/lib/seed";
 import { DEFAULT_FACE_KEY } from "@/lib/faces";
@@ -34,6 +35,7 @@ type FeedPatch = {
   group?: unknown;
   enabled?: unknown;
   limits?: unknown;
+  monthlyCents?: unknown;
   warnAt?: unknown;
   critAt?: unknown;
   color?: unknown;
@@ -248,6 +250,11 @@ export function applyConfigPatch(
         warnAt: thresholds?.warnAt ?? prev.warnAt,
         critAt: thresholds?.critAt ?? prev.critAt,
       };
+      if (patch.monthlyCents === null) delete feeds[idx].monthlyCents;
+      else if (patch.monthlyCents !== undefined) {
+        if (feeds[idx].group === "api") throw new SettingError("Only subscriptions have monthly prices.");
+        feeds[idx].monthlyCents = parseMonthlyCents(patch.monthlyCents, prev.source);
+      }
     }
     next.state = { ...current.state };
     for (const [i, feed] of feeds.entries()) {

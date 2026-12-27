@@ -190,3 +190,9 @@ For the CYD's updates over Wi-Fi: `POST /api/firmware` uploads an app image as `
 The website uses `/api/auth/status`, `setup`, `login`, `logout`, `logout-all` and `password`. Programs do not need them: use `QUOTA_TOKEN`.
 
 The optional `alertPrefs` booleans `telegramMorning`, `telegramEvening` and `telegramForecast` each default to false. See [Telegram guidance](alerts.md#telegram-guidance) for times and delivery rules.
+
+### Subscription review
+
+`GET /api/subscriptions` requires an admin session or admin token. It returns active plans, meter statistics, the number of priced plans, monthly total and cost of plans marked for review (integer USD cents). A device token cannot read the report.
+
+Use `PATCH /api/config` with `{"feeds":[{"id":"claude","monthlyCents":1999}]}` to set a subscription price. Use the parent feed for a shared plan. Send zero for free or null to clear. The optional `alertPrefs.telegramWeekly` boolean enables [weekly reports](alerts.md#weekly-subscription-report).

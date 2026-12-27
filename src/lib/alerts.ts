@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readBook, updateBook, type AlertBook } from "@/lib/alert-book";
 import { telegramBrief } from "@/lib/telegram-brief";
-import { readHistory } from "@/lib/history";
+import { weeklyReport } from "@/lib/weekly-report";
+import { subscriptionReport } from "@/lib/subscriptions";
+import { HISTORY_RETENTION_DAYS, readHistory } from "@/lib/history";
 import { TELEGRAM_KEY, destinationInfo, destinations, send, type Destination, type SendResult } from "@/lib/alert-delivery";
 import {
   composeAlert,
@@ -222,7 +224,11 @@ export async function notifyAlerts(now = Date.now(), providers?: CollectorProvid
     // Give threshold alerts and their retries priority. Recompute advice on the next collection.
     const telegram = targets.find(t => t.key === TELEGRAM_KEY && !t.problem);
     if (!message && telegram && !resting(telegram, now) && !book.retries.some(r => r.key === TELEGRAM_KEY)) {
-      const brief = await telegramBrief(feeds, prefs, book.telegram, now, () => readHistory(store, now, 1));
+      const daily = await telegramBrief(feeds, prefs, book.telegram, now, () => readHistory(store, now, 1));
+      const brief = daily ?? (prefs.telegramWeekly && await weeklyReport(now, book.telegram, async () => {
+        const history = await readHistory(store, now, HISTORY_RETENTION_DAYS, undefined, Infinity);
+        return subscriptionReport(store, feeds, history);
+      }));
       if (brief) {
         const result = await attempt(telegram, brief.message, now);
         await updateBook(live => ({

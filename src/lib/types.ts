@@ -33,6 +33,7 @@ export type Orientation = "portrait" | "landscape";
 export type DemoMode = "showreel" | "full";
 
 export type FeedConfig = {
+  monthlyCents?: number;
   id: string;
   label: string;
   short: string;
@@ -144,6 +145,7 @@ export type ClockPrefs = {
 
 /** Which webhook messages go out. Defaults: DEFAULT_ALERT_PREFS (src/lib/settings.ts). */
 export type AlertPrefs = {
+  telegramWeekly?: boolean;
   telegramMorning?: boolean;
   telegramEvening?: boolean;
   telegramForecast?: boolean;

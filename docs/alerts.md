@@ -76,3 +76,9 @@ Under **Settings → Alerts → Telegram only**, choose any of the following. Al
 When a subscription has room, the message suggests one using the Insights ranking. Stale, hidden and pay-as-you-go feeds are excluded. Forecasts and scheduled summaries due together share a message.
 
 Times and midnight use the server clock. The first eligible collection or ingest sends the summary. Keep unattended collection running for delivery without an open screen. Quiet hours apply when enabled. Missed summaries expire at the end of their window. Failed sends retry with fresh readings and backoff while still relevant. Successful sends are remembered across restarts in the alert book. Demo mode sends nothing.
+
+### Weekly subscription report
+
+Turn on **Settings → Alerts → Telegram only → Weekly subscription report** to include entered monthly prices, seven-day peaks, average unused quota across completed cycles and plan review suggestions in the configured Telegram topic. Use a private topic. See [Subscription review](settings.md#subscription-review) for the calculation.
+
+The report is off by default. It is due on Monday from 9 AM until midnight, server time. The first eligible collection or ingest sends it after higher-priority messages. It shares quiet hours and delivery backoff with other Telegram alerts. A successful delivery is remembered across restarts. Missed reports expire at midnight.

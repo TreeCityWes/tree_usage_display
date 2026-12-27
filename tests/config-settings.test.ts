@@ -280,3 +280,21 @@ describe("/api/config/backup", () => {
     expect(await backup()).toMatchObject({ settings: good.settings, feeds: good.feeds });
   });
 });
+
+it("keeps monthly prices admin-only and rejects invalid or duplicate billing", async () => {
+  process.env.DEVICE_TOKEN = "display-token";
+  process.env.CLAUDE_USAGE = "1";
+  const { GET } = await import("../src/app/api/subscriptions/route");
+  const url = "http://localhost/api/subscriptions";
+  expect((await GET(new Request(url, { headers: { "x-quota-token": "display-token" } }))).status).toBe(401);
+  for (const monthlyCents of [-1, 1.5, "20", 100_000_000]) {
+    expect((await patch({ feeds: [{ id: "claude", monthlyCents }] })).status).toBe(400);
+  }
+  expect((await patch({ feeds: [{ id: "claude-fable", monthlyCents: 100 }] })).status).toBe(400);
+  const saved = await patch({ feeds: [{ id: "claude", monthlyCents: 1999 }] });
+  expect(saved.status).toBe(200);
+  const report = await GET(new Request(url, { headers: AUTH }));
+  expect(await report.json()).toMatchObject({ priced: 1, totalCents: 1999 });
+  await patch({ feeds: [{ id: "claude", monthlyCents: null }] });
+  expect((await stored()).feeds[0].monthlyCents).toBeUndefined();
+});

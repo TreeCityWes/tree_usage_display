@@ -40,7 +40,7 @@ export function sectionSummaries({ config, collectors, boards, look, now }: {
   const targets = DESTINATIONS.filter((key) => config.secrets[key]?.set).length;
   const { onWarn, onCrit, onRecover, onReset, onStale } = config.alertPrefs ?? { onCrit: true };
   const events = [onWarn, onCrit, onRecover, onReset, onStale,
-    config.alertPrefs?.telegramMorning, config.alertPrefs?.telegramEvening, config.alertPrefs?.telegramForecast].filter(Boolean).length;
+    config.alertPrefs?.telegramWeekly, config.alertPrefs?.telegramMorning, config.alertPrefs?.telegramEvening, config.alertPrefs?.telegramForecast].filter(Boolean).length;
 
   const views = (boards?.devices ?? []).map((device) => boardView(device, boards?.staged ?? null, now));
   const troubled = views.filter((view) => view.state === "crit" || view.state === "stale" || view.word === "Went back").length;

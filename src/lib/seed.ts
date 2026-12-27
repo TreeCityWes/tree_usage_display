@@ -1,3 +1,4 @@
+import { parseMonthlyCents } from "@/lib/subscription-price";
 import { emptyWindows, uniqueId } from "@/lib/quota-core";
 import { isValidFaceKey } from "@/lib/faces";
 import { parseProgramme } from "@/lib/programme";
@@ -284,6 +285,10 @@ export function migrateStore(loaded: Store, now = Date.now()): Store {
   );
   const feeds = unique.map((feed) => {
     let next = feed;
+    if (feed.monthlyCents !== undefined && sound(feed.monthlyCents, value => parseMonthlyCents(value, feed.source)) === undefined) {
+      next = { ...feed };
+      delete next.monthlyCents;
+    }
     // Backfill only: once `group` exists it is the user's configuration.
     if (next.group === undefined) {
       const preset = next.source ? DEFAULT_FEEDS.find((d) => d.source === next.source) : undefined;

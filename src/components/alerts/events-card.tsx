@@ -14,6 +14,7 @@ const EVENTS: { key: "onCrit" | "onRecover" | "onReset" | "onWarn" | "onStale"; 
 ];
 
 const TELEGRAM = [
+  { key: "telegramWeekly", label: "Weekly subscription report", hint: "Mondays from 9 AM. Includes the monthly prices you enter in Insights, quota left at resets and plans to review." },
   { key: "telegramMorning", label: "Morning budget", hint: "At 8 AM, see what’s left, today’s budget and which subscription has room." },
   { key: "telegramForecast", label: "Early warning", hint: "When a limit looks likely to run out before reset in the next 24 hours. Once per meter per reset." },
   { key: "telegramEvening", label: "Evening recap", hint: "At 8 PM, check remaining quota and changes since today’s first reading." },

@@ -55,7 +55,7 @@ function DownloadCard() {
           <h3 className="flex items-center gap-2 text-sm font-semibold text-text">
             <Icon name="check" size={18} className="text-ok" /> In the file
           </h3>
-          <p className="mt-1 text-sm text-dim">Faces, palettes, the look schedule, screens, quiet hours, which alerts to send, and your feeds with their limits, marks and order.</p>
+          <p className="mt-1 text-sm text-dim">Faces, palettes, the look schedule, screens, quiet hours, which alerts to send, and your feeds with their monthly prices, limits, marks and order.</p>
         </div>
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-text">

@@ -65,3 +65,13 @@ If `store.json` is damaged, the server renames it to `store.json.corrupt-<time>`
 In Insights or a dashboard feed’s details, a daily budget estimates how much more you can use by local midnight. The monitor divides the percentage points remaining by the time to reset and allocates the share for the rest of today. For example, at 10 AM with 60 points left and five full days until reset, the next 14 hours get 7 points. Starting from 40% used, aim for 47% by midnight.
 
 This target updates with each reading. If the limit resets before midnight, the budget shows everything remaining until that reset. Each meter stands alone. A five-hour limit can interrupt usage even with room in the weekly budget. Budgets need a fresh percentage reading with a known future reset and a window of at least one day. They disappear during demo mode or a connection error. They never enforce limits or change alert thresholds.
+
+## Subscription review
+
+In **Insights → Subscription review**, enter the monthly USD equivalent of each active subscription. For annual billing, divide the amount by 12. Use zero for a free plan and clear the field for an unknown price. The total counts priced plans only. Prices come from you and are saved on the server. Claude Fable shares Claude’s price. Antigravity’s two feeds share a price too. Disabled, dimmed and unconfigured feeds and API spend are excluded.
+
+The seven-day peak uses available readings. An empty cell means no usable history. Each meter has its own average share left at reset over the last 90 days. Only cycles bounded by two recorded resets with a reading near the end and no gaps longer than three hours count. A rolling meter without observed resets may never qualify.
+
+A lower-tier review requires at least two complete cycles per meter, coverage over the last seven days with no gaps longer than three hours, fresh readings and all observed peaks below 50%. A single busy limit can matter even when the others barely move. Review prices are current charges for the flagged plans. Actual savings depend on alternative tiers and which features you need. No billing changes are made.
+
+The report is available to administrators. Prices appear in settings backups and in [weekly Telegram reports](alerts.md#weekly-subscription-report) if enabled.
