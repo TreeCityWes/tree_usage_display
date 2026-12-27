@@ -7,6 +7,9 @@ export const DEFAULT_CLOCK: Required<ClockPrefs> = { h12: false, hideSeconds: fa
 
 /** What the monitor has always sent: a feed going critical, and its recovery. */
 export const DEFAULT_ALERT_PREFS: Required<AlertPrefs> = {
+  telegramMorning: false,
+  telegramEvening: false,
+  telegramForecast: false,
   onWarn: false,
   onCrit: true,
   onRecover: true,

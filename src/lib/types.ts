@@ -144,6 +144,9 @@ export type ClockPrefs = {
 
 /** Which webhook messages go out. Defaults: DEFAULT_ALERT_PREFS (src/lib/settings.ts). */
 export type AlertPrefs = {
+  telegramMorning?: boolean;
+  telegramEvening?: boolean;
+  telegramForecast?: boolean;
   /** A feed reaches its warn threshold. Default off. */
   onWarn?: boolean;
   /** A feed reaches its critical threshold. Default on. */

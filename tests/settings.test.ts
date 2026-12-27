@@ -81,6 +81,7 @@ describe("clock preference", () => {
 describe("preferences", () => {
   it("default to what the monitor already does", () => {
     expect(alertPrefs({})).toEqual({
+      telegramMorning: false, telegramEvening: false, telegramForecast: false,
       onWarn: false, onCrit: true, onRecover: true, onReset: false, onStale: false, quietHours: false, reminderMin: 0,
     });
     expect(alertPrefs({ alertPrefs: { onCrit: false } })).toMatchObject({ onCrit: false, onRecover: true });

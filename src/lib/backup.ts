@@ -353,6 +353,9 @@ const SETTING_LABELS: Record<Exclude<keyof BackupSettings, "savedThemes" | "cust
 const PREF_LABELS: Record<string, string> = {
   "clock.h12": "12-hour clock",
   "clock.hideSeconds": "Hide clock seconds",
+  "alertPrefs.telegramMorning": "Telegram morning budget",
+  "alertPrefs.telegramEvening": "Telegram evening recap",
+  "alertPrefs.telegramForecast": "Telegram forecast warnings",
   "alertPrefs.onWarn": "Alert on warning",
   "alertPrefs.onCrit": "Alert on critical",
   "alertPrefs.onRecover": "Alert on recovery",

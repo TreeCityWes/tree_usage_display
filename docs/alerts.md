@@ -61,6 +61,18 @@ For an existing bot with a forum topic, run `bash scripts/setup-telegram-watch.s
 
 ## Telegram quota notifications
 
-Quota alerts use the warning, critical and recovery preferences in Settings → Alerts. Enable warning notifications for an earlier heads-up. The daily budget is guidance and does not trigger notifications. A Telegram destination receives the feed label, usage and relevant reset information. Choose a private chat or trusted topic.
+Quota alerts use the warning, critical and recovery preferences in Settings → Alerts. Enable warning notifications for an earlier heads-up. Crossing a daily budget does not trigger a threshold alert. A Telegram destination receives the feed label, usage and relevant reset information. Choose a private chat or trusted topic.
 
 For a forum topic set `TELEGRAM_THREAD_ID` in the server environment. Empty or 1 sends to General. To reuse the independent watcher’s destination on Linux, configure the web service with `MONITOR_TELEGRAM_CREDENTIALS=1` and three systemd LoadCredential entries named `telegram-token`, `telegram-chat` and `telegram-topic` pointing at the matching watcher files. These take precedence over saved Telegram settings. Restart the web service after credential rotation and verify with Send test.
+
+### Telegram guidance
+
+Under **Settings → Alerts → Telegram only**, choose any of the following. All three start off and use the configured Telegram chat and topic. Webhooks and the independent reliability watcher are unaffected.
+
+- **Morning budget** runs from 8 AM until noon. See the share left on each active subscription meter and [today’s allowance](settings.md#todays-budget) for longer windows.
+- **Early warning** signals when the current pace could use up a subscription within 24 hours and before reset. It uses the dashboard forecast, skips tentative estimates and already critical feeds, and warns once per limiting meter until its reset. Estimates can change as usage changes.
+- **Evening recap** runs from 8 PM until midnight. Changes are in percentage points since the first available reading today. When history records a reset, the recap flags it instead of subtracting across it. Without history, it shows remaining quota.
+
+When a subscription has room, the message suggests one using the Insights ranking. Stale, hidden and pay-as-you-go feeds are excluded. Forecasts and scheduled summaries due together share a message.
+
+Times and midnight use the server clock. The first eligible collection or ingest sends the summary. Keep unattended collection running for delivery without an open screen. Quiet hours apply when enabled. Missed summaries expire at the end of their window. Failed sends retry with fresh readings and backoff while still relevant. Successful sends are remembered across restarts in the alert book. Demo mode sends nothing.

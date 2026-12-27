@@ -429,3 +429,27 @@ describe("daily usage budgets", () => {
     }
   });
 });
+
+describe("Telegram advice", () => {
+  it("excludes stale, hidden, disabled and paid feeds and suggests a safe alternative", async () => {
+    const { telegramBrief } = await import("@/lib/telegram-brief");
+    const hot = win("hour", "5H", 50, 3 * HOUR, { fullAt: NOW + HOUR });
+    const feeds = [feed("Hot", [hot]), feed("Room", [win("week", "W", 30, 3 * DAY)]),
+      feed("Unseen", [hot], { source: "codex", checkedAt: undefined }),
+      feed("Old", [hot], { stale: true }), feed("Ghost", [hot], { ghost: true }),
+      feed("Off", [hot], { enabled: false }), feed("Paid", [hot], { group: "api" })];
+    const brief = await telegramBrief(feeds, { telegramForecast: true }, undefined, NOW, async () => { throw Error(); });
+    expect(brief?.message.items.map(i => i.headline)).toEqual(["Try Room", "Hot 5H may run out around 11 AM"]);
+  });
+
+  it("reports net change since the first sample, without subtracting across a reset", async () => {
+    const { telegramBrief } = await import("@/lib/telegram-brief");
+    const now = NOW + 10 * HOUR;
+    const plan = feed("Plan", [win("week", "W", 35, 3 * DAY)]);
+    const recap = (resets: number[]) => telegramBrief([plan], { telegramEvening: true }, undefined, now, async () => ({
+      from: NOW, to: now, feeds: [{ ...plan, windows: [{ key: "week", code: "W", points: [[NOW, 10]], resets }] }],
+    }));
+    expect((await recap([]))?.message.items.at(-1)?.detail).toContain("+25 pts since 10:00");
+    expect((await recap([NOW + HOUR]))?.message.items.at(-1)?.detail).toBe("W 65% left · reset today");
+  });
+});

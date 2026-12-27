@@ -55,3 +55,7 @@ The reliability watcher now uses the existing TreeBot bot, home chat and topic. 
 ### Daily usage and Telegram quotas · 2026-12-26
 
 Daily budgets use browser-local midnight and each fresh percentage meter’s own reset in insights.ts. They are advisory and do not change the device wire format. The server can load the existing watcher’s Telegram destination via systemd credentials. Preserve the topic in delivery and retry identity. Warnings are opt-in per installation. Keep new-install defaults unchanged.
+
+### Telegram guidance · 2026-12-26
+
+Optional morning, evening and forecast messages use telegram-brief.ts on the existing alert queue. Persist daily and per-meter marks only after Telegram accepts. Keep all three defaults off. Use isolated fixture tests in alert-events.test.ts and insights.test.ts. No new credentials or timer. See docs/alerts.md for server-local times and quiet hours.

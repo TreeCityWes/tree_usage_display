@@ -49,7 +49,10 @@ export type AlertMarks = { checkedAt: number; feeds: Record<string, FeedMarks> }
 /** A delivery that failed at one destination while another got the message. */
 export type AlertRetry = { key: string; destination: string; logId: string; message: AlertMessage };
 
+export type TelegramMarks = { morning?: string; evening?: string; warnings: Record<string, number> };
+
 export type AlertBook = {
+  telegram?: TelegramMarks;
   marks?: AlertMarks;
   held: AlertEvent[];
   retries: AlertRetry[];
@@ -79,7 +82,14 @@ function soundBook(raw: unknown): AlertBook {
   if (!isObject(raw)) return EMPTY;
   const isEvent = (e: Record<string, unknown>) => typeof e.kind === "string" && typeof e.label === "string" && typeof e.at === "number";
   const marks = soundMarks(raw.marks);
+  const t = raw.telegram;
+  const telegram = isObject(t) && isObject(t.warnings) ? {
+    morning: typeof t.morning === "string" ? t.morning : undefined,
+    evening: typeof t.evening === "string" ? t.evening : undefined,
+    warnings: Object.fromEntries(Object.entries(t.warnings).filter(([, at]) => typeof at === "number")) as Record<string, number>,
+  } : undefined;
   return {
+    ...(telegram ? { telegram } : {}),
     ...(marks ? { marks } : {}),
     held: listOf<AlertEvent>(raw.held, isEvent),
     retries: listOf<AlertRetry>(

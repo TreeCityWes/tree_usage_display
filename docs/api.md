@@ -188,3 +188,5 @@ For the CYD's updates over Wi-Fi: `POST /api/firmware` uploads an app image as `
 ## Signing in
 
 The website uses `/api/auth/status`, `setup`, `login`, `logout`, `logout-all` and `password`. Programs do not need them: use `QUOTA_TOKEN`.
+
+The optional `alertPrefs` booleans `telegramMorning`, `telegramEvening` and `telegramForecast` each default to false. See [Telegram guidance](alerts.md#telegram-guidance) for times and delivery rules.

@@ -97,7 +97,7 @@ export type AlertsPayload = {
 export type AlertTestPayload = { ok: boolean; results: AlertDeliveryResult[] };
 
 export const APP_NAME = "AI Usage Monitor";
-const ITEMS_SHOWN = 10;
+export const ITEMS_SHOWN = 10;
 const LABEL_LENGTH = 48;
 export const REASON_LENGTH = 200;
 

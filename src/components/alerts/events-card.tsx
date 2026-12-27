@@ -13,6 +13,12 @@ const EVENTS: { key: "onCrit" | "onRecover" | "onReset" | "onWarn" | "onStale"; 
   { key: "onStale", label: "No readings", hint: "A provider has not answered for ten minutes, with the reason and what to do." },
 ];
 
+const TELEGRAM = [
+  { key: "telegramMorning", label: "Morning budget", hint: "At 8 AM, see what’s left, today’s budget and which subscription has room." },
+  { key: "telegramForecast", label: "Early warning", hint: "When a limit looks likely to run out before reset in the next 24 hours. Once per meter per reset." },
+  { key: "telegramEvening", label: "Evening recap", hint: "At 8 PM, check remaining quota and changes since today’s first reading." },
+] as const;
+
 const REMINDERS = [0, 15, 30, 60, 120, 240, 720, 1440];
 const reminderLabel = (min: number) =>
   min === 0 ? "Do not repeat" : min === 1440 ? "Once a day" : min % 60 ? `Every ${min} minutes` : min === 60 ? "Every hour" : `Every ${min / 60} hours`;
@@ -51,6 +57,15 @@ export function EventsCard() {
       />
       <div className="flex flex-col divide-y divide-line border-y border-line">
         {EVENTS.map(({ key, label, hint }) => (
+          <Switch key={key} className="py-2.5" label={label} hint={hint} checked={prefs[key]} onCheckedChange={(on) => void save({ [key]: on })} />
+        ))}
+      </div>
+      <h3 className="mt-5 font-medium">Telegram only</h3>
+      <p className="my-2 text-sm text-dim">
+        Requires a connected Telegram bot. Times use the server clock. Summaries wait up to four hours for a collection outside quiet hours.
+      </p>
+      <div className="flex flex-col divide-y divide-line border-y border-line">
+        {TELEGRAM.map(({ key, label, hint }) => (
           <Switch key={key} className="py-2.5" label={label} hint={hint} checked={prefs[key]} onCheckedChange={(on) => void save({ [key]: on })} />
         ))}
       </div>

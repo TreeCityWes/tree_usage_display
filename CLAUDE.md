@@ -11,3 +11,5 @@ The preferred watcher destination is Telegram. See [local setup](docs/alerts.md#
 Telegram delivery is verified for the independent watcher using the existing bot and topic. Keep Hermes offline and use the topic-aware setup when rotating credentials.
 
 See [daily budgets](docs/settings.md#todays-budget) and [Telegram quota alerts](docs/alerts.md#telegram-quota-notifications). The watcher and quota service use separate processes.
+
+[Telegram guidance](docs/alerts.md#telegram-guidance) is opt-in per installation. The server reuses the existing topic and alert book. Test with mocked delivery, separate from the reliability watcher.

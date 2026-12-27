@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readBook, updateBook, type AlertBook } from "@/lib/alert-book";
-import { destinationInfo, destinations, send, type Destination, type SendResult } from "@/lib/alert-delivery";
+import { telegramBrief } from "@/lib/telegram-brief";
+import { readHistory } from "@/lib/history";
+import { TELEGRAM_KEY, destinationInfo, destinations, send, type Destination, type SendResult } from "@/lib/alert-delivery";
 import {
   composeAlert,
   composeSummary,
@@ -217,6 +219,20 @@ export async function notifyAlerts(now = Date.now(), providers?: CollectorProvid
       };
     });
 
+    // Give threshold alerts and their retries priority. Recompute advice on the next collection.
+    const telegram = targets.find(t => t.key === TELEGRAM_KEY && !t.problem);
+    if (!message && telegram && !resting(telegram, now) && !book.retries.some(r => r.key === TELEGRAM_KEY)) {
+      const brief = await telegramBrief(feeds, prefs, book.telegram, now, () => readHistory(store, now, 1));
+      if (brief) {
+        const result = await attempt(telegram, brief.message, now);
+        await updateBook(live => ({
+          ...live,
+          telegram: result.ok ? brief.marks : live.telegram,
+          log: [logEntry(brief.message, [result]), ...live.log],
+        }));
+        return [messageText(brief.message)];
+      }
+    }
     return message && results.length ? [messageText(message)] : [];
   });
 }

@@ -380,6 +380,55 @@ describe("alert runs", () => {
     });
   });
 
+  describe("Telegram guidance", () => {
+    const token = "123456:" + "a".repeat(30);
+    const url = `https://api.telegram.org/bot${token}/sendMessage`;
+    beforeEach(() => {
+      setEnv("TELEGRAM_BOT_TOKEN", token);
+      setEnv("TELEGRAM_CHAT_ID", "-1012345");
+      now = T0 - 4 * HOUR;
+      readings.claude = { pct: 20, code: "W", resetAt: T0 + 3 * 24 * HOUR };
+    });
+
+    it("waits for quiet hours, retries failure, and remembers acceptance across restarts", async () => {
+      await prefs({ telegramMorning: true, quietHours: true }, { start: "23:00", end: "09:00" });
+      await run();
+      expect(calls).toBe(0);
+      network[url] = 500;
+      await run(60);
+      expect((await log())[0].status).toBe("failed");
+      network = {};
+      await run();
+      restart();
+      await run();
+      expect(sent.map(m => m.url)).toEqual([url]);
+      expect(sent[0].text).toContain("Morning budget");
+      expect(sent[0].text).toContain("points more today");
+      expect(sent[0].text).toContain("Try Claude");
+    });
+
+    it("never catches up a missed morning at noon, and skips demo mode", async () => {
+      await prefs({ telegramMorning: true, telegramEvening: true });
+      await run(240);
+      await patch({ demo: true });
+      await run(480);
+      expect(calls).toBe(0);
+    });
+
+    it("sends a forecast once per reset, independently of ordinary thresholds", async () => {
+      await prefs({ telegramForecast: true });
+      readings.claude = { pct: 60, resetAt: now + 3 * HOUR };
+      await run();
+      restart();
+      await run();
+      expect(sent.map(m => m.url)).toEqual([url]);
+      expect(sent[0].text).toContain("Claude 5H may run out");
+      readings.claude.resetAt += 5 * HOUR;
+      await run(300);
+      expect(sent).toHaveLength(2);
+    });
+  });
+
   describe("quiet hours", () => {
     const night: QuietHours = { start: "23:00", end: "07:00" };
     /** Moves the clock so the next run() lands on this time. */
