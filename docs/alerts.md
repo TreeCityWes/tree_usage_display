@@ -55,9 +55,22 @@ These notices cover service health. Quota thresholds and recovery messages still
 
 With the Linux user timer already active, open a chat with your Telegram bot and send it `/start`. Run `bash scripts/setup-telegram-watch.sh` from the project folder. Enter the bot token and destination chat ID at the hidden prompts. The command sends one test message. It switches the watcher from desktop to Telegram only after Telegram confirms the send. A failed test leaves the previous destination in place.
 
-The watcher loads credentials from private files under `~/.config/usage-monitor-watch/` via systemd. It keeps separate notification state for Telegram and retries unsuccessful sends on the next check while the condition persists. The watcher can report a stopped web service as long as the host and its internet connection are working. It cannot report a powered-off host. This setup leaves quota alerts unchanged.
+The watcher loads credentials from private files under `~/.config/usage-monitor-watch/` via systemd. It keeps separate notification state for Telegram and retries unsuccessful sends on the next check while the condition persists. The watcher can report a stopped web service as long as the host and its internet connection are working. It cannot report a powered-off host. A [second watcher](#a-second-watcher-on-another-machine) can. This setup leaves quota alerts unchanged.
 
 For an existing bot with a forum topic, run `bash scripts/setup-telegram-watch.sh --with-topic` and supply the topic ID at the third hidden prompt. Use 1 for General. Messages start with **📊 Usage Monitor**. Setup saves a separate private copy of the selected credentials. Repeat setup if the bot token, chat or topic changes. The watcher only sends messages and leaves incoming bot updates alone.
+
+### A second watcher on another machine
+
+A small always-on Linux machine on the same network can report when the monitor's host is off or unreachable. It needs Node 22 or later, systemd user units with lingering enabled, and its own copy of three private files: `telegram-token`, `telegram-chat` and `telegram-topic`.
+
+1. Copy `scripts/health-watch.mjs` to `~/.local/share/usage-monitor-remote-watch/` on that machine.
+2. Copy the three credential files to `~/.config/usage-monitor-remote-watch/`, with the folder at mode 700 and the files at 600.
+3. Copy `deploy/usage-monitor-remote-watch.service` and `.timer` to `~/.config/systemd/user/`. Change `MONITOR_ORIGIN` if your address differs.
+4. Run `systemctl --user daemon-reload` and `systemctl --user enable --now usage-monitor-remote-watch.timer`.
+
+It checks every two minutes and sends one message after two failed checks in a row, then one when the monitor is back. `REACHABILITY_ONLY=1` keeps it quiet about provider problems, which the watcher on the monitor's host already reports. If only the web service stops, both watchers send a message. A router or internet outage that also cuts off the second machine delays its message until it is back online, and only if the monitor is still unreachable then.
+
+Update the copied script and credentials when the originals change.
 
 ## Telegram quota notifications
 

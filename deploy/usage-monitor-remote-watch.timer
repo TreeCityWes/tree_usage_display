@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every two minutes that Usage Monitor can be reached
+
+[Timer]
+OnActiveSec=10s
+OnUnitActiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -25,12 +25,20 @@ const reasons = {
   ok: "Collection and providers are healthy again.",
 };
 
-export function transition(last, current) {
+// For a second watcher on another machine. It only answers "can the monitor be
+// reached from here", because the watcher beside the monitor reports the rest.
+export const remoteReasons = {
+  ...reasons,
+  offline: "Unreachable from the second watcher. The host, its network or the service may be down.",
+  ok: "Reachable again from the second watcher.",
+};
+
+export function transition(last, current, words = reasons) {
   // Suppress one-off failures and recoveries, including ordinary restarts.
   const confirmed = current === last.sample;
   const reason = current.startsWith("degraded-")
     ? current.slice("degraded-".length) + " providers need attention."
-    : reasons[current];
+    : words[current];
   const changed = confirmed && current !== last.sent;
   const announce = changed && current !== "paused" &&
     (current !== "ok" || (last.sent && last.sent !== "paused"));
@@ -102,8 +110,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
-  const current = await probe(process.env.MONITOR_ORIGIN);
-  const { state, message } = transition(last ?? {}, current);
+  const remote = process.env.REACHABILITY_ONLY === "1";
+  const seen = await probe(process.env.MONITOR_ORIGIN);
+  const current = remote && seen !== "offline" ? "ok" : seen;
+  const { state, message } = transition(last ?? {}, current, remote ? remoteReasons : reasons);
   if (message) {
     console.log(message);
     // Commit the new state only after successful delivery, so failures retry.

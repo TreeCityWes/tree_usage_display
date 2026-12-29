@@ -15,3 +15,5 @@ See [daily budgets](docs/settings.md#todays-budget) and [Telegram quota alerts](
 [Telegram guidance](docs/alerts.md#telegram-guidance) is opt-in per installation. The server reuses the existing topic and alert book. Test with mocked delivery, separate from the reliability watcher.
 
 [Subscription review](docs/settings.md#subscription-review) uses observed resets, full history and one monthly price per plan. Keep the weekly Telegram report opt-in. The review total represents monthly charges, never guaranteed savings.
+
+A [second watcher](docs/alerts.md#a-second-watcher-on-another-machine) on the Orange Pi reports when treehouse1 itself is unreachable. It runs a copied script, so update that copy after editing `scripts/health-watch.mjs`.

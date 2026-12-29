@@ -1,0 +1,18 @@
+[Unit]
+Description=Check from another machine that Usage Monitor can be reached
+
+[Service]
+Type=oneshot
+StateDirectory=usage-monitor-reachability
+StateDirectoryMode=0700
+Environment=MONITOR_ORIGIN=http://192.168.1.80:43127
+Environment=REACHABILITY_ONLY=1
+Environment=TELEGRAM_ALERTS=1
+Environment=TELEGRAM_TOPIC=1
+LoadCredential=telegram-token:%E/usage-monitor-remote-watch/telegram-token
+LoadCredential=telegram-chat:%E/usage-monitor-remote-watch/telegram-chat
+LoadCredential=telegram-topic:%E/usage-monitor-remote-watch/telegram-topic
+ExecStart=/usr/bin/node %h/.local/share/usage-monitor-remote-watch/health-watch.mjs
+TimeoutStartSec=30
+NoNewPrivileges=yes
+UMask=0077

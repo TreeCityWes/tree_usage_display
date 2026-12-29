@@ -67,3 +67,7 @@ Use subscriptions.ts and quota-cycles.ts for the admin report and weekly Telegra
 ### Forecasts on long limits · 2026-12-27
 
 In insights.ts a half-hour burst (`fullAt`) decides a window longer than a day only within BURST_REACH (3 hours). Replaying recorded weekly limits, the burst fit overshot almost every time and spent the one Codex warning of the week at 3% used. Telegram early-warning marks now hold the predicted time, not the reset, so a wrong estimate can be followed by a right one. Repeat the comparison on longer history before loosening either rule.
+
+### Second watcher on the Orange Pi · 2026-12-28
+
+`usage-monitor-remote-watch.timer` on `orangepi` runs a copy of scripts/health-watch.mjs every two minutes with REACHABILITY_ONLY=1, and reports to the same Telegram topic only when the monitor cannot be reached. Units are in deploy/. The script and the three credential files there are copies, so repeat the copy after changing either. See docs/alerts.md. The outage and recovery logic was exercised against a closed port and Telegram delivery was tested. A real host outage has not been.
